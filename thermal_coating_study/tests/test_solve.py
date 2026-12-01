@@ -4,6 +4,7 @@ The last four tests are independent review checks (a Radau reference, a cycle en
 balance, an analytic load step, an analytic periodic mean).
 """
 
+import dataclasses
 import math
 import time
 
@@ -18,7 +19,14 @@ from tcs.network import (
     schedule_at,
     steady_loads,
 )
-from tcs.solve import solve_cyclic, solve_steady, solve_steady_branches, solve_transient
+from tcs.settings import Configs
+from tcs.solve import (
+    OrbitStepper,
+    solve_cyclic,
+    solve_steady,
+    solve_steady_branches,
+    solve_transient,
+)
 from tcs.types import (
     SIGMA_W_PER_M2_K4,
     T_SPACE_K,
@@ -47,27 +55,27 @@ def _rc(c: float = 1000.0, g: float = 1.0, t_b: float = 300.0) -> Network:
     )
 
 
-def test_single_node_radiating_to_space() -> None:
+def test_single_node_radiating_to_space(configs: Configs) -> None:
     """Steady temperature equals (Q / (SIGMA k) + T_space^4)^(1/4)."""
     net = Network(
         (Node("n", 1.0, False, 300.0), Node("space", 0.0, True, T_SPACE_K)),
         (),
         (RadLink("ns", "n", "space", 0.1),),
     )
-    res = solve_steady(net, np.array([20.0, 0.0]))
+    res = solve_steady(net, np.array([20.0, 0.0]), configs.steady)
     expect = (20.0 / (SIGMA_W_PER_M2_K4 * 0.1) + T_SPACE_K**4) ** 0.25
     assert res.converged
     assert res.temps_k[0] == pytest.approx(expect, rel=1e-10)
 
 
-def test_two_node_chain_linear_exact() -> None:
+def test_two_node_chain_linear_exact(configs: Configs) -> None:
     """A two-node conduction chain to a boundary matches the hand solution."""
     net = Network(
         (Node("n1", 1.0, False, 300.0), Node("n2", 1.0, False, 300.0), Node("b", 0, True, 280.0)),
         (Conductor("c1", "n1", "b", 2.0, None), Conductor("c2", "n2", "n1", 0.5, None)),
         (),
     )
-    res = solve_steady(net, np.array([3.0, 5.0, 0.0]))
+    res = solve_steady(net, np.array([3.0, 5.0, 0.0]), configs.steady)
     assert res.temps_k[0] == pytest.approx(284.0, abs=1e-9)
     assert res.temps_k[1] == pytest.approx(294.0, abs=1e-9)
 
@@ -103,34 +111,36 @@ def _boundary_inflow(net: Network, temps: FloatArray, states: tuple[bool, ...]) 
     return total
 
 
-def test_energy_balance_random_network() -> None:
+def test_energy_balance_random_network(configs: Configs) -> None:
     """Random 8-node network: residual below 1e-6 W and boundary inflow equals the load."""
     net = _random_net(7, 8)
     rng = np.random.default_rng(3)
     loads = np.append(rng.uniform(0.0, 10.0, 8), [0.0, 0.0])  # np.ndarray[float64, (N,)]
-    res = solve_steady(net, loads)
+    res = solve_steady(net, loads, configs.steady)
     assert res.converged
     assert res.residual_w < 1e-6
     assert np.max(np.abs(node_residual(net, res.temps_k, loads, ()))) < 1e-6
     assert _boundary_inflow(net, res.temps_k, ()) == pytest.approx(loads.sum(), rel=1e-9)
 
 
-def test_zero_load_equal_boundaries() -> None:
+def test_zero_load_equal_boundaries(configs: Configs) -> None:
     """Zero load and equal boundary temperatures give a uniform field and zero flow."""
     net = _random_net(11, 6)
     nodes = tuple(Node(n.name, n.capacitance_j_per_k, n.boundary, 250.0) for n in net.nodes)
     net = Network(nodes, net.conductors, net.rad_links)
-    res = solve_steady(net, np.zeros(len(nodes)))
+    res = solve_steady(net, np.zeros(len(nodes)), configs.steady)
     assert res.converged
     assert np.allclose(res.temps_k, 250.0, atol=1e-9)
     assert np.allclose(conductor_flows(net, res.temps_k, ()), 0.0, atol=1e-9)
     assert np.allclose(radiation_flows(net, res.temps_k), 0.0, atol=1e-9)
 
 
-def _rc_errors(dt: float) -> float:
+def _rc_errors(dt: float, configs: Configs) -> float:
     """Largest error of the RC step response at t = 500, 1000, 2000, 3000 s."""
     net = _rc()
-    out = solve_transient(net, _const([0.0, 0.0]), np.array([400.0, 300.0]), 3000.0, dt)
+    out = solve_transient(
+        net, _const([0.0, 0.0]), np.array([400.0, 300.0]), 3000.0, dt, configs.integrator
+    )
     err = 0.0
     for t in (500.0, 1000.0, 2000.0, 3000.0):
         i = int(np.argmin(np.abs(out.t_s - t)))
@@ -140,15 +150,15 @@ def _rc_errors(dt: float) -> float:
     return err
 
 
-def test_rc_step_response_second_order() -> None:
+def test_rc_step_response_second_order(configs: Configs) -> None:
     """RC decay matches the exponential and halving dt quarters the error (BDF2)."""
-    e1 = _rc_errors(50.0)
-    e2 = _rc_errors(25.0)
+    e1 = _rc_errors(50.0, configs)
+    e2 = _rc_errors(25.0, configs)
     assert e1 < 0.2
     assert 3.0 < e1 / e2 < 5.0
 
 
-def test_radiative_cooldown() -> None:
+def test_radiative_cooldown(configs: Configs) -> None:
     """One node cooling to space follows dT/dt = -a T^4."""
     c, k, t0 = 500.0, 0.05, 350.0
     net = Network(
@@ -156,19 +166,23 @@ def test_radiative_cooldown() -> None:
         (),
         (RadLink("ns", "n", "space", k),),
     )
-    out = solve_transient(net, _const([0.0, 0.0]), np.array([t0, T_SPACE_K]), 20000.0, 20.0)
+    out = solve_transient(
+        net, _const([0.0, 0.0]), np.array([t0, T_SPACE_K]), 20000.0, 20.0, configs.integrator
+    )
     a = SIGMA_W_PER_M2_K4 * k / c
     exact = (t0**-3 + 3.0 * a * out.t_s) ** (-1.0 / 3.0)
     assert np.max(np.abs(out.temps_k[:, 0] - exact)) < 0.05
 
 
-def test_schedule_step_honored() -> None:
+def test_schedule_step_honored(configs: Configs) -> None:
     """A load step written as two close samples lands on the grid and gives the exact rise."""
     c, g, t_b, q = 1000.0, 1.0, 300.0, 10.0
     sched = LoadSchedule(
         np.array([0.0, 1007.3, 1007.301]), np.array([[0.0, 0.0], [0.0, 0.0], [q, 0.0]]), None
     )
-    out = solve_transient(_rc(c, g, t_b), sched, np.array([t_b, t_b]), 4000.0, 50.0)
+    out = solve_transient(
+        _rc(c, g, t_b), sched, np.array([t_b, t_b]), 4000.0, 50.0, configs.integrator
+    )
     assert np.any(np.isclose(out.t_s, 1007.3, rtol=0, atol=1e-9))
     assert np.any(np.isclose(out.t_s, 1007.301, rtol=0, atol=1e-9))
     before = out.temps_k[out.t_s <= 1007.3, 0]
@@ -178,16 +192,16 @@ def test_schedule_step_honored() -> None:
     assert out.temps_k[-1, 0] == pytest.approx(exact, abs=0.02)
 
 
-def test_periodic_wrap_in_transient() -> None:
+def test_periodic_wrap_in_transient(configs: Configs) -> None:
     """Kinks of a periodic schedule repeat in every period of a transient."""
     sched = LoadSchedule(np.array([0.0, 130.0]), np.array([[0.0, 0.0], [5.0, 0.0]]), 400.0)
-    out = solve_transient(_rc(), sched, np.array([300.0, 300.0]), 1000.0, 60.0)
+    out = solve_transient(_rc(), sched, np.array([300.0, 300.0]), 1000.0, 60.0, configs.integrator)
     for t in (130.0, 400.0, 530.0, 800.0, 930.0):
         assert np.any(np.isclose(out.t_s, t, rtol=0, atol=1e-9))
     assert np.max(np.diff(out.t_s)) <= 60.0 + 1e-9
 
 
-def test_cyclic_sinusoid_amplitude_phase_and_energy() -> None:
+def test_cyclic_sinusoid_amplitude_phase_and_energy(configs: Configs) -> None:
     """Sinusoidal load: periodic amplitude and phase match the analytic RC response."""
     c, g, t_b, q0, q1, period = 5000.0, 1.0, 280.0, 10.0, 8.0, 5580.0
     m = 360
@@ -196,7 +210,7 @@ def test_cyclic_sinusoid_amplitude_phase_and_energy() -> None:
     q = np.zeros((m, 2))  # np.ndarray[float64, (M, N)]
     q[:, 0] = q0 + q1 * np.sin(w * ts)
     sched = LoadSchedule(ts, q, period)
-    out = solve_cyclic(_rc(c, g, t_b), sched, 15.0, 1e-6, 200)
+    out = solve_cyclic(_rc(c, g, t_b), sched, 15.0, 1e-6, 200, configs.steady, configs.integrator)
     assert out.converged
     assert out.cycle_error_k < 1e-6
     assert out.t_s[0] == 0.0
@@ -217,19 +231,23 @@ def test_cyclic_sinusoid_amplitude_phase_and_energy() -> None:
 
 
 @pytest.mark.parametrize(("cap", "width"), [(5.0e4, 1e-3), (5000.0, 1e-4), (1000.0, 1e-5)])
-def test_short_load_step_on_heavy_node_integrates(cap: float, width: float) -> None:
+def test_short_load_step_on_heavy_node_integrates(
+    cap: float, width: float, configs: Configs
+) -> None:
     """A very short load step (large C / h) converges and matches the exponential."""
     sched = LoadSchedule(
         np.array([0.0, 1000.0, 1000.0 + width]),
         np.array([[0.0, 0.0], [0.0, 0.0], [10.0, 0.0]]),
         None,
     )
-    out = solve_transient(_rc(cap, 1.0, 300.0), sched, np.array([300.0, 300.0]), 3000.0, 15.0)
+    out = solve_transient(
+        _rc(cap, 1.0, 300.0), sched, np.array([300.0, 300.0]), 3000.0, 15.0, configs.integrator
+    )
     exact = 300.0 + 10.0 * (1.0 - math.exp(-(3000.0 - 1000.0 - 0.5 * width) / cap))
     assert out.temps_k[-1, 0] == pytest.approx(exact, abs=2e-3)
 
 
-def test_pseudo_boundary_heavy_node_integrates() -> None:
+def test_pseudo_boundary_heavy_node_integrates(configs: Configs) -> None:
     """A 1e9 J/K pseudo-boundary node at 15 s steps does not fail Newton."""
     net = Network(
         (Node("n", 100.0, False, 300.0), Node("big", 1.0e9, False, 280.0), Node("b", 0, True, 3.0)),
@@ -237,12 +255,14 @@ def test_pseudo_boundary_heavy_node_integrates() -> None:
         (RadLink("bs", "big", "b", 1e-3),),
     )
     sched = LoadSchedule(np.array([0.0, 100.0]), np.array([[0.0] * 3, [10.0, 0.0, 0.0]]), None)
-    out = solve_transient(net, sched, np.array([300.0, 280.0, 3.0]), 3000.0, 15.0)
+    out = solve_transient(
+        net, sched, np.array([300.0, 280.0, 3.0]), 3000.0, 15.0, configs.integrator
+    )
     assert abs(out.temps_k[-1, 1] - 280.0) < 1e-3
     assert out.temps_k[-1, 0] == pytest.approx(290.0, abs=0.1)
 
 
-def test_cyclic_converged_is_within_tol_of_periodic_mean() -> None:
+def test_cyclic_converged_is_within_tol_of_periodic_mean(configs: Configs) -> None:
     """With a 7-orbit time constant, converged means within tol_k, not one-orbit drift."""
     cap, g, t_b, q0, q1, period = 2.0e4, 0.5, 280.0, 10.0, 8.0, 5566.0
     m = 90
@@ -252,21 +272,33 @@ def test_cyclic_converged_is_within_tol_of_periodic_mean() -> None:
     sched = LoadSchedule(ts, q, period)
     for tol in (0.1, 0.01):
         for start in (None, np.array([250.0, t_b])):
-            out = solve_cyclic(_rc(cap, g, t_b), sched, 62.0, tol, 400, start)
+            out = solve_cyclic(
+                _rc(cap, g, t_b), sched, 62.0, tol, 400, configs.steady, configs.integrator, start
+            )
             assert out.converged
             assert out.cycle_error_k < tol
             mean = float(np.trapezoid(out.temps_k[:, 0], out.t_s)) / period
             assert abs(mean - (t_b + q0 / g)) < tol
 
 
-def test_cyclic_needs_contraction_before_converging() -> None:
+def test_cyclic_needs_contraction_before_converging(configs: Configs) -> None:
     """One orbit is never enough unless the drift is at round-off; max_orbits=1 fails."""
     sched = LoadSchedule(np.array([0.0, 3000.0]), np.array([[20.0, 0.0], [0.0, 0.0]]), 5566.0)
-    out = solve_cyclic(_rc(5000.0, 1.0, 280.0), sched, 30.0, 1.0, 1)
+    out = solve_cyclic(
+        _rc(5000.0, 1.0, 280.0), sched, 30.0, 1.0, 1, configs.steady, configs.integrator
+    )
     assert not out.converged
     assert out.orbits_run == 1
     assert out.cycle_error_k > 0.0
-    flat = solve_cyclic(_rc(5000.0, 1.0, 280.0), _periodic_const(5.0), 30.0, 1e-6, 1)
+    flat = solve_cyclic(
+        _rc(5000.0, 1.0, 280.0),
+        _periodic_const(5.0),
+        30.0,
+        1e-6,
+        1,
+        configs.steady,
+        configs.integrator,
+    )
     assert flat.converged
 
 
@@ -275,10 +307,10 @@ def _periodic_const(q: float) -> LoadSchedule:
     return LoadSchedule(np.array([0.0]), np.array([[q, 0.0]]), 5566.0)
 
 
-def test_cyclic_requires_periodic() -> None:
+def test_cyclic_requires_periodic(configs: Configs) -> None:
     """solve_cyclic rejects a non-periodic schedule."""
     with pytest.raises(ValueError):
-        solve_cyclic(_rc(), _const([1.0, 0.0]), 10.0, 1e-3, 5)
+        solve_cyclic(_rc(), _const([1.0, 0.0]), 10.0, 1e-3, 5, configs.steady, configs.integrator)
 
 
 def _latch_net(g_off: float = 0.3, initial_on: bool = False) -> Network:
@@ -295,7 +327,7 @@ def _latch_net(g_off: float = 0.3, initial_on: bool = False) -> Network:
     )
 
 
-def test_switch_soft_limit_caps_flow() -> None:
+def test_switch_soft_limit_caps_flow(configs: Configs) -> None:
     """An ON switch with a small q_max carries about q_max in steady state."""
     sw = ThermalSwitch(10.0, 0.0, 200.0, 190.0, SwitchSense.COLDER_END, 5.0, True)
     net = Network(
@@ -303,44 +335,46 @@ def test_switch_soft_limit_caps_flow() -> None:
         (Conductor("sw", "h", "b", 0.0, sw), Conductor("leak", "h", "b", 0.1, None)),
         (),
     )
-    res = solve_steady(net, np.array([50.0, 0.0]))
+    res = solve_steady(net, np.array([50.0, 0.0]), configs.steady)
     assert res.converged and res.self_consistent
     q = conductor_flows(net, res.temps_k, res.switch_on)
     assert q[0] == pytest.approx(5.0, rel=1e-3)
     assert q[0] + q[1] == pytest.approx(50.0, rel=1e-9)
 
 
-def test_switch_bistable_latch_off() -> None:
+def test_switch_bistable_latch_off(configs: Configs) -> None:
     """Moderate heat gives both an ON and an OFF self-consistent branch."""
-    branches = solve_steady_branches(_latch_net(), np.array([33.0, 0.0, 0.0]))
+    branches = solve_steady_branches(_latch_net(), np.array([33.0, 0.0, 0.0]), configs.steady)
     assert [b.switch_on for b in branches] == [(False,), (True,)]
     off, on = branches
     assert off.temps_k[1] < 272.0
     assert on.temps_k[1] > 272.0
 
 
-def test_switch_enough_heat_only_on() -> None:
+def test_switch_enough_heat_only_on(configs: Configs) -> None:
     """With enough heat only the ON branch is self-consistent."""
-    branches = solve_steady_branches(_latch_net(), np.array([80.0, 0.0, 0.0]))
+    branches = solve_steady_branches(_latch_net(), np.array([80.0, 0.0, 0.0]), configs.steady)
     assert [b.switch_on for b in branches] == [(True,)]
 
 
-def test_transient_latch_stays_off() -> None:
+def test_transient_latch_stays_off(configs: Configs) -> None:
     """Started frozen at moderate heat, the radiator never thaws (latch-off)."""
     net = _latch_net()
     start = np.array([250.0, 200.0, T_SPACE_K])  # np.ndarray[float64, (N,)]
-    out = solve_transient(net, _const([33.0, 0.0, 0.0]), start, 4.0 * 86400.0, 60.0)
+    out = solve_transient(
+        net, _const([33.0, 0.0, 0.0]), start, 4.0 * 86400.0, 60.0, configs.integrator
+    )
     assert not np.any(out.switch_on)
     assert out.temps_k[-1, 1] < 272.0
 
 
-def test_branches_rejects_many_switches() -> None:
+def test_branches_rejects_many_switches(configs: Configs) -> None:
     """Branch enumeration refuses more than four switches."""
     sw = ThermalSwitch(1.0, 0.1, 280.0, 270.0, SwitchSense.NODE_A, math.inf, False)
     conds = tuple(Conductor(f"c{i}", "h", "b", 0.0, sw) for i in range(5))
     net = Network((Node("h", 1.0, False, 300.0), Node("b", 0.0, True, 280.0)), conds, ())
     with pytest.raises(ValueError):
-        solve_steady_branches(net, np.array([1.0, 0.0]))
+        solve_steady_branches(net, np.array([1.0, 0.0]), configs.steady)
 
 
 def _thermostat(g_on: float, t_on: float, t_off: float) -> tuple[Network, LoadSchedule]:
@@ -355,19 +389,19 @@ def _thermostat(g_on: float, t_on: float, t_off: float) -> tuple[Network, LoadSc
     return net, sched
 
 
-def test_transient_switch_single_change() -> None:
+def test_transient_switch_single_change(configs: Configs) -> None:
     """A switch whose ON state stays above t_off changes state exactly once."""
     net, sched = _thermostat(0.02, 300.0, 295.0)
-    out = solve_transient(net, sched, np.array([250.0, 250.0]), 60000.0, 15.0)
+    out = solve_transient(net, sched, np.array([250.0, 250.0]), 60000.0, 15.0, configs.integrator)
     changes = np.flatnonzero(np.diff(out.switch_on[:, 0].astype(int)) != 0)
     assert changes.size == 1
     assert out.temps_k[changes[0] + 1, 0] > 300.0
 
 
-def test_transient_switch_no_chatter() -> None:
+def test_transient_switch_no_chatter(configs: Configs) -> None:
     """Each state change follows a full crossing of the hysteresis band."""
     net, sched = _thermostat(0.5, 300.0, 295.0)
-    out = solve_transient(net, sched, np.array([250.0, 250.0]), 60000.0, 15.0)
+    out = solve_transient(net, sched, np.array([250.0, 250.0]), 60000.0, 15.0, configs.integrator)
     s = out.switch_on[:, 0]
     temp = out.temps_k[:, 0]
     changes = np.flatnonzero(s[1:] != s[:-1]) + 1
@@ -377,19 +411,19 @@ def test_transient_switch_no_chatter() -> None:
     assert np.min(np.diff(changes)) > 1
 
 
-def test_performance_20_nodes() -> None:
+def test_performance_20_nodes(configs: Configs) -> None:
     """A 20-node steady solve and a 93-minute orbit at 15 s run fast."""
     net = _random_net(5, 18)
     loads = np.append(np.linspace(0.5, 5.0, 18), [0.0, 0.0])  # np.ndarray[float64, (N,)]
-    solve_steady(net, loads)
+    solve_steady(net, loads, configs.steady)
     t0 = time.perf_counter()
-    res = solve_steady(net, loads)
+    res = solve_steady(net, loads, configs.steady)
     t_steady = time.perf_counter() - t0
     period = 93.0 * 60.0
     ts = np.linspace(0.0, period, 120, endpoint=False)  # np.ndarray[float64, (M,)]
     q = np.outer(1.0 + 0.5 * np.sin(2 * math.pi * ts / period), loads)  # (M, N)
     t0 = time.perf_counter()
-    solve_transient(net, LoadSchedule(ts, q, period), res.temps_k, period, 15.0)
+    solve_transient(net, LoadSchedule(ts, q, period), res.temps_k, period, 15.0, configs.integrator)
     t_orbit = time.perf_counter() - t0
     assert res.converged
     assert t_steady < 0.05
@@ -406,7 +440,7 @@ def _bound(name: str, temp_k: float) -> Node:
     return Node(name, 0.0, True, temp_k)
 
 
-def test_stiff_network_transient_matches_radau_reference() -> None:
+def test_stiff_network_transient_matches_radau_reference(configs: Configs) -> None:
     """Tiny capacitance, a radiation-only node, a weak link and a 500 W step stay accurate."""
     net = Network(
         (
@@ -437,7 +471,7 @@ def test_stiff_network_transient_matches_radau_reference() -> None:
     q[:, 0] = 10.0
     q[2:4, 4] = 500.0
     sched = LoadSchedule(np.array(knots[:5]), q, None)
-    start = solve_steady(net, q[0]).temps_k
+    start = solve_steady(net, q[0], configs.steady).temps_k
 
     def rhs(t: float, y: FloatArray) -> FloatArray:
         """Return dT/dt of the diffusion nodes."""
@@ -448,14 +482,14 @@ def test_stiff_network_transient_matches_radau_reference() -> None:
     y = start[:5].copy()
     for t0, t1 in zip(knots[:-1], knots[1:]):
         y = solve_ivp(rhs, (t0, t1), y, method="Radau", rtol=1e-9, atol=1e-9).y[:, -1]
-    out = solve_transient(net, sched, start, 3000.0, 15.0)
-    fine = solve_transient(net, sched, start, 3000.0, 3.75)
+    out = solve_transient(net, sched, start, 3000.0, 15.0, configs.integrator)
+    fine = solve_transient(net, sched, start, 3000.0, 3.75, configs.integrator)
     np.testing.assert_allclose(out.temps_k[-1, :5], y, atol=0.15)
     np.testing.assert_allclose(fine.temps_k[-1, :5], y, atol=0.015)
     assert float(out.temps_k[:, 4].max()) > 1400.0
 
 
-def test_cycle_energy_balance_and_periodic_wrap() -> None:
+def test_cycle_energy_balance_and_periodic_wrap(configs: Configs) -> None:
     """Over a converged cycle the load energy equals the energy radiated to the sink."""
     period = 5566.0
     net = Network(
@@ -473,7 +507,7 @@ def test_cycle_energy_balance_and_periodic_wrap() -> None:
     assert schedule_at(sched, 3.0 * period + 0.3 * period)[0] == pytest.approx(30.0)
     assert schedule_at(sched, period - 0.5e-3)[0] == pytest.approx(17.5)
     assert steady_loads(sched)[0] == pytest.approx(0.6 * 30.0 + 0.4 * 5.0, abs=1e-4)
-    out = solve_cyclic(net, sched, 15.0, 1e-6, 400)
+    out = solve_cyclic(net, sched, 15.0, 1e-6, 400, configs.steady, configs.integrator)
     assert out.converged
     loads = loads_at_times(sched, out.t_s)
     to_space = np.array([radiation_flows(net, temps)[0] for temps in out.temps_k])
@@ -482,17 +516,19 @@ def test_cycle_energy_balance_and_periodic_wrap() -> None:
     assert e_out == pytest.approx(e_in, rel=1e-4)
 
 
-def test_load_step_on_a_large_capacitance_node_integrates() -> None:
+def test_load_step_on_a_large_capacitance_node_integrates(configs: Configs) -> None:
     """A 1 ms load step on a 50 kJ/K node integrates without a Newton failure."""
     sched = LoadSchedule(
         np.array([0.0, 1000.0, 1000.001]), np.array([[0.0, 0.0], [0.0, 0.0], [10.0, 0.0]]), None
     )
-    out = solve_transient(_rc(5.0e4, 1.0, 300.0), sched, np.array([300.0, 300.0]), 3000.0, 15.0)
+    out = solve_transient(
+        _rc(5.0e4, 1.0, 300.0), sched, np.array([300.0, 300.0]), 3000.0, 15.0, configs.integrator
+    )
     exact = 300.0 + 10.0 * (1.0 - math.exp(-(3000.0 - 1000.0005) / 5.0e4))
     assert out.temps_k[-1, 0] == pytest.approx(exact, abs=1e-3)
 
 
-def test_cyclic_converged_means_within_tolerance_of_periodic_state() -> None:
+def test_cyclic_converged_means_within_tolerance_of_periodic_state(configs: Configs) -> None:
     """A converged cyclic result lies within tol_k of the analytic periodic mean."""
     cap, g, t_b, q0, q1, period = 2.0e4, 0.5, 280.0, 10.0, 8.0, 5566.0
     m = 90
@@ -501,8 +537,122 @@ def test_cyclic_converged_means_within_tolerance_of_periodic_state() -> None:
     q[:, 0] = q0 + q1 * np.sin(2.0 * math.pi * ts / period)
     tol = 0.01
     out = solve_cyclic(
-        _rc(cap, g, t_b), LoadSchedule(ts, q, period), 62.0, tol, 400, np.array([250.0, t_b])
+        _rc(cap, g, t_b),
+        LoadSchedule(ts, q, period),
+        62.0,
+        tol,
+        400,
+        configs.steady,
+        configs.integrator,
+        np.array([250.0, t_b]),
     )
     assert out.converged
     mean = float(np.trapezoid(out.temps_k[:, 0], out.t_s)) / period
     assert abs(mean - (t_b + q0 / g)) < tol
+
+
+_P_S = 5400.0
+_DT_S = 70.0
+
+
+def _orbit_case() -> tuple[Network, LoadSchedule, FloatArray]:
+    """Two radiating nodes with a periodic load that has a kink at t = 0, and a start."""
+    net = Network(
+        (
+            _node("a", 4.0e3, 290.0),
+            _node("b", 1.5e3, 280.0),
+            _bound("space", T_SPACE_K),
+            _bound("plate", 290.0),
+        ),
+        (Conductor("ab", "a", "b", 0.8, None), Conductor("bp", "b", "plate", 0.3, None)),
+        (RadLink("as", "a", "space", 0.02), RadLink("bs", "b", "space", 0.01)),
+    )
+    t = np.array([0.0, 0.3, 0.6]) * _P_S  # np.ndarray[float64, (M,)]
+    q = np.array([[40.0, 5.0, 0.0, 0.0], [10.0, 15.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]])
+    start = np.array([300.0, 290.0, T_SPACE_K, 290.0])  # np.ndarray[float64, (N,)]
+    return net, LoadSchedule(t, q, _P_S), start
+
+
+def _assert_rows_match(
+    segments: list[tuple[float, FloatArray, FloatArray]], t_long: FloatArray, temps: FloatArray
+) -> None:
+    """Every row (offset + t, temps) of the segments equals the long run at that time."""
+    for offset, t_seg, temps_seg in segments:
+        idx = np.searchsorted(t_long, offset + t_seg - 1.0e-6)
+        assert np.allclose(t_long[idx], offset + t_seg, rtol=0.0, atol=1.0e-6)
+        assert np.max(np.abs(temps[idx] - temps_seg)) < 1.0e-9
+
+
+def test_orbit_stepper_matches_one_long_transient(configs: Configs) -> None:
+    """N calls of step() equal one solve_transient over N periods."""
+    net, sched, start = _orbit_case()
+    stepper = OrbitStepper(net, sched, start, _DT_S, configs.integrator)
+    n = 3
+    segs = [stepper.step() for _ in range(n)]
+    long = solve_transient(net, sched, start, n * _P_S, _DT_S, configs.integrator)
+    assert stepper.orbits_done == n
+    assert long.t_s.size == n * (segs[0].t_s.size - 1) + 1
+    _assert_rows_match(
+        [(k * _P_S, s.t_s, s.temps_k) for k, s in enumerate(segs)], long.t_s, long.temps_k
+    )
+    assert np.max(np.abs(stepper.temps_k - long.temps_k[-1])) < 1.0e-9
+
+
+def test_orbit_stepper_part_orbit_matches_transient(configs: Configs) -> None:
+    """step() twice then step_to(0.4 P) equals solve_transient to 2.4 P."""
+    net, sched, start = _orbit_case()
+    stepper = OrbitStepper(net, sched, start, _DT_S, configs.integrator)
+    segs = [stepper.step(), stepper.step(), stepper.step_to(0.4 * _P_S)]
+    assert segs[2].t_s[-1] == pytest.approx(0.4 * _P_S)
+    assert stepper.orbits_done == 2
+    long = solve_transient(net, sched, start, 2.4 * _P_S, _DT_S, configs.integrator)
+    _assert_rows_match(
+        [(k * _P_S, s.t_s, s.temps_k) for k, s in enumerate(segs)], long.t_s, long.temps_k
+    )
+
+
+def test_solve_cyclic_equals_manual_stepper_loop(configs: Configs) -> None:
+    """solve_cyclic and a manual OrbitStepper loop give bit-identical arrays."""
+    net, sched, start = _orbit_case()
+    out = solve_cyclic(net, sched, _DT_S, 1.0e-12, 4, configs.steady, configs.integrator, start)
+    stepper = OrbitStepper(net, sched, start, _DT_S, configs.integrator)
+    seg = stepper.step()
+    for _ in range(3):
+        seg = stepper.step()
+    assert out.orbits_run == 4
+    assert not out.converged
+    assert np.array_equal(out.t_s, seg.t_s)
+    assert np.array_equal(out.temps_k, seg.temps_k)
+    assert np.array_equal(out.switch_on, seg.switch_on)
+
+
+def test_settings_change_solver_behaviour(configs: Configs) -> None:
+    """A smaller iteration limit or BDF2 step ratio changes the result."""
+    net = Network(
+        (Node("n", 1.0, False, 300.0), Node("space", 0.0, True, T_SPACE_K)),
+        (),
+        (RadLink("ns", "n", "space", 0.1),),
+    )
+    one = dataclasses.replace(configs.steady, max_iterations=1)
+    assert solve_steady(net, np.array([20.0, 0.0]), configs.steady).converged
+    assert not solve_steady(net, np.array([20.0, 0.0]), one).converged
+    net2, sched, start = _orbit_case()
+    euler_ish = dataclasses.replace(configs.integrator, bdf2_max_step_ratio=1.0)
+    base = solve_transient(net2, sched, start, _P_S, _DT_S, configs.integrator)
+    other = solve_transient(net2, sched, start, _P_S, _DT_S, euler_ish)
+    assert not np.array_equal(base.temps_k, other.temps_k)
+    assert np.allclose(base.temps_k, other.temps_k, atol=0.5)
+
+
+def test_orbit_stepper_rejects_bad_use(configs: Configs) -> None:
+    """OrbitStepper needs a periodic schedule and stops after a part orbit."""
+    net, sched, start = _orbit_case()
+    flat = LoadSchedule(sched.t_s, sched.q_w, None)
+    with pytest.raises(ValueError):
+        OrbitStepper(net, flat, start, _DT_S, configs.integrator)
+    stepper = OrbitStepper(net, sched, start, _DT_S, configs.integrator)
+    stepper.step_to(0.4 * _P_S)
+    with pytest.raises(ValueError):
+        stepper.step()
+    with pytest.raises(ValueError):
+        stepper.step_to(0.5 * _P_S)

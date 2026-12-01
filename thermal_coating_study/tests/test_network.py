@@ -24,6 +24,7 @@ from tcs.network import (
     update_switches,
     validate,
 )
+from tcs.settings import Configs
 from tcs.solve import solve_steady
 from tcs.types import (
     SIGMA_W_PER_M2_K4,
@@ -342,12 +343,12 @@ def test_jacobian_matches_central_differences_on_random_switched_network() -> No
         assert float(res.sum()) == pytest.approx(float(loads.sum()), abs=1e-9)
 
 
-def test_soft_limit_never_exceeds_q_max_and_steady_solution_balances() -> None:
+def test_soft_limit_never_exceeds_q_max_and_steady_solution_balances(configs: Configs) -> None:
     """A limited switch carries at most q_max, and the steady residual closes."""
     net = _random_switched_network(42)
     rng = np.random.default_rng(3)
     loads = np.concatenate([rng.uniform(0.0, 10.0, 9), [0.0, 0.0]])
-    res = solve_steady(net, loads, (True, False, True))
+    res = solve_steady(net, loads, configs.steady, (True, False, True))
     assert res.converged
     assert float(np.abs(node_residual(net, res.temps_k, loads, (True, False, True))).max()) < 1e-6
     cn = compile_network(net)

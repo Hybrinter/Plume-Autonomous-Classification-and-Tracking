@@ -11,6 +11,10 @@ FILES = [
     ROOT / "graphs" / "baseline.json",
     ROOT / "study.json",
     *(ROOT / "environments" / f"{n}.json" for n in ("on_facility", "transfer", "worksite")),
+    *(
+        ROOT / "configs" / f"{n}.json"
+        for n in ("geometry", "loads", "steady", "integrator", "orbit", "transient", "checks")
+    ),
 ]
 
 

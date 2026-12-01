@@ -2,37 +2,55 @@
 
 All solvers are pure functions of their inputs: no I/O and no global state. They share
 one residual and Jacobian routine (``tcs.network.residual_jacobian``) and one damped
-Newton loop (``_newton``).
+Newton loop (``_newton``). ``OrbitStepper`` integrates a periodic schedule one orbit at
+a time; ``solve_cyclic`` is built on it.
 
 Non-obvious behavior:
-    - Newton steps are scaled so that no node moves more than 30 K per iteration, and
-      each node is kept above half of its previous value so temperatures stay positive.
+    - Every tolerance and limit of the solvers comes from the configuration:
+      ``SteadyConfig`` (``steady.json``) for a steady solve and ``IntegratorConfig``
+      (``integrator.json``) for a time step. Only the round-off allowance, the cycle
+      floor, the switch limit of the branch search and the guess ceiling are constants.
+    - Newton steps are scaled so that no node moves more than ``max_step_k`` (30 K in the
+      installed files) per iteration, and each node is kept above half of its previous
+      value so temperatures stay positive.
     - The steady starting point is a linearized solve about the mean boundary temperature
       (radiation replaced by its tangent there). It is clipped to
       [0.5 * coldest boundary, max(2 * hottest boundary, 1000 K)] before Newton starts,
       because for a node that only radiates to a 3 K sink the linearized value is far
-      too hot and the 30 K step limit would make the descent slow.
+      too hot and the step limit would make the descent slow.
     - Switch states are fixed inside every nonlinear solve. The transient solver updates
       them only after each accepted step, so a switch changes state at most once per
       threshold crossing.
     - Time integration is variable-step BDF2. A step uses backward Euler instead when
       there is no history (the first step), right after a switch changed state, or when
-      the step ratio ``h_n / h_(n-1)`` exceeds 2 (variable-step BDF2 loses zero-stability
-      above 1 + sqrt(2)). BDF2 was chosen because it is second order at the 15 s orbit
-      step, it is L-stable for the stiff small nodes, and unlike Crank-Nicolson it does
-      not ring after a load step.
+      the step ratio ``h_n / h_(n-1)`` exceeds ``bdf2_max_step_ratio`` (2 in the installed
+      files; variable-step BDF2 loses zero-stability above 1 + sqrt(2)). BDF2 was chosen
+      because it is second order at the 15 s orbit step, it is L-stable for the stiff
+      small nodes, and unlike Crank-Nicolson it does not ring after a load step.
     - The time grid lands on every schedule sample where the load has a kink or a step.
       Each interval between such points is split into equal steps no longer than
       ``dt_s``. A step that fails to converge is retried as two backward-Euler half steps,
-      up to 8 levels deep; a step that still fails raises RuntimeError.
-    - Newton convergence is a residual below 1e-6 W plus a round-off allowance that scales
-      with the size of the balanced terms, so implicit steps with a very large
-      ``C / h`` (short load steps on heavy nodes, pseudo-boundary nodes) still converge;
-      an implicit step also converges when the Newton update is below 1e-10 K.
-    - ``solve_cyclic`` carries the BDF2 history and the switch states across orbit
-      boundaries, so the returned orbit is a periodic solution of the discrete scheme.
-      It stops on an estimate of the distance to the periodic solution (drift times
-      ``rho / (1 - rho)`` with rho the observed per-orbit contraction), not on the drift.
+      up to ``max_split_depth`` levels deep (8 in the installed files); a step that still
+      fails raises RuntimeError.
+    - Newton convergence is a residual below ``residual_tol_w`` (1e-6 W in the installed
+      files) plus a round-off allowance that scales with the size of the balanced terms,
+      so implicit steps with a very large ``C / h`` (short load steps on heavy nodes,
+      pseudo-boundary nodes) still converge; an implicit step also converges when the
+      Newton update is below ``step_tol_k`` (1e-10 K in the installed files).
+    - ``OrbitStepper`` and ``solve_cyclic`` carry the BDF2 history and the switch states
+      across orbit boundaries, so the returned orbit is a periodic solution of the
+      discrete scheme. ``solve_cyclic`` stops on an estimate of the distance to the
+      periodic solution (drift times ``rho / (1 - rho)`` with rho the observed per-orbit
+      contraction), not on the drift.
+
+Classes:
+    OrbitSegment: one orbit (or a last part orbit) of temperatures and switch states.
+    OrbitStepper: integrates a periodic schedule one orbit at a time.
+
+Functions:
+    solve_steady, solve_steady_branches, solve_transient, solve_cyclic.
+
+Satisfies: spec 4.4 and 8 (thermal simulation redesign).
 """
 
 import itertools
@@ -53,19 +71,13 @@ from .network import (
     update_switches_c,
     validate,
 )
+from .settings import IntegratorConfig, SteadyConfig
 from .types import BoolArray, FloatArray, LoadSchedule, Network, SteadyResult, TransientResult
 
-_TOL_W = 1.0e-6
 _ROUNDOFF_FACTOR = 8.0 * float(np.finfo(np.float64).eps)
-_TOL_STEP_K = 1.0e-10
 _CYCLE_FLOOR_K = 1.0e-12
-_MAX_STEP_K = 30.0
-_MAX_ITER_STEADY = 400
-_MAX_ITER_STEP = 40
-_MAX_SPLIT_DEPTH = 8
 _MAX_BRANCH_SWITCHES = 4
 _GUESS_CEILING_K = 1000.0
-_BDF2_MAX_RATIO = 2.0
 
 
 @dataclass(slots=True)
@@ -84,6 +96,43 @@ class _History:
     states: tuple[bool, ...]
 
 
+@dataclass(slots=True, frozen=True)
+class _NewtonLimits:
+    """Limits of one Newton solve, taken from a SteadyConfig or an IntegratorConfig.
+
+    Inputs (fields):
+        residual_tol_w (float): residual tolerance, W.
+        step_tol_k (float): update tolerance of a time step, K (unused in a steady solve).
+        max_step_k (float): largest change of a node per iteration, K.
+        max_iterations (int): iteration limit.
+    """
+
+    residual_tol_w: float
+    step_tol_k: float
+    max_step_k: float
+    max_iterations: int
+
+
+def _steady_limits(cfg: SteadyConfig) -> _NewtonLimits:
+    """Newton limits of a steady solve.
+
+    Inputs: cfg (SteadyConfig). Outputs: _NewtonLimits.
+    Notes: ``step_tol_k`` is set to 0; the update criterion is never used in a steady
+    solve.
+    """
+    return _NewtonLimits(cfg.residual_tol_w, 0.0, cfg.max_step_k, cfg.max_iterations)
+
+
+def _step_limits(cfg: IntegratorConfig) -> _NewtonLimits:
+    """Newton limits of one implicit time step.
+
+    Inputs: cfg (IntegratorConfig). Outputs: _NewtonLimits.
+    """
+    return _NewtonLimits(
+        cfg.residual_tol_w, cfg.step_tol_k, cfg.max_step_k, cfg.max_iterations_per_step
+    )
+
+
 def _newton(
     cn: CompiledNetwork,
     temps0: FloatArray,
@@ -91,7 +140,7 @@ def _newton(
     states: Sequence[bool],
     cap_over_h: FloatArray | None,
     target_k: FloatArray | None,
-    max_iter: int,
+    limits: _NewtonLimits,
 ) -> tuple[FloatArray, float, bool]:
     """Damped Newton solve of the steady or implicit-step equations on diffusion nodes.
 
@@ -104,20 +153,21 @@ def _newton(
             implicit step, or None for a steady solve.
         target_k (FloatArray (F,) | None): the history combination ``a1 T_n + a2 T_(n-1)``
             on diffusion nodes; used only with ``cap_over_h``.
-        max_iter (int): iteration limit.
+        limits (_NewtonLimits): tolerances, step limit and iteration limit.
     Outputs: tuple (temps (FloatArray (N,)), largest absolute equation residual in W,
     converged (bool)).
     Notes: the equations are ``R_f(T) = 0`` (steady) or
     ``R_f(T) - cap_over_h * (T_f - target) = 0`` (step). A node has converged when its
-    residual is below ``1e-6 W + 8 eps * scale_i``, with ``scale_i = |J_ii| |T_i| +
-    |load_i|`` the size of the terms being balanced (``J_ii`` includes ``cap_over_h``,
+    residual is below ``residual_tol_w + 8 eps * scale_i``, with ``scale_i = |J_ii| |T_i|
+    + |load_i|`` the size of the terms being balanced (``J_ii`` includes ``cap_over_h``,
     eps the float64 machine epsilon). For ordinary networks the second term is below
-    1e-9 W, so the steady balance is still 1e-6 W; it matters only when ``C / h`` is so
-    large (above about 1e7 W/K) that round-off in ``cap_over_h * T`` alone exceeds 1e-6 W.
-    In step mode a regular Newton step whose largest entry is below 1e-10 K also ends
-    the solve as converged (the step is applied first); this is the fallback when even
-    the scaled residual cannot resolve. The step criterion is not used for steady solves,
-    whose Jacobian can be singular. A singular Jacobian falls back to least squares.
+    1e-9 W, so the steady balance is still ``residual_tol_w``; it matters only when
+    ``C / h`` is so large that round-off in ``cap_over_h * T`` alone exceeds the
+    tolerance. In step mode a regular Newton step whose largest entry is below
+    ``step_tol_k`` also ends the solve as converged (the step is applied first); this is
+    the fallback when even the scaled residual cannot resolve. The step criterion is not
+    used for steady solves, whose Jacobian can be singular. A singular Jacobian falls
+    back to least squares.
     """
     g, q_max = link_conductances(cn, states)
     free = cn.free_idx
@@ -125,7 +175,7 @@ def _newton(
     load_abs = np.abs(loads_w[free])  # np.ndarray[float64, (F,)]
     stepping = cap_over_h is not None and target_k is not None
     worst = math.inf
-    for _ in range(max_iter + 1):
+    for _ in range(limits.max_iterations + 1):
         res, jac = residual_jacobian(cn, temps, loads_w, g, q_max, with_jacobian=True)
         assert jac is not None
         f = res[free]  # (F,)
@@ -135,7 +185,7 @@ def _newton(
             jff = jff - np.diag(cap_over_h)
         worst = float(np.max(np.abs(f))) if f.size else 0.0
         scale = np.abs(np.diag(jff)) * np.abs(temps[free]) + load_abs  # (F,)
-        if bool(np.all(np.abs(f) < _TOL_W + _ROUNDOFF_FACTOR * scale)):
+        if bool(np.all(np.abs(f) < limits.residual_tol_w + _ROUNDOFF_FACTOR * scale)):
             return temps, worst, True
         regular = True
         try:
@@ -146,11 +196,11 @@ def _newton(
         big = float(np.max(np.abs(step)))
         if not math.isfinite(big):
             return temps, worst, False
-        if stepping and regular and big < _TOL_STEP_K:
+        if stepping and regular and big < limits.step_tol_k:
             temps[free] = temps[free] + step
             return temps, worst, True
-        if big > _MAX_STEP_K:
-            step = step * (_MAX_STEP_K / big)
+        if big > limits.max_step_k:
+            step = step * (limits.max_step_k / big)
         old = temps[free]
         temps[free] = np.maximum(old + step, 0.5 * old)
     return temps, worst, False
@@ -202,11 +252,12 @@ def _steady_compiled(
     loads: FloatArray,
     states: tuple[bool, ...],
     guess_k: FloatArray | None,
+    cfg: SteadyConfig,
 ) -> SteadyResult:
     """Steady solve on a compiled network for fixed switch states.
 
     Inputs: cn (CompiledNetwork); loads (FloatArray (N,)); states (tuple[bool, ...]);
-    guess_k (FloatArray (N,) | None).
+    guess_k (FloatArray (N,) | None); cfg (SteadyConfig).
     Outputs: SteadyResult.
     """
     if guess_k is None:
@@ -217,7 +268,7 @@ def _steady_compiled(
             raise ValueError(f"guess_k must have shape ({cn.n},)")
         start[cn.boundary] = cn.node_temp_k[cn.boundary]
         start = np.maximum(start, 1.0e-3)
-    temps, worst, ok = _newton(cn, start, loads, states, None, None, _MAX_ITER_STEADY)
+    temps, worst, ok = _newton(cn, start, loads, states, None, None, _steady_limits(cfg))
     consistent = update_switches_c(cn, temps, states) == states
     return SteadyResult(
         node_names=cn.names,
@@ -232,6 +283,7 @@ def _steady_compiled(
 def solve_steady(
     net: Network,
     loads_w: FloatArray,
+    cfg: SteadyConfig,
     switch_on: Sequence[bool] | None = None,
     guess_k: FloatArray | None = None,
 ) -> SteadyResult:
@@ -240,13 +292,14 @@ def solve_steady(
     Inputs:
         net (Network): validated on entry (ValueError if bad).
         loads_w (FloatArray (N,)): heat loads, W; boundary entries ignored.
+        cfg (SteadyConfig): Newton tolerance, step limit and iteration limit.
         switch_on (Sequence[bool] | None): switch states; None means
             ``initial_switch_states``.
         guess_k (FloatArray (N,) | None): start temperatures, K; None means a linearized
             solve about the mean boundary temperature.
     Outputs: SteadyResult. ``converged`` is True when every diffusion-node residual is
-    below 1e-6 W plus a round-off allowance of ``8 eps`` times the size of the balanced
-    terms (below 1e-9 W for ordinary networks; see ``_newton``). ``self_consistent`` is
+    below ``cfg.residual_tol_w`` plus a round-off allowance of ``8 eps`` times the size of
+    the balanced terms (below 1e-9 W for ordinary networks; see ``_newton``). ``self_consistent`` is
     True when ``update_switches`` at the solution returns the assumed states.
     Notes: damped Newton with an analytic Jacobian; see the module notes.
     """
@@ -256,13 +309,15 @@ def solve_steady(
     states = cn.sw_initial if switch_on is None else tuple(bool(s) for s in switch_on)
     if len(states) != cn.sw_cond.size:
         raise ValueError(f"expected {cn.sw_cond.size} switch states")
-    return _steady_compiled(cn, loads, states, guess_k)
+    return _steady_compiled(cn, loads, states, guess_k, cfg)
 
 
-def solve_steady_branches(net: Network, loads_w: FloatArray) -> tuple[SteadyResult, ...]:
+def solve_steady_branches(
+    net: Network, loads_w: FloatArray, cfg: SteadyConfig
+) -> tuple[SteadyResult, ...]:
     """Solve the steady state for every combination of switch states.
 
-    Inputs: net (Network); loads_w (FloatArray (N,)), W.
+    Inputs: net (Network); loads_w (FloatArray (N,)), W; cfg (SteadyConfig).
     Outputs: tuple[SteadyResult, ...], the converged and self-consistent solutions, in
     the order of ``itertools.product((False, True), repeat=K)``. More than one result
     means the network is multistable; zero results means no consistent steady state
@@ -277,7 +332,7 @@ def solve_steady_branches(net: Network, loads_w: FloatArray) -> tuple[SteadyResu
     loads = _check_loads(cn, loads_w)
     found: list[SteadyResult] = []
     for combo in itertools.product((False, True), repeat=k):
-        res = _steady_compiled(cn, loads, tuple(combo), None)
+        res = _steady_compiled(cn, loads, tuple(combo), None, cfg)
         if res.converged and res.self_consistent:
             found.append(res)
     return tuple(found)
@@ -312,12 +367,13 @@ def _try_step(
     h: float,
     loads_new: FloatArray,
     allow_bdf2: bool,
+    cfg: IntegratorConfig,
 ) -> FloatArray | None:
     """Attempt one implicit step of length h.
 
     Inputs: cn (CompiledNetwork); temps_n (FloatArray (N,)), current temperatures;
     hist (_History); h (float), s; loads_new (FloatArray (N,)), loads at the new time;
-    allow_bdf2 (bool), False forces backward Euler.
+    allow_bdf2 (bool), False forces backward Euler; cfg (IntegratorConfig).
     Outputs: FloatArray (N,) of new temperatures, or None if Newton did not converge.
     Notes: variable-step BDF2 with ``w = h / h_prev``:
     ``T - (1+w)^2/(1+2w) T_n + w^2/(1+2w) T_(n-1) = h (1+w)/(1+2w) f(T)``.
@@ -325,7 +381,7 @@ def _try_step(
     free = cn.free_idx
     cap = cn.cap_j_per_k[free]  # (F,)
     prev = hist.temps_prev
-    use_bdf2 = allow_bdf2 and prev is not None and h / hist.h_prev <= _BDF2_MAX_RATIO
+    use_bdf2 = allow_bdf2 and prev is not None and h / hist.h_prev <= cfg.bdf2_max_step_ratio
     if use_bdf2 and prev is not None:
         w = h / hist.h_prev
         a1 = (1.0 + w) ** 2 / (1.0 + 2.0 * w)
@@ -341,7 +397,7 @@ def _try_step(
         target = temps_n[free].copy()
         guess = temps_n.copy()
     temps, _, ok = _newton(
-        cn, guess, loads_new, hist.states, cap / (beta * h), target, _MAX_ITER_STEP
+        cn, guess, loads_new, hist.states, cap / (beta * h), target, _step_limits(cfg)
     )
     return temps if ok else None
 
@@ -355,31 +411,32 @@ def _advance(
     t1: float,
     loads_new: FloatArray,
     depth: int,
+    cfg: IntegratorConfig,
 ) -> FloatArray:
     """Advance from t0 to t1, splitting the step in half on Newton failure.
 
     Inputs: cn (CompiledNetwork); schedule (LoadSchedule); temps_n (FloatArray (N,));
     hist (_History), updated in place; t0, t1 (float), s; loads_new (FloatArray (N,)),
-    loads at t1; depth (int), current split depth.
+    loads at t1; depth (int), current split depth; cfg (IntegratorConfig).
     Outputs: FloatArray (N,), temperatures at t1.
     Notes: split sub-steps are backward Euler. Switch states are not updated inside a
-    split; the caller updates them after the whole step. Raises RuntimeError after 8
-    levels of splitting.
+    split; the caller updates them after the whole step. Raises RuntimeError after
+    ``cfg.max_split_depth`` levels of splitting.
     """
     h = t1 - t0
-    new = _try_step(cn, temps_n, hist, h, loads_new, depth == 0)
+    new = _try_step(cn, temps_n, hist, h, loads_new, depth == 0, cfg)
     if new is not None:
         hist.temps_prev = temps_n
         hist.h_prev = h
         return new
-    if depth >= _MAX_SPLIT_DEPTH:
+    if depth >= cfg.max_split_depth:
         raise RuntimeError(f"implicit step did not converge at t = {t1:.6g} s")
     t_mid = 0.5 * (t0 + t1)
     loads_mid = loads_at_times(schedule, np.array([t_mid]))[0]
     hist.temps_prev = None
-    mid = _advance(cn, schedule, temps_n, hist, t0, t_mid, loads_mid, depth + 1)
+    mid = _advance(cn, schedule, temps_n, hist, t0, t_mid, loads_mid, depth + 1, cfg)
     hist.temps_prev = None
-    end = _advance(cn, schedule, mid, hist, t_mid, t1, loads_new, depth + 1)
+    end = _advance(cn, schedule, mid, hist, t_mid, t1, loads_new, depth + 1, cfg)
     hist.temps_prev = None
     return end
 
@@ -391,12 +448,13 @@ def _integrate(
     loads: FloatArray,
     start_k: FloatArray,
     hist: _History,
+    cfg: IntegratorConfig,
 ) -> tuple[FloatArray, BoolArray]:
     """Integrate over a precomputed grid.
 
     Inputs: cn (CompiledNetwork); schedule (LoadSchedule); grid (FloatArray (S + 1,)), s;
     loads (FloatArray (S + 1, N)), loads on the grid; start_k (FloatArray (N,)); hist
-    (_History), updated in place.
+    (_History), updated in place; cfg (IntegratorConfig).
     Outputs: tuple (temps (FloatArray (S + 1, N)), states (BoolArray (S + 1, K))).
     Notes: switch states are updated after every accepted step; a change forces the next
     step to be backward Euler.
@@ -409,7 +467,8 @@ def _integrate(
     temps_out[0] = temps
     states_out[0] = hist.states
     for i in range(1, n_out):
-        temps = _advance(cn, schedule, temps, hist, float(grid[i - 1]), float(grid[i]), loads[i], 0)
+        t0, t1 = float(grid[i - 1]), float(grid[i])
+        temps = _advance(cn, schedule, temps, hist, t0, t1, loads[i], 0, cfg)
         new_states = update_switches_c(cn, temps, hist.states)
         if new_states != hist.states:
             hist.states = new_states
@@ -443,7 +502,12 @@ def _prepare(
 
 
 def solve_transient(
-    net: Network, schedule: LoadSchedule, start_k: FloatArray, t_end_s: float, dt_s: float
+    net: Network,
+    schedule: LoadSchedule,
+    start_k: FloatArray,
+    t_end_s: float,
+    dt_s: float,
+    cfg: IntegratorConfig,
 ) -> TransientResult:
     """Integrate the network in time from t = 0 to t_end_s.
 
@@ -452,6 +516,7 @@ def solve_transient(
         start_k (FloatArray (N,)): initial temperatures, K; boundary entries are replaced
             by the prescribed values.
         t_end_s (float): end time, s. dt_s (float): largest step, s.
+        cfg (IntegratorConfig): Newton and BDF2 settings of a time step.
     Outputs: TransientResult with output at every step (t = 0 included),
     ``converged=True``, ``orbits_run=0``, ``cycle_error_k=0.0``.
     Notes: variable-step BDF2 with backward-Euler restarts (see the module notes).
@@ -461,7 +526,7 @@ def solve_transient(
     grid = _time_grid(schedule, t_end_s, dt_s)
     loads = loads_at_times(schedule, grid)
     hist = _History(temps_prev=None, h_prev=dt_s, states=cn.sw_initial)
-    temps, states = _integrate(cn, schedule, grid, loads, start, hist)
+    temps, states = _integrate(cn, schedule, grid, loads, start, hist, cfg)
     return TransientResult(
         node_names=cn.names,
         t_s=grid,
@@ -473,12 +538,153 @@ def solve_transient(
     )
 
 
+@dataclass(slots=True, frozen=True)
+class OrbitSegment:
+    """One orbit, or the last part of an orbit, integrated by ``OrbitStepper``.
+
+    Inputs (fields):
+        t_s (FloatArray (S + 1,)): s from the start of this orbit; row 0 is 0.
+        temps_k (FloatArray (S + 1, N)): temperatures, K; row 0 is the start state.
+        switch_on (BoolArray (S + 1, K)): switch states after each step.
+    """
+
+    t_s: FloatArray  # np.ndarray[float64, (S + 1,)]
+    temps_k: FloatArray  # np.ndarray[float64, (S + 1, N)]
+    switch_on: BoolArray  # np.ndarray[bool, (S + 1, K)]
+
+
+class OrbitStepper:
+    """Integrate a periodic schedule one orbit at a time.
+
+    Inputs:
+        net (Network): validated and compiled once.
+        schedule (LoadSchedule): must have ``period_s`` set (ValueError otherwise).
+        start_k (FloatArray (N,)): start temperatures, K; boundary entries are replaced.
+        dt_s (float): largest step, s.
+        cfg (IntegratorConfig): Newton and BDF2 settings of a time step.
+    Notes:
+        - The period grid and its loads are built once. Every ``step`` uses the same
+          grid, so the arithmetic of each orbit is the same as in ``solve_cyclic``.
+        - The BDF2 history (previous state and step) and the switch states carry over
+          from one call to the next, as in one long ``solve_transient``. The history
+          starts empty (backward Euler first) with ``h_prev = dt_s``.
+        - ``step_to(t_s)`` with ``t_s`` below the period ends the stepper; any further
+          ``step`` or ``step_to`` raises ValueError.
+    """
+
+    __slots__ = (
+        "_cn",
+        "_schedule",
+        "_dt_s",
+        "_cfg",
+        "_period",
+        "_grid",
+        "_loads",
+        "_hist",
+        "_temps",
+        "_orbits",
+        "_finished",
+    )
+
+    def __init__(
+        self,
+        net: Network,
+        schedule: LoadSchedule,
+        start_k: FloatArray,
+        dt_s: float,
+        cfg: IntegratorConfig,
+    ) -> None:
+        """Validate, compile, and build the period grid and its loads.
+
+        Inputs: see the class docstring. Outputs: None.
+        """
+        if schedule.period_s is None:
+            raise ValueError("OrbitStepper needs a periodic schedule")
+        cn, start = _prepare(net, schedule, start_k)
+        self._cn = cn
+        self._schedule = schedule
+        self._dt_s = dt_s
+        self._cfg = cfg
+        self._period: float = schedule.period_s
+        self._grid = _time_grid(schedule, self._period, dt_s)  # np.ndarray[float64, (S + 1,)]
+        self._loads = loads_at_times(schedule, self._grid)  # np.ndarray[float64, (S + 1, N)]
+        self._hist = _History(temps_prev=None, h_prev=dt_s, states=cn.sw_initial)
+        self._temps: FloatArray = start  # np.ndarray[float64, (N,)]
+        self._orbits = 0
+        self._finished = False
+
+    @property
+    def period_s(self) -> float:
+        """Period of the schedule. Outputs: float, s."""
+        return self._period
+
+    @property
+    def node_names(self) -> tuple[str, ...]:
+        """Node names in column order. Outputs: tuple[str, ...]."""
+        return self._cn.names
+
+    @property
+    def orbits_done(self) -> int:
+        """Whole orbits integrated so far. Outputs: int."""
+        return self._orbits
+
+    @property
+    def temps_k(self) -> FloatArray:
+        """Current state. Outputs: FloatArray (N,), K, a copy."""
+        return self._temps.copy()
+
+    def _run(self, grid: FloatArray, loads: FloatArray) -> OrbitSegment:
+        """Integrate over a grid from the current state and keep the end state.
+
+        Inputs: grid (FloatArray (S + 1,)), s from the start of the orbit; loads
+        (FloatArray (S + 1, N)), W. Outputs: OrbitSegment.
+        """
+        if self._finished:
+            raise ValueError("the stepper ended with a part orbit; it cannot go on")
+        temps, states = _integrate(
+            self._cn, self._schedule, grid, loads, self._temps, self._hist, self._cfg
+        )
+        self._temps = temps[-1].copy()
+        return OrbitSegment(t_s=grid.copy(), temps_k=temps, switch_on=states)
+
+    def step(self) -> OrbitSegment:
+        """Integrate one whole period from the current state.
+
+        Outputs: OrbitSegment with ``t_s`` from 0 to the period.
+        """
+        segment = self._run(self._grid, self._loads)
+        self._orbits += 1
+        return segment
+
+    def step_to(self, t_s: float) -> OrbitSegment:
+        """Integrate the first ``t_s`` seconds of the next orbit.
+
+        Inputs: t_s (float), s, in (0, period].
+        Outputs: OrbitSegment with ``t_s`` from 0 to ``t_s``.
+        Notes: the grid lands on the breakpoints of the part; the loads are the schedule
+        at those times. ``t_s`` equal to the period counts as a whole orbit and the
+        stepper goes on; a shorter part ends it.
+        """
+        if not 0.0 < t_s <= self._period:
+            raise ValueError("t_s must be above 0 and at most the period")
+        grid = _time_grid(self._schedule, t_s, self._dt_s)  # np.ndarray[float64, (S + 1,)]
+        loads = loads_at_times(self._schedule, grid)  # np.ndarray[float64, (S + 1, N)]
+        segment = self._run(grid, loads)
+        if t_s < self._period:
+            self._finished = True
+        else:
+            self._orbits += 1
+        return segment
+
+
 def solve_cyclic(
     net: Network,
     schedule: LoadSchedule,
     dt_s: float,
     tol_k: float,
     max_orbits: int,
+    steady: SteadyConfig,
+    integrator: IntegratorConfig,
     start_k: FloatArray | None = None,
 ) -> TransientResult:
     """Integrate whole periods until the temperatures repeat.
@@ -487,6 +693,8 @@ def solve_cyclic(
         net (Network); schedule (LoadSchedule) with ``period_s`` set.
         dt_s (float): largest step, s. tol_k (float): repeat tolerance, K.
         max_orbits (int): largest number of periods to integrate, >= 1.
+        steady (SteadyConfig): settings of the default start solve.
+        integrator (IntegratorConfig): Newton and BDF2 settings of a time step.
         start_k (FloatArray (N,) | None): start temperatures; None means the steady
             solution for ``steady_loads(schedule)`` with the initial switch states.
     Outputs: TransientResult for the last period only, ``t_s`` from 0 to ``period_s``.
@@ -494,6 +702,7 @@ def solve_cyclic(
     periodic solution is below ``tol_k`` (see Notes). ``cycle_error_k`` is the raw drift
     ``d_n``, the largest absolute start-to-end difference over the last period.
     Notes:
+        - The orbits are integrated by ``OrbitStepper``.
         - The drift alone understates the error: with a slowest time constant tau the
           drift contracts by ``rho = exp(-P / tau)`` per period, and the remaining
           distance to the periodic state at the end of the period is the geometric tail
@@ -520,35 +729,28 @@ def solve_cyclic(
     if start_k is None:
         validate(net)
         cn0 = compile_network(net)
-        first = _steady_compiled(cn0, steady_loads(schedule), cn0.sw_initial, None)
+        first = _steady_compiled(cn0, steady_loads(schedule), cn0.sw_initial, None, steady)
         start_k = first.temps_k if first.converged else cn0.node_temp_k
-    cn, start = _prepare(net, schedule, start_k)
-    period = schedule.period_s
-    grid = _time_grid(schedule, period, dt_s)
-    loads = loads_at_times(schedule, grid)
-    hist = _History(temps_prev=None, h_prev=dt_s, states=cn.sw_initial)
-    temps = start
+    stepper = OrbitStepper(net, schedule, start_k, dt_s, integrator)
     drifts: list[float] = []
     converged = False
-    orbits = 0
-    out_t = np.empty((0, cn.n))
-    out_s = np.empty((0, int(cn.sw_cond.size)), dtype=np.bool_)
-    while orbits < max_orbits:
-        out_t, out_s = _integrate(cn, schedule, grid, loads, temps, hist)
-        orbits += 1
-        drifts.append(float(np.max(np.abs(out_t[-1] - out_t[0]))))
-        temps = out_t[-1]
+    segment = stepper.step()
+    while True:
+        drifts.append(float(np.max(np.abs(segment.temps_k[-1] - segment.temps_k[0]))))
         if _cycle_error_estimate(drifts) < tol_k:
             converged = True
             break
+        if stepper.orbits_done >= max_orbits:
+            break
+        segment = stepper.step()
     return TransientResult(
-        node_names=cn.names,
-        t_s=grid,
-        temps_k=out_t,
-        switch_on=out_s,
+        node_names=stepper.node_names,
+        t_s=segment.t_s,
+        temps_k=segment.temps_k,
+        switch_on=segment.switch_on,
         converged=converged,
-        orbits_run=orbits,
-        cycle_error_k=drifts[-1] if drifts else math.inf,
+        orbits_run=stepper.orbits_done,
+        cycle_error_k=drifts[-1],
     )
 
 

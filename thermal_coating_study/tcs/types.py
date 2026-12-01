@@ -51,10 +51,12 @@ tcs.network
     radiation_flows(net: Network, temps_k: FloatArray) -> FloatArray
     update_switches(net, temps_k, switch_on: Sequence[bool]) -> tuple[bool, ...]
 tcs.solve
-    solve_steady(net, loads_w, switch_on=None, guess_k=None) -> SteadyResult
-    solve_steady_branches(net, loads_w) -> tuple[SteadyResult, ...]
-    solve_transient(net, schedule, start_k, t_end_s, dt_s) -> TransientResult
-    solve_cyclic(net, schedule, dt_s, tol_k, max_orbits, start_k=None) -> TransientResult
+    solve_steady(net, loads_w, cfg, switch_on=None, guess_k=None) -> SteadyResult
+    solve_steady_branches(net, loads_w, cfg) -> tuple[SteadyResult, ...]
+    solve_transient(net, schedule, start_k, t_end_s, dt_s, cfg) -> TransientResult
+    solve_cyclic(net, schedule, dt_s, tol_k, max_orbits, steady, integrator,
+                 start_k=None) -> TransientResult
+    OrbitStepper(net, schedule, start_k, dt_s, cfg).step() -> OrbitSegment
 """
 
 import enum

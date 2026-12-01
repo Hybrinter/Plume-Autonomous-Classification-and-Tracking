@@ -1,4 +1,4 @@
-"""Canonical layout of graph, environment and study files (``thermal.py fmt``, rule S8).
+"""Canonical layout of graph, environment, study and config files (``fmt``, rule S8).
 
 The writer works on the raw parsed JSON, so nothing is converted or lost: numbers keep
 their written type (an integer stays an integer) and every key stays.
@@ -41,6 +41,27 @@ TOP_ORDER: dict[str, tuple[str, ...]] = {
     "tcs-study/1": (
         "schema", "description", "coatings", "orbit", "flux_sets", "space_temp_k",
         "guideline_c", "schedules", "numerics",
+    ),
+    "tcs-config-geometry/1": (
+        "schema", "description", "rays_per_surface", "ray_seed", "visibility_directions",
+        "visibility_points_per_surface", "chunk_rays",
+    ),
+    "tcs-config-loads/1": ("schema", "description", "flux_steps_per_orbit"),
+    "tcs-config-steady/1": (
+        "schema", "description", "residual_tol_w", "max_step_k", "max_iterations",
+    ),
+    "tcs-config-integrator/1": (
+        "schema", "description", "residual_tol_w", "step_tol_k", "max_step_k",
+        "max_iterations_per_step", "max_split_depth", "bdf2_max_step_ratio",
+    ),
+    "tcs-config-orbit/1": ("schema", "description", "dt_s", "tol_k", "max_orbits"),
+    "tcs-config-transient/1": (
+        "schema", "description", "dt_s", "settle_tol_k", "settle_confirm_orbits",
+        "default_max_orbits",
+    ),
+    "tcs-config-checks/1": (
+        "schema", "description", "max_back_hit", "geometry_check_tol", "energy_imbalance_max",
+        "mean_vs_steady_warn_k", "bound_tol_k",
     ),
 }  # fmt: skip
 

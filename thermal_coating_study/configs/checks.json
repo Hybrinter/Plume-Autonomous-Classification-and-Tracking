@@ -1,0 +1,9 @@
+{
+  "schema": "tcs-config-checks/1",
+  "description": "Limits of the check rules. None of these is in the cache key.",
+  "max_back_hit": 0.001,
+  "geometry_check_tol": 0.01,
+  "energy_imbalance_max": 0.001,
+  "mean_vs_steady_warn_k": 3.0,
+  "bound_tol_k": 0.01
+}

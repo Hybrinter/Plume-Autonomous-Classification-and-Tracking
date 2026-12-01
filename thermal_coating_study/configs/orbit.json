@@ -1,0 +1,7 @@
+{
+  "schema": "tcs-config-orbit/1",
+  "description": "The repeating orbit, and the time step of an until_settled transient.",
+  "dt_s": 5.0,
+  "tol_k": 0.001,
+  "max_orbits": 2000
+}

@@ -1,0 +1,7 @@
+{
+  "schema": "tcs-config-steady/1",
+  "description": "Newton solve of a steady state: the bound cases and the orbit-mean state.",
+  "residual_tol_w": 1e-06,
+  "max_step_k": 30.0,
+  "max_iterations": 400
+}

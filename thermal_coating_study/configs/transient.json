@@ -1,0 +1,8 @@
+{
+  "schema": "tcs-config-transient/1",
+  "description": "The transient and its stop rule.",
+  "dt_s": 15.0,
+  "settle_tol_k": 0.1,
+  "settle_confirm_orbits": 2,
+  "default_max_orbits": 200
+}

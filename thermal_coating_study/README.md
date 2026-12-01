@@ -19,8 +19,6 @@ part of the repository gates.
 - `environments/README.md`: the environment file format.
 - `design/DESIGN.md`: the specification of this tool.
 - `research/`: research notes; `research/reviews/` holds independent checks of them.
-- `archive/2026-11_v1_study/`: the results of the first study. The code that made them is
-  gone; see the README there.
 
 ## Commands
 
@@ -157,7 +155,6 @@ thermal_coating_study/
   tests/              one test file per module, test_example.py runs the example
   design/             the specification
   research/           research notes
-  archive/            results of the first study
   runs/  .cache/      generated, not in git
 ```
 

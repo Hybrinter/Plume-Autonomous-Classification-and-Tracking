@@ -531,7 +531,6 @@ thermal_coating_study/
   tests/                 one test file per module; physics tests kept
   research/              unchanged
   design/                this spec and environment_investigation.md
-  archive/2026-11_v1_study/   old RESULTS.md, results/, core_breakdown.html
   runs/  .cache/         generated, ignored by git
 ```
 
@@ -1351,7 +1350,7 @@ Your review, in order: the text diff; `thermal.py diff parent child`; `view.html
 | File | Fate |
 |---|---|
 | `INPUTS.md` | stays the record of what was stated and researched; updated on 2026-11-30 (4.4). A short new section maps each of its sections to the graph, environment or study file |
-| `RESULTS.md`, `results/`, `core_breakdown.html` | moved to `archive/2026-11_v1_study/` |
+| `RESULTS.md`, `results/`, `core_breakdown.html` | deleted (they were first moved to `archive/2026-11_v1_study/`; the owner then removed the archive) |
 | `research/` | unchanged |
 | `README.md` | rewritten: what the tool is, the six commands, the layout, the known limits of 5.6 |
 | `design/` | this spec; the example files move to `graphs/`, `environments/` and `study.json` |

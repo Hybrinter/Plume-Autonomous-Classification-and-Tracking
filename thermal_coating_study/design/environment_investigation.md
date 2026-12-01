@@ -9,8 +9,8 @@ Tags as in `INPUTS.md`: GIVEN, DERIVED, VERIFIED (source opened), SNIPPET (searc
 text only), ASSUMED, OPEN. Three more words are used for my own numbers:
 
 - MEASURED-OLD: read from the tables of the first study (`s1_screening.csv`, `s3_maps.csv`
-  at commit 6fe264a; the study is now under `archive/2026-11_v1_study/` and these tables
-  are no longer in the repository). They come from the old model with its per-direction
+  at commit 6fe264a; the results of that study and these tables are no longer in the
+  repository, only in its git history). They come from the old model with its per-direction
   blockage assumptions. They are used here for the size of an effect, not as a reference.
 - ESTIMATED: from a throwaway script written for this note (not in the repository). It uses
   `tcs.env.face_fluxes` for the Sun and Earth loads and an isothermal box (5 faces,

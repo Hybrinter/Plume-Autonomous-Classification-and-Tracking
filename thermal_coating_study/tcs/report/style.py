@@ -111,19 +111,28 @@ def panel_grid(count: int, max_columns: int = MAX_COLUMNS) -> tuple[int, int]:
     return int(math.ceil(max(count, 1) / columns)), columns
 
 
-def new_figure(rows: int, columns: int, width_in: float = PANEL_W_IN) -> Figure:
+def new_figure(
+    rows: int,
+    columns: int,
+    width_in: float = PANEL_W_IN,
+    panel_h_in: float = PANEL_H_IN,
+    hspace: float = 0.55,
+) -> Figure:
     """Empty figure sized for a panel grid, with an Agg canvas.
 
-    Inputs: rows, columns (int); width_in (float): width of one panel, inch.
+    Inputs: rows, columns (int); width_in, panel_h_in (float): size of one panel, inch;
+        hspace (float): vertical gap between panels as a fraction of a panel height.
     Outputs: Figure; title and legend space is added above and below the panels.
+    Notes: fixed margins (no ``tight_layout``): faster, and the layout does not depend
+    on the text extents.
     """
     width = width_in * columns
-    height = PANEL_H_IN * rows + TITLE_H_IN + LEGEND_H_IN
+    height = panel_h_in * rows + TITLE_H_IN + LEGEND_H_IN
     fig = Figure(figsize=(width, height), dpi=DPI)
     FigureCanvasAgg(fig)
-    bottom = LEGEND_H_IN / height + 0.06
+    bottom = (LEGEND_H_IN + 0.45) / height
     top = 1.0 - TITLE_H_IN / height
-    fig.subplots_adjust(left=0.08, right=0.98, bottom=bottom, top=top, wspace=0.25, hspace=0.45)
+    fig.subplots_adjust(left=0.08, right=0.98, bottom=bottom, top=top, wspace=0.25, hspace=hspace)
     return fig
 
 

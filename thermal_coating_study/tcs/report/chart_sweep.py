@@ -102,18 +102,6 @@ def _steady(row: CaseRow) -> float:
     return row.t_steady_c if row.t_steady_c is not None else row.t_mean_c
 
 
-def _lines(rows: Sequence[CaseRow], cyclic: bool, free: bool) -> list[tuple[Stat, FloatArray, FloatArray]]:
-    """Lines of one coating and node.
-
-    Inputs: rows: of one coating and node, x set; cyclic, free (bool).
-    Outputs: list of (stat, x, y), x sorted. See the module docstring.
-    """
-    by_x: dict[float, list[CaseRow]] = {}
-    for row in rows:
-        by_x.setdefault(row.x, []).append(row) if False else None  # placeholder never used
-    return []
-
-
 def _group(rows: Sequence[CaseRow], duty_axis: bool) -> dict[float, list[CaseRow]]:
     """Rows grouped by x value, x sorted. Inputs: rows; duty_axis (bool)."""
     grouped: dict[float, list[CaseRow]] = {}

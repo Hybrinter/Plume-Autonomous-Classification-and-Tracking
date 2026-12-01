@@ -141,8 +141,10 @@ def test_kernel_regions() -> None:
     """Caps and patches convert with radians and unit toward vectors."""
     regions = kernel_regions(_env("on_facility"))
     assert regions[0].shape is RegionShape.PATCH
-    assert regions[0].az_rad == pytest.approx((math.radians(10.0), math.radians(170.0)))
+    assert regions[0].az_rad == pytest.approx((math.radians(190.0), math.radians(350.0)))
     assert regions[1].shape is RegionShape.CAP
-    assert np.allclose(regions[1].toward, [0.0, 1.0, 0.0])
+    assert np.allclose(regions[1].toward, [0.0, -1.0, 0.0])
     assert regions[1].half_angle_rad == pytest.approx(math.radians(60.0))
+    assert regions[2].shape is RegionShape.PATCH
+    assert regions[2].el_rad == pytest.approx((math.radians(-45.0), math.radians(-16.0)))
     assert kernel_regions(_env("transfer")) == ()

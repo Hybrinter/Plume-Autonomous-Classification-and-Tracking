@@ -85,7 +85,9 @@ uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q
 Measured on an idle 4-core machine with the example (`graphs/baseline.json`, three
 environments, four coatings, both coating lives) and the settings of `study.json`
 (800,000 rays per surface, 8000 visibility directions, 576 visibility points per surface,
-1440 flux samples per orbit, orbit time step 5 s, repeat tolerance 0.001 K).
+1440 flux samples per orbit, orbit time step 5 s, repeat tolerance 0.001 K). These times
+and the accuracy figures of the next section were measured with the on-facility geometry
+of 2026-11-30; the cases and their grids are the same now.
 
 | Command | Geometry cached |
 |---|---|
@@ -236,19 +238,29 @@ Sky regions:
 
 - A sky region is black, has the temperature of its node, does not change during an orbit
   and reflects no sunlight. Sunlight reflected by the station is not modelled.
-- A sky region hides the Earth behind it. In the example, the 60 deg starboard cone of
-  `on_facility.json` reaches below the Earth's limb and removes part of the Earth view of
-  the starboard and nadir faces.
-- The sky regions of the example are placeholders until the polar plots are read.
+- A sky region hides the Earth behind it. In the example, the region `starboard_far` of
+  `on_facility.json` reaches below the Earth's limb (19.3 deg below the horizontal) and
+  removes part of the Earth view of the starboard face. It lies below the path of the Sun
+  at beta -75 deg: the starboard face keeps its direct Sun.
+- The sky regions of the example are placeholders until the polar plots of document
+  EC-4833 are read. The TAMU SPIRIT program holds that document; it is CUI, and only the
+  regions derived for the model go into this folder.
 
 Inputs of the example:
 
 - The station temperatures, the tray, the facility layout and every attachment
   conductance (the mount and the tray bolts) in the example environment files are
-  assumptions. They are tagged ASSUMED; `validation.md` lists them, and those that wait
-  for Aegis in a table of their own.
-- The carrier and the facility are boundary temperatures. The schema allows a floating
-  carrier (a `diffusion` node and a conductor) when the values are known.
+  assumptions. They are tagged ASSUMED; `validation.md` lists them. Those that Aegis can
+  still answer (which end of the nadir face slot N3 is, what slots N1 and N2 hold) carry
+  "Waits for Aegis" in their note and have a table of their own.
+- The on-facility example is at ELC-3 Site 3, slot N3, with the mount at 0.1 W/K through
+  isolators that are payload hardware and a clear-anodize PC plate. The Jetson (port
+  kickplate) faces the ELC wall.
+- The carrier (PC) is a boundary temperature, +45 / -35 C, assumed from measured carrier
+  extremes. Aegis cannot share the station thermal model and gives no carrier
+  temperature. The -46 to +50 C in the Aegis reply is a range for the design of the
+  experiment, not a carrier temperature; the model does not use it. The schema allows a
+  floating carrier (a `diffusion` node and a conductor) if the values become known.
 
 Left out on purpose:
 

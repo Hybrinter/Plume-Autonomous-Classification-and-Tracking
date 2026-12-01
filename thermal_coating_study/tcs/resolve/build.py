@@ -7,19 +7,8 @@ with the site). A ``free`` environment gives them at orientation 0, and the refe
 loads at orientation 0 and at the orientation named by ``reference_loads`` (once if it is
 0).
 
-Reference loads. For each point (frame, beta) of ``reference_loads`` and each surface
-(payload and near): the orbit-mean incident power per band (W = mean flux x net area),
-the same with nothing in the way (``incident_clear``), and the power the surface absorbs
-at each coating and life with reflections (R11: solar band = direct + albedo with
-absorptances, infrared band = Earth infrared with emittances).
-
-Rules raised here:
-    - G8 (ERROR): an ``incident`` band above its ``incident_clear`` by more than
-      ``G8_REL`` (1e-9) relative plus ``G8_ABS`` (1e-12 W). By construction (every weight
-      is in [0, 1]) the difference is at most rounding, about 1e-15 relative; the allowance
-      covers that and the summation order of the matrix products.
-    - E3 (ERROR): absorbed plus lost differs from incident by more than 1e-9 relative, per
-      band, at a reference point (``bookkeeping_error`` holds the largest value).
+Reference loads (and rules G8 and E3) are computed by ``refloads``; this module raises
+the E3 finding from their largest bookkeeping error.
 
 Functions: poses_used, reference_frame, reference_points, exchange_for, build_resolved.
 
@@ -36,8 +25,6 @@ from ..cases.envload import (
     LoadView,
     earth_views,
     free_frames,
-    incident_loads,
-    orbit_mean,
     prepare_view,
     station_frames,
 )
@@ -49,7 +36,7 @@ from ..geometry.sky import sphere_shares, split_all
 from ..inputs.env_schema import AttitudeKind, Case, Environment
 from ..inputs.graph_schema import FixedFinish, Graph
 from ..inputs.study_schema import Study
-from ..types import Attitude, EnvParams, Finding, FloatArray, Severity
+from ..types import Attitude, Finding, FloatArray, Severity
 from .exchange import (
     Exchange,
     Life,
@@ -57,37 +44,20 @@ from .exchange import (
     g300_w_per_k,
     ir_links,
     surface_optics,
-    surface_shares,
 )
 from .records import conductor_records, node_records, shape_word, surface_geometry, totals_record
+from .refloads import E3_REL, RefOut, RefPoint, reference_point
 from .resolved import (
-    Bands,
     Checks,
     FileRef,
     JsonValue,
     RadEntry,
-    ReferenceLoad,
     Resolved,
     ResolvedSurface,
     SkyShare,
 )
 
-G8_REL: float = 1e-9
-G8_ABS: float = 1e-12
-E3_REL: float = 1e-9
 SEE_MIN: float = 1e-3
-LIVES: tuple[Life, ...] = (Life.BOL, Life.EOL)
-
-
-@dataclass(frozen=True, slots=True)
-class RefPoint:
-    """One frame of the reference loads. Fields: frames (Frames); attitude (str | None);
-    orientation (int | None).
-    """
-
-    frames: Frames
-    attitude: str | None
-    orientation: int | None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -256,92 +226,6 @@ def _radiation(
     return tuple(out)
 
 
-def _flux_params(study: Study, flux: str) -> EnvParams:
-    """EnvParams of a flux set. Inputs: study; flux. Outputs: EnvParams."""
-    fs = study.flux_sets[flux]
-    return EnvParams(fs.id, fs.solar_w_per_m2, fs.albedo, fs.olr_w_per_m2)
-
-
-@dataclass(slots=True)
-class _RefOut:
-    """Accumulator of reference loads. Fields: rows; findings; worst (E3 relative error)."""
-
-    rows: list[ReferenceLoad]
-    findings: list[Finding]
-    worst: float
-
-
-def _g8(acc: _RefOut, obj: str, inc: FloatArray, clr: FloatArray, where: str) -> None:
-    """Rule G8 on one surface. Inputs: acc; obj; inc, clr (FloatArray, (3,)); where."""
-    bands = ("solar", "albedo", "earth_ir")
-    for k in range(3):
-        if inc[k] > clr[k] * (1.0 + G8_REL) + G8_ABS:
-            message = (
-                f"reference load {bands[k]} {inc[k]:.6g} W is above its incident_clear "
-                f"{clr[k]:.6g} W at {where}; report this as a tool error."
-            )
-            acc.findings.append(Finding("G8", Severity.ERROR, obj, message))
-
-
-def _reference_point(
-    acc: _RefOut,
-    ctx: tuple[PlacedGeometry, Exchange, Study, list[str | None], dict[str, FixedFinish]],
-    point: RefPoint,
-    view: LoadView,
-    beta: float,
-    flux: str,
-) -> None:
-    """Reference loads of one frame and beta (appends to ``acc``)."""
-    placed, ex, study, finishes, fixed = ctx
-    areas = ex.areas_m2
-    loads = incident_loads(
-        view,
-        beta,
-        _flux_params(study, flux),
-        study.numerics.flux_steps_per_orbit,
-        study.orbit.albedo_sza_correction,
-        True,
-    )
-    if loads.clear is None:
-        raise ValueError("internal: clear loads missing")
-    inc = np.array(orbit_mean(loads.incident)) * areas[None, :]  # np.ndarray[float64, (3, S)]
-    clr = np.array(orbit_mean(loads.clear)) * areas[None, :]  # np.ndarray[float64, (3, S)]
-    n_s = len(ex.ids)
-    absorbed: dict[tuple[str, str], FloatArray] = {}
-    for coating in study.coatings:
-        for life in LIVES:
-            alpha, eps = surface_optics(finishes, fixed, coating, life)
-            total = np.zeros(n_s)  # np.ndarray[float64, (S,)]
-            for power, a in ((inc[0] + inc[1], alpha), (inc[2], eps)):
-                shares = power @ surface_shares(ex, a)  # np.ndarray[float64, (S + K,)]
-                total += shares[:n_s]
-                scale = max(float(np.sum(power)), 1e-300)
-                acc.worst = max(
-                    acc.worst, abs(float(np.sum(shares)) - float(np.sum(power))) / scale
-                )
-            absorbed[(life.value.lower(), coating.id)] = total
-    where = f"beta {beta:g} deg, flux {flux}"
-    for i, p in enumerate(placed.surfaces):
-        _g8(acc, p.obj, inc[:, i], clr[:, i], where)
-        acc.rows.append(
-            ReferenceLoad(
-                flux=flux,
-                attitude=point.attitude,
-                orientation=point.orientation,
-                beta_deg=beta,
-                surface=p.surface.id,
-                incident=Bands(float(inc[0, i]), float(inc[1, i]), float(inc[2, i])),
-                incident_clear=Bands(float(clr[0, i]), float(clr[1, i]), float(clr[2, i])),
-                absorbed={
-                    life.value.lower(): {
-                        c.id: float(absorbed[(life.value.lower(), c.id)][i]) for c in study.coatings
-                    }
-                    for life in LIVES
-                },
-            )
-        )
-
-
 def build_resolved(
     graph: Graph,
     env: Environment,
@@ -365,7 +249,7 @@ def build_resolved(
     view = prepare_view(geo.visibility, ref.frames, regions, altitude)
     finishes = [p.finish for p in placed.surfaces]
     fixed = _fixed(graph, env)
-    acc = _RefOut([], [], 0.0)
+    acc = RefOut([], [], 0.0)
     if env.reference_loads is not None:
         for point in reference_points(env):
             p_ex = ex if point is ref else exchange_for(placed, geo, env, point.frames)
@@ -376,7 +260,7 @@ def build_resolved(
             )
             for beta in env.reference_loads.beta_deg:
                 ctx = (placed, p_ex, study, finishes, fixed)
-                _reference_point(acc, ctx, point, p_view, beta, env.reference_loads.flux)
+                reference_point(acc, ctx, point, p_view, beta, env.reference_loads.flux)
     if acc.worst > E3_REL:
         message = (
             f"absorbed plus lost differs from incident by {acc.worst:.2e} (relative) at a "

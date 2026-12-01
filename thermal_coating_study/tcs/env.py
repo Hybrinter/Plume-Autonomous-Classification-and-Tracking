@@ -362,6 +362,42 @@ def earth_cap(altitude_m: float) -> tuple[FloatArray, FloatArray, FloatArray]:
     return _earth_cap(altitude_m)
 
 
+def earth_cap_samples(altitude_m: float, n_sub: int) -> tuple[FloatArray, FloatArray]:
+    """Return sub-element directions of the ``earth_cap`` grid and their area weights.
+
+    Inputs: altitude_m (float), m; n_sub (int), >= 1: sub-samples per element along each
+        grid coordinate.
+    Outputs: tuple of dirs (FloatArray, (N, n_sub^2, 3)), unit LVLH directions satellite
+        to the sub-element midpoints; weights (FloatArray, (N, n_sub^2)), proportional to
+        the sub-element area (``sin`` of its central angle), each row summing to 1.
+    Notes: element order and grid are those of ``earth_cap``. Used to test sky-region
+    membership of an element to a fraction: one ring of the grid spans about 3.3 deg of
+    nadir angle near nadir, too coarse for a region edge tested at element centres.
+    """
+    if n_sub < 1:
+        raise ValueError("n_sub must be >= 1")
+    r_sat = R_EARTH_M + altitude_m
+    phi_max = math.acos(R_SOURCE_M / r_sat)
+    d_phi = phi_max / _N_PHI
+    d_psi = 2.0 * math.pi / _N_PSI
+    sub = (np.arange(n_sub) + 0.5) / n_sub  # np.ndarray[float64, (n,)]
+    phi = ((np.arange(_N_PHI)[:, None] + sub[None, :]) * d_phi).reshape(-1)  # (P n,)
+    psi = ((np.arange(_N_PSI)[:, None] + sub[None, :]) * d_psi).reshape(-1)  # (Q n,)
+    pp = np.broadcast_to(phi.reshape(_N_PHI, 1, n_sub, 1), (_N_PHI, _N_PSI, n_sub, n_sub))
+    qq = np.broadcast_to(psi.reshape(1, _N_PSI, 1, n_sub), (_N_PHI, _N_PSI, n_sub, n_sub))
+    pp = pp.reshape(_N_PHI * _N_PSI, n_sub * n_sub)  # np.ndarray[float64, (N, n^2)]
+    qq = qq.reshape(_N_PHI * _N_PSI, n_sub * n_sub)  # np.ndarray[float64, (N, n^2)]
+    pts = np.stack(
+        [R_SOURCE_M * np.sin(pp) * np.cos(qq), R_SOURCE_M * np.sin(pp) * np.sin(qq),
+         r_sat - R_SOURCE_M * np.cos(pp)],
+        axis=2,
+    )  # fmt: skip
+    dirs = pts / np.linalg.norm(pts, axis=2, keepdims=True)  # np.ndarray[float64, (N, n^2, 3)]
+    area = np.sin(pp)  # np.ndarray[float64, (N, n^2)]
+    weights = area / np.sum(area, axis=1, keepdims=True)  # np.ndarray[float64, (N, n^2)]
+    return dirs, weights
+
+
 def face_fluxes(
     normals_lvlh: FloatArray,
     orbit: OrbitCase,

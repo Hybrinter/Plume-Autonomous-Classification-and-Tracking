@@ -150,9 +150,7 @@ def test_k4_far_near_surface() -> None:
     assert _rules(found) == {"K4"} and found[0].severity is Severity.WARN
 
 
-def _traced(
-    placed: PlacedGeometry, rays: int, dirs: int, tol: float = 1.0
-) -> list[Finding]:
+def _traced(placed: PlacedGeometry, rays: int, dirs: int, tol: float = 1.0) -> list[Finding]:
     """Trace a placed geometry and run the traced rules."""
     geo = compute_geometry(placed.kernel(), GeometrySettings(rays, 5, dirs))
     _, env = _load(RAW_GRAPH, RAW_ENV)

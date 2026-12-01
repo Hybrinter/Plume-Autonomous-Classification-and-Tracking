@@ -1,0 +1,165 @@
+"""Tests of tcs.resolve.build on the installed example: view factors against an independent
+brute-force reference, back hits, the bookkeeping of rule E3, rule G8, frames of a free
+environment, determinism.
+
+The reference numbers come from a separate ray tracer (400,000 rays, unclosed, exact
+directions for the sky regions). Here the example is traced with 40,000 rays and a map of
+1000 directions; the Monte Carlo standard error of a factor near 0.24 is then
+sqrt(0.24 x 0.76 / 40000) = 0.0021, so the acceptance tolerance of 0.01 is about 4.5
+standard errors; the map split adds a few 0.001.
+"""
+
+import functools
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from tcs.geometry.cache import GeometryResult, GeometrySettings, compute_geometry
+from tcs.geometry.place import PlacedGeometry, place
+from tcs.inputs.env_schema import Environment
+from tcs.inputs.graph_schema import Graph
+from tcs.inputs.load import load_environment, load_graph, load_study
+from tcs.inputs.study_schema import Study
+from tcs.resolve.build import BuildResult, build_resolved, poses_used, reference_points
+from tcs.resolve.refloads import g8_findings
+from tcs.resolve.resolved import resolved_json
+from tcs.types import Severity
+
+ROOT = Path(__file__).resolve().parents[2]
+TOL = 0.01
+REFERENCE = {
+    "port_outer": {"pc_plate": 0.2395, "facility_underside": 0.0136, "space": 0.7469},
+    "stbd_outer": {
+        "pc_plate": 0.2379, "facility_underside": 0.0233, "starboard": 0.3761,
+        "elc_deck_upper": 0.2341, "space": 0.1286, "station": 0.6102,
+    },
+    "backstop_outer": {
+        "space": 0.5657, "facility_underside": 0.1682, "elc_deck_upper": 0.1057,
+        "starboard": 0.0976, "pc_plate": 0.0628,
+    },
+    "plate_floor": {
+        "asm_back": 0.2785, "stbd_inner": 0.153, "port_inner": 0.151, "space": 0.144,
+        "backstop_inner": 0.1185,
+    },
+}  # fmt: skip
+
+
+@functools.cache
+def _inputs() -> tuple[Graph, Environment, Environment, Study]:
+    """The installed example: graph, on_facility, transfer, study."""
+    graph = load_graph(ROOT / "graphs" / "baseline.json").value
+    on = load_environment(ROOT / "environments" / "on_facility.json").value
+    tr = load_environment(ROOT / "environments" / "transfer.json").value
+    study = load_study(ROOT / "study.json").value
+    assert graph is not None and on is not None and tr is not None and study is not None
+    return graph, on, tr, study
+
+
+@functools.cache
+def _traced(
+    env_name: str, pose: str, rays: int, dirs: int
+) -> tuple[PlacedGeometry, GeometryResult]:
+    """Placed and traced geometry of the example."""
+    graph, on, tr, _ = _inputs()
+    env = on if env_name == "on_facility" else tr
+    placed = place(graph, env, pose)
+    return placed, compute_geometry(placed.kernel(), GeometrySettings(rays, 20261125, dirs))
+
+
+@functools.cache
+def _built(env_name: str, pose: str, rays: int, dirs: int) -> BuildResult:
+    """Resolved example."""
+    graph, on, tr, study = _inputs()
+    env = on if env_name == "on_facility" else tr
+    placed, geo = _traced(env_name, pose, rays, dirs)
+    return build_resolved(graph, env, study, placed, geo, ("g" * 64, "e" * 64))
+
+
+def test_reference_view_factors() -> None:
+    """On-facility, operating: what four faces see, against the independent reference."""
+    data = json.loads(resolved_json(_built("on_facility", "operating", 40000, 1000).resolved))
+    surfaces = {s["id"]: s for s in data["surfaces"]}
+    worst = 0.0
+    for sid, expected in REFERENCE.items():
+        seen = {**surfaces[sid]["sees"], **surfaces[sid]["sky"]}
+        for target, value in expected.items():
+            worst = max(worst, abs(seen.get(target, 0.0) - value))
+            assert seen.get(target, 0.0) == pytest.approx(value, abs=TOL), (sid, target)
+    assert worst < TOL
+
+
+def test_no_back_hits_in_either_pose() -> None:
+    """No surface of the example strikes the back of another, operating or stowed."""
+    for pose in ("operating", "stowed"):
+        _, geo = _traced("on_facility", pose, 10000 if pose == "stowed" else 40000, 1000)
+        assert float(np.max(geo.trace.back_hit)) == 0.0
+
+
+def test_bookkeeping_and_no_findings() -> None:
+    """Rule E3 holds to 1e-9 at the reference points; no G8 or E3 finding."""
+    result = _built("on_facility", "operating", 40000, 1000)
+    assert result.findings == ()
+    assert result.resolved.checks.bookkeeping_error < 1e-9
+    assert result.resolved.checks.row_sum_error < 1e-12
+
+
+def test_reference_loads_shading_and_lives() -> None:
+    """Incident never exceeds clear; eol absorbs at least bol; port face sunlit at beta 75."""
+    loads = _built("on_facility", "operating", 40000, 1000).resolved.reference_loads
+    for row in loads:
+        for got, clear in zip(
+            (row.incident.solar, row.incident.albedo, row.incident.earth_ir),
+            (row.incident_clear.solar, row.incident_clear.albedo, row.incident_clear.earth_ir),
+            strict=True,
+        ):
+            assert got <= clear * (1.0 + 1e-9) + 1e-12
+    port75 = next(r for r in loads if r.surface == "port_outer" and r.beta_deg == 75)
+    assert port75.incident.solar > 1.0
+    assert port75.absorbed["eol"]["az93"] > port75.absorbed["bol"]["az93"]
+    assert len(loads) == 2 * 40
+
+
+def test_g8_rule() -> None:
+    """An incident band above its clear value is G8; equal values are not."""
+    inc = np.array([1.0, 2.0, 3.0])
+    assert g8_findings("x", inc, inc.copy(), "here") == []
+    found = g8_findings("x", np.array([1.0, 2.1, 3.0]), inc, "here")
+    assert [f.rule for f in found] == ["G8"] and found[0].severity is Severity.ERROR
+    assert "albedo" in found[0].message
+
+
+def test_totals_and_earth_view() -> None:
+    """Areas swept and fixed; the clear Earth view of a side face is 0.294."""
+    r = _built("on_facility", "operating", 40000, 1000).resolved
+    assert r.totals["area_fixed_m2"] == pytest.approx(0.0258475, rel=1e-5)
+    assert r.totals["area_swept_m2"] == pytest.approx(0.230202, rel=1e-5)
+    port = next(s for s in r.surfaces if s.id == "port_outer")
+    assert port.earth_view_clear == pytest.approx(0.2939, abs=5e-4)
+    assert port.finish == "swept" and port.origin == "payload"
+
+
+def test_poses_used() -> None:
+    """Poses the cases use, in first-use order (inherited through at for transient cases)."""
+    graph, on, tr, _ = _inputs()
+    assert poses_used(graph, on) == ("operating", "stowed")
+    assert poses_used(graph, tr) == ("stowed",)
+
+
+def test_free_environment_frame() -> None:
+    """A free environment resolves at orientation 0, once when the reference names 0."""
+    _, _, tr, _ = _inputs()
+    points = reference_points(tr)
+    assert len(points) == 1 and points[0].orientation == 0
+    r = _built("transfer", "stowed", 4000, 300).resolved
+    assert r.frame == {"orientation": 0}
+    assert {row.orientation for row in r.reference_loads} == {0}
+
+
+def test_same_inputs_same_bytes() -> None:
+    """Two builds of the same traced geometry give identical text."""
+    graph, _, tr, study = _inputs()
+    placed, geo = _traced("transfer", "stowed", 4000, 300)
+    a = resolved_json(build_resolved(graph, tr, study, placed, geo, ("a", "b")).resolved)
+    b = resolved_json(build_resolved(graph, tr, study, placed, geo, ("a", "b")).resolved)
+    assert a == b

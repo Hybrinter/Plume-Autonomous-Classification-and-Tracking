@@ -19,7 +19,8 @@ from tcs.geometry.sky import RegionShape
 from tcs.inputs.env_schema import Environment
 from tcs.inputs.graph_schema import Graph, Pose, Rotation
 from tcs.inputs.load import load_environment, load_graph
-from tcs.inputs.shape_schema import Cylinder, CylinderSide as WrittenSide, Direction
+from tcs.inputs.shape_schema import Cylinder, Direction
+from tcs.inputs.shape_schema import CylinderSide as WrittenSide
 
 ROOT = Path(__file__).resolve().parents[2]
 

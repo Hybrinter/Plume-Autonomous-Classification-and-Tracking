@@ -242,3 +242,56 @@ def test_env_sets() -> None:
     assert len([k for k in env.ENV_SETS if k.count("_") == 2]) == 42
     for key, e in env.ENV_SETS.items():
         assert e.name == key
+
+
+def test_face_fluxes_weights_of_one_change_nothing() -> None:
+    """Sun and Earth weights of exactly 1 give the unweighted result bit for bit."""
+    orbit = OrbitCase(40.0, H, env.ENV_HOT)
+    ref = env.face_fluxes(FACES, orbit, 90)
+    n_cap = env.earth_cap(H)[0].shape[0]
+    got = env.face_fluxes(
+        FACES, orbit, 90, True, np.ones((90, FACES.shape[0])), np.ones((n_cap, FACES.shape[0]))
+    )
+    assert np.array_equal(got.solar_w_per_m2, ref.solar_w_per_m2)
+    assert np.array_equal(got.albedo_w_per_m2, ref.albedo_w_per_m2)
+    assert np.array_equal(got.earth_ir_w_per_m2, ref.earth_ir_w_per_m2)
+
+
+def test_face_fluxes_zero_and_half_weights() -> None:
+    """Zero weights remove the band; a uniform Earth weight of 0.5 halves IR and albedo."""
+    orbit = OrbitCase(20.0, H, env.ENV_HOT)
+    ref = env.face_fluxes(FACES, orbit, 60)
+    n_cap = env.earth_cap(H)[0].shape[0]
+    f = FACES.shape[0]
+    none = env.face_fluxes(FACES, orbit, 60, True, np.zeros((60, f)), np.zeros((n_cap, f)))
+    assert float(np.max(none.solar_w_per_m2)) == 0.0
+    assert float(np.max(none.albedo_w_per_m2)) == 0.0
+    assert float(np.max(none.earth_ir_w_per_m2)) == 0.0
+    half = env.face_fluxes(FACES, orbit, 60, True, None, np.full((n_cap, f), 0.5))
+    np.testing.assert_allclose(half.earth_ir_w_per_m2, 0.5 * ref.earth_ir_w_per_m2, rtol=1e-12)
+    np.testing.assert_allclose(half.albedo_w_per_m2, 0.5 * ref.albedo_w_per_m2, rtol=1e-12)
+    assert np.array_equal(half.solar_w_per_m2, ref.solar_w_per_m2)
+
+
+def test_sun_directions_match_face_fluxes() -> None:
+    """The exposed Sun grid is the one face_fluxes uses."""
+    t_s, period, sun, sunlit = env.sun_directions(30.0, H, 72)
+    ref = env.face_fluxes(FACES, OrbitCase(30.0, H, UNIT), 72)
+    assert np.array_equal(t_s, ref.t_s) and period == ref.period_s
+    assert np.array_equal(sunlit, ref.sunlit)
+    np.testing.assert_allclose(np.linalg.norm(sun, axis=1), 1.0, rtol=1e-14)
+    direct = np.clip(sun @ FACES.T, 0.0, None) * sunlit[:, None]
+    np.testing.assert_allclose(direct, ref.solar_w_per_m2, rtol=1e-14, atol=0.0)
+
+
+def test_earth_cap_samples() -> None:
+    """Sub-sample weights sum to 1 per element and the sub-points surround the element."""
+    _, dhat, _ = env.earth_cap(H)
+    dirs, weights = env.earth_cap_samples(H, 4)
+    assert dirs.shape == (dhat.shape[0], 16, 3) and weights.shape == (dhat.shape[0], 16)
+    np.testing.assert_allclose(np.sum(weights, axis=1), 1.0, rtol=1e-12)
+    mean = np.einsum("nk,nkd->nd", weights, dirs)
+    mean = mean / np.linalg.norm(mean, axis=1, keepdims=True)
+    assert float(np.min(np.einsum("nd,nd->n", mean, dhat))) > math.cos(math.radians(2.0))
+    with pytest.raises(ValueError):
+        env.earth_cap_samples(H, 0)

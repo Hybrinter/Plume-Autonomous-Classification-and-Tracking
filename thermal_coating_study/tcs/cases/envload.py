@@ -5,8 +5,10 @@ Two steps, so a sweep is cheap:
 
 1. ``prepare_view`` (once per geometry, frame pair and region set): facet normals in LVLH,
    and the weight of every Earth-cap element of ``env.earth_cap`` for every facet:
-   ``vis_f(d_i) * (d_i not inside a region)``. Nothing here depends on beta or the flux
-   set, so it serves every beta of a sweep.
+   ``vis_f(d_i) * (share of element i outside every region)``; the share is tested on
+   8 x 8 area-weighted sub-points of the element (``env.earth_cap_samples``), because a
+   ring of the kept grid spans about 3.3 deg of nadir angle near nadir. Nothing here
+   depends on beta or the flux set, so it serves every beta of a sweep.
 2. ``incident_loads`` (per beta and flux set): the Sun weight of every facet at every time
    step, then one call of the kept ``env.face_fluxes`` with the facet normals and both
    weights; facets are summed into surfaces with their area shares (R6). With
@@ -41,7 +43,14 @@ import numpy as np
 import numpy.typing as npt
 from scipy.spatial import cKDTree
 
-from ..env import attitude_matrix, axis_aligned_rotations, earth_cap, face_fluxes, sun_directions
+from ..env import (
+    attitude_matrix,
+    axis_aligned_rotations,
+    earth_cap,
+    earth_cap_samples,
+    face_fluxes,
+    sun_directions,
+)
 from ..geometry.sky import SkyRegion, owner_index
 from ..geometry.visibility import VisibilityMap
 from ..types import Attitude, EnvParams, FloatArray, FluxHistory, OrbitCase
@@ -49,6 +58,7 @@ from ..types import Attitude, EnvParams, FloatArray, FluxHistory, OrbitCase
 IntArray = npt.NDArray[np.int64]
 
 NEIGHBOURS: int = 8
+SUB_SAMPLES: int = 8
 _UNIT = EnvParams("UNIT", 1.0, 1.0, 1.0)
 
 
@@ -156,19 +166,41 @@ def facet_weights(
     return out
 
 
-def _weights(view: LoadView, query_lvlh: FloatArray) -> FloatArray:
-    """Visibility times "outside every region" for LVLH directions.
+def _outside(view: LoadView, query_lvlh: FloatArray) -> FloatArray:
+    """1.0 for LVLH directions outside every region, else 0.0.
 
-    Inputs: view (LoadView); query_lvlh (FloatArray, (Q, 3)), unit.
+    Inputs: view (LoadView); query_lvlh (FloatArray, (Q, 3)). Outputs: FloatArray, (Q,).
+    """
+    station = query_lvlh @ view.frames.r_site_to_lvlh @ view.frames.r_site_to_station.T
+    out: FloatArray = (owner_index(view.regions, station) < 0).astype(np.float64)
+    return out
+
+
+def _weights(view: LoadView, query_lvlh: FloatArray, outside: FloatArray | None) -> FloatArray:
+    """Visibility times the share outside every region, for LVLH directions.
+
+    Inputs: view (LoadView); query_lvlh (FloatArray, (Q, 3)), unit; outside (FloatArray,
+    (Q,) | None): share of each direction outside the regions, None to test the
+    directions themselves.
     Outputs: FloatArray, (Q, F).
     """
     site = query_lvlh @ view.frames.r_site_to_lvlh  # np.ndarray[float64, (Q, 3)]
     vis = facet_weights(view.vis, view.directions, view.tree, view.normals_site, site)
     if not view.regions:
         return vis
-    station = site @ view.frames.r_site_to_station.T  # np.ndarray[float64, (Q, 3)]
-    outside = owner_index(view.regions, station) < 0  # np.ndarray[bool, (Q,)]
-    out: FloatArray = vis * outside[:, None]
+    share = _outside(view, query_lvlh) if outside is None else outside  # (Q,)
+    out: FloatArray = vis * share[:, None]
+    return out
+
+
+def _earth_outside(view: LoadView) -> FloatArray:
+    """Share of every Earth-cap element outside the regions (``SUB_SAMPLES``^2 points each).
+
+    Inputs: view (LoadView). Outputs: FloatArray, (N,).
+    """
+    dirs, weights = earth_cap_samples(view.altitude_m, SUB_SAMPLES)  # (N, n, 3), (N, n)
+    flags = _outside(view, dirs.reshape(-1, 3)).reshape(weights.shape)  # (N, n)
+    out: FloatArray = np.sum(flags * weights, axis=1)
     return out
 
 
@@ -197,7 +229,8 @@ def prepare_view(
         tree=cKDTree(directions),
         earth_weight=np.zeros((0, 0)),
     )
-    return replace(view, earth_weight=_weights(view, dhat))
+    outside = _earth_outside(view) if regions else None
+    return replace(view, earth_weight=_weights(view, dhat, outside))
 
 
 def _to_surfaces(view: LoadView, flux: FloatArray) -> FloatArray:
@@ -241,7 +274,7 @@ def incident_loads(
     Notes: one ``face_fluxes`` call; with ``clear`` its facet count doubles.
     """
     _, _, sun, _ = sun_directions(beta_deg, view.altitude_m, n_steps)
-    sun_w = _weights(view, sun)  # np.ndarray[float64, (T, F)]
+    sun_w = _weights(view, sun, None)  # np.ndarray[float64, (T, F)]
     normals = view.normals_lvlh
     earth_w = view.earth_weight
     n_f = normals.shape[0]

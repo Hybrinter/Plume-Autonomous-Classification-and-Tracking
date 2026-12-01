@@ -189,6 +189,19 @@ def ir_links(ex: Exchange, emittance: FloatArray) -> tuple[RadLink, ...]:
     return tuple(sorted(links, key=lambda link: link.name))
 
 
+def surface_shares(ex: Exchange, absorptivity: FloatArray) -> FloatArray:
+    """Where power incident on each surface ends, per real surface and sink (R11).
+
+    Inputs: ex (Exchange); absorptivity (FloatArray, (S,)).
+    Outputs: FloatArray, (S, S + K): ``a_i delta_ij + (1 - a_i) B[i, j]``; rows sum to 1.
+    """
+    a = np.asarray(absorptivity, dtype=np.float64)  # np.ndarray[float64, (S,)]
+    n_s = len(ex.ids)
+    out: FloatArray = (1.0 - a)[:, None] * gebhart_full(ex, a)  # (S, S + K)
+    out[:, :n_s] += np.diag(a)
+    return out
+
+
 def absorption(ex: Exchange, absorptivity: FloatArray) -> Absorption:
     """Absorption matrix of one band (R11).
 
@@ -196,11 +209,8 @@ def absorption(ex: Exchange, absorptivity: FloatArray) -> Absorption:
     emittance (infrared band).
     Outputs: Absorption over ``ex.node_order()``.
     """
-    a = np.asarray(absorptivity, dtype=np.float64)  # np.ndarray[float64, (S,)]
     n_s = len(ex.ids)
-    b = gebhart_full(ex, a)  # np.ndarray[float64, (S, S + K)]
-    share = (1.0 - a)[:, None] * b  # np.ndarray[float64, (S, S + K)]
-    share[:, :n_s] += np.diag(a)
+    share = surface_shares(ex, absorptivity)  # np.ndarray[float64, (S, S + K)]
     names = ex.node_order()
     member = _membership(ex, names)[:n_s]  # np.ndarray[float64, (S, N)]
     to_nodes = share[:, :n_s] @ member  # np.ndarray[float64, (S, N)]

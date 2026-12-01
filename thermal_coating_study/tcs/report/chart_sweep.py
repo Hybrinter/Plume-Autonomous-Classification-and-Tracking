@@ -252,7 +252,7 @@ def orientation_figure(ctx: ChartContext, case: Case, rows: Sequence[CaseRow]) -
     coatings = coating_styles(ctx.study, [r.coating for r in rows])
     panels = panel_nodes(ctx, [r.node for r in rows])
     n_rows, n_cols = panel_grid(len(panels), 2)
-    fig = new_figure(n_rows, n_cols, width_in=6.0, panel_h_in=4.2, hspace=1.1)
+    fig = new_figure(n_rows, n_cols, width_in=6.0, panel_h_in=4.0, hspace=0.5, bottom_in=1.5)
     width = 0.7 / max(len(coatings), 1)
     for index, (ax, panel) in enumerate(
         zip(panel_axes(fig, n_rows, n_cols, len(panels)), panels, strict=True)

@@ -76,7 +76,9 @@ def applicable_limits(limits: Limits | None, schedule_off: bool) -> ApplicableLi
     )
 
 
-def margins(t_min: float, t_max: float, applied: ApplicableLimits) -> tuple[float | None, float | None]:
+def margins(
+    t_min: float, t_max: float, applied: ApplicableLimits
+) -> tuple[float | None, float | None]:
     """Cold and hot margin of a temperature range.
 
     Inputs: t_min, t_max (float): lowest and highest temperature; applied

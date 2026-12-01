@@ -95,7 +95,7 @@ def fmt_text(value: str | None) -> str:
     """
     if value is None:
         return ""
-    if any(ch in value for ch in ",\"\r\n"):
+    if any(ch in value for ch in ',"\r\n'):
         raise ValueError(f"table cell '{value}' contains ',' or a quote or a line end.")
     return value
 

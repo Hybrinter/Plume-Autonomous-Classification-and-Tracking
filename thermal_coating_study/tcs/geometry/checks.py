@@ -379,7 +379,8 @@ def traced_checks(
         if best < SEE_MIN:
             message = (
                 f"no payload surface sees it (largest view {best:.4f} in any pose); "
-                "remove it or check its position."
+                "it only exchanges with space and the sky for its own node; check its "
+                "position, or remove it if its node does not need it."
             )
             out.append(_finding("K5", Severity.INFO, near_obj[sid], message))
     return out

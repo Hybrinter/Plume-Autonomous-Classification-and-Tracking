@@ -65,6 +65,7 @@ def _draw_panel(
     ax = fig.add_subplot(n_panels, 1, ax_index + 1)
     ax.tick_params(labelsize=LABEL_SIZE)
     ax.grid(True, axis="y", color="#e6e6e6", linewidth=0.5)
+    ax.set_axisbelow(True)
     width = 0.8 / max(len(coatings), 1)
     for n_index, node in enumerate(nodes):
         for c_index, coating in enumerate(coatings):
@@ -122,7 +123,12 @@ def bars_figure(
     coatings = coating_styles(ctx.study, [r.coating for r in every])
     nodes = panel_nodes(ctx, [r.node for r in every])
     fig = new_figure(
-        len(panels), 1, width_in=max(8.0, 1.3 * len(nodes)), panel_h_in=3.6, hspace=0.75
+        len(panels),
+        1,
+        width_in=max(8.0, 1.3 * len(nodes)),
+        panel_h_in=3.6,
+        hspace=0.75,
+        bottom_in=0.9,
     )
     for index, (hot, cases, rows) in enumerate(panels):
         _draw_panel(fig, index, len(panels), rows, hot, nodes, coatings, cases)

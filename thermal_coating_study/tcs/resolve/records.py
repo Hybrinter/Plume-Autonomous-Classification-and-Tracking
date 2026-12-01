@@ -134,7 +134,9 @@ def conductor_records(graph: Graph, env: Environment) -> list[ResolvedConductor]
     out = [_conductor(c, graph.materials) for c in graph.conductors]
     if env.mount is not None and graph.mount is not None:
         out.append(
-            ResolvedConductor("mount", graph.mount.node, env.mount.to, env.mount.g_w_per_k, (), None)
+            ResolvedConductor(
+                "mount", graph.mount.node, env.mount.to, env.mount.g_w_per_k, (), None
+            )
         )
     out += [_conductor(c, graph.materials) for c in env.conductors]
     return out

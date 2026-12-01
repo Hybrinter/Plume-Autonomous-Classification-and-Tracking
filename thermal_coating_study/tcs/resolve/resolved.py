@@ -293,7 +293,8 @@ def _reference(r: ReferenceLoad) -> dict[str, JsonValue]:
     out["incident"] = _bands(r.incident)
     out["incident_clear"] = _bands(r.incident_clear)
     out["absorbed"] = {
-        life: {c: share(v) for c, v in by_coating.items()} for life, by_coating in r.absorbed.items()
+        life: {c: share(v) for c, v in by_coating.items()}
+        for life, by_coating in r.absorbed.items()
     }
     return out
 

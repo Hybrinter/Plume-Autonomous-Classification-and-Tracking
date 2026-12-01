@@ -91,7 +91,13 @@ def case_rows(
                     steady: float | None = base
                     rate = None
                 elif kind is CaseKind.CYCLIC_SWEEP:
-                    t_min, t_max, t_mean, steady, rate = base - 8.0, base + 8.0, base - 0.3, base, 0.4
+                    t_min, t_max, t_mean, steady, rate = (
+                        base - 8.0,
+                        base + 8.0,
+                        base - 0.3,
+                        base,
+                        0.4,
+                    )
                 else:
                     t_min, t_max, t_mean, steady, rate = base - 30.0, base, base - 12.0, None, 0.25
                 applied = applicable_limits(limits.get(node), is_off_schedule(schedule))
@@ -111,7 +117,9 @@ def case_rows(
     return rows
 
 
-def orbit_history(case: str, point: Point, nodes: Sequence[str], on_mode: str, off_mode: str) -> History:
+def orbit_history(
+    case: str, point: Point, nodes: Sequence[str], on_mode: str, off_mode: str
+) -> History:
     """Synthetic one-orbit history: noon at t = 0, eclipse around t = P/2."""
     rows: list[HistoryRow] = []
     for c_index, coating in enumerate(COATINGS):
@@ -143,7 +151,9 @@ def transient_history(case: str, nodes: Sequence[str], mode: str) -> History:
     return History(tuple(nodes), tuple(rows))
 
 
-def _grid(orients: Sequence[int | None], betas: Sequence[float], duties: Sequence[float | None]) -> list[Point]:
+def _grid(
+    orients: Sequence[int | None], betas: Sequence[float], duties: Sequence[float | None]
+) -> list[Point]:
     """Grid points in the order orientation, beta, duty."""
     return [(o, b, d) for o in orients for b in betas for d in duties]
 
@@ -178,8 +188,12 @@ def build_run(run_dir: Path, quick: bool) -> None:
     ):
         history = orbit_history(case, point, nodes, on_mode, off_mode)
         write_history(history_path(on, case, point_name(*point)), history)
-    write_history(history_path(on, "power_loss", "run"), transient_history("power_loss", nodes, "off"))
-    write_history(history_path(on, "power_on", "run"), transient_history("power_on", nodes, "heater"))
+    write_history(
+        history_path(on, "power_loss", "run"), transient_history("power_loss", nodes, "off")
+    )
+    write_history(
+        history_path(on, "power_on", "run"), transient_history("power_on", nodes, "heater")
+    )
     tr = life_dir(run_dir, "transfer", "bol")
     tr_nodes = (*PAYLOAD_NODES, "tray")
     points = _grid(list(range(24)), [-45.0, 0.0, 45.0], [None])
@@ -212,3 +226,9 @@ def run_dir(run_template: Path, tmp_path: Path) -> Path:
     target = tmp_path / "baseline"
     shutil.copytree(run_template, target)
     return target
+
+
+@pytest.fixture
+def expected_charts() -> dict[str, set[str]]:
+    """Chart file names draw_run must write, per environment/life folder."""
+    return EXPECTED_CHARTS

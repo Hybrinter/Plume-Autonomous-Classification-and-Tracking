@@ -1,0 +1,86 @@
+"""Tests of tcs.geometry.cache: key, round trip, corrupted files."""
+
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+from tcs.geometry import cache
+from tcs.geometry.cache import (
+    GeometrySettings,
+    cache_path,
+    geometry_key,
+    load_geometry,
+    load_or_compute,
+    save_geometry,
+)
+from tcs.geometry.shapes import CylinderSide, Surface, make_cylinder, make_disc, make_rect
+
+SET = GeometrySettings(rays_per_surface=2000, seed=1, visibility_directions=200)
+
+
+def _geom(dz: float = 0.0, receive_only: bool = True) -> tuple[Surface, ...]:
+    """A plate with a hole, the part in it, a bore and a receive-only plate."""
+    hole = make_disc(np.array([0.5, 0.5, 0.0]), np.array([0, 0, 1.0]), 0.1)
+    plate = make_rect(np.zeros(3), np.array([1.0, 0, 0]), np.array([0, 1.0, 0]))
+    far = make_rect(np.array([0, 0, 1.0 + dz]), np.array([0, 1.0, 0]), np.array([1.0, 0, 0]))
+    bore = make_cylinder(np.array([2.0, 0, 0]), np.array([0, 0, 1.0]), 0.1, 0.3, CylinderSide.IN)
+    return (
+        Surface("plate", plate, holes=(hole,)),
+        Surface("part", hole),
+        Surface("bore", bore),
+        Surface("far", far, receive_only=receive_only),
+    )
+
+
+def test_key_changes_with_what_matters() -> None:
+    """Geometry, flags, rays, seed, directions and version change the key; chunk does not."""
+    k0 = geometry_key(_geom(), SET)
+    assert geometry_key(_geom(dz=1e-6), SET) != k0
+    assert geometry_key(_geom(receive_only=False), SET) != k0
+    assert geometry_key(_geom(), replace(SET, rays_per_surface=2001)) != k0
+    assert geometry_key(_geom(), replace(SET, seed=2)) != k0
+    assert geometry_key(_geom(), replace(SET, visibility_directions=201)) != k0
+    assert geometry_key(_geom(), replace(SET, chunk_rays=17)) == k0
+    assert geometry_key(_geom(dz=1e-13), SET) == k0
+    assert geometry_key(tuple(reversed(_geom())), SET) != k0
+
+
+def test_key_changes_with_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new trace version gives a new key."""
+    k0 = geometry_key(_geom(), SET)
+    monkeypatch.setattr(cache, "TRACE_VERSION", cache.TRACE_VERSION + 1)
+    assert geometry_key(_geom(), SET) != k0
+
+
+def test_round_trip(tmp_path: Path) -> None:
+    """A saved result loads back with identical arrays."""
+    res, hit = load_or_compute(_geom(), SET, tmp_path)
+    assert not hit
+    again, hit = load_or_compute(_geom(), SET, tmp_path)
+    assert hit
+    assert again.trace.ids == res.trace.ids
+    assert np.array_equal(again.trace.final, res.trace.final)
+    assert np.array_equal(again.trace.raw, res.trace.raw)
+    assert np.array_equal(again.trace.worst_back_hit, res.trace.worst_back_hit)
+    assert again.trace.largest_move_from_raw == res.trace.largest_move_from_raw
+    assert np.array_equal(again.visibility.vis, res.visibility.vis)
+    assert np.array_equal(again.visibility.facet_start, res.visibility.facet_start)
+    assert list(tmp_path.iterdir()) == [cache_path(tmp_path, res.key)]
+
+
+def test_corrupted_or_mismatching_file_is_recomputed(tmp_path: Path) -> None:
+    """Garbage, a truncated file and a wrong key are not trusted."""
+    res, _ = load_or_compute(_geom(), SET, tmp_path)
+    path = cache_path(tmp_path, res.key)
+    good = path.read_bytes()
+    path.write_bytes(good[: len(good) // 2])
+    assert load_geometry(res.key, res.trace.ids, tmp_path) is None
+    path.write_bytes(b"not a zip file")
+    again, hit = load_or_compute(_geom(), SET, tmp_path)
+    assert not hit and np.array_equal(again.trace.final, res.trace.final)
+    assert load_geometry(res.key, ("a", "b", "c", "d"), tmp_path) is None
+    other = replace(res, key="0" * 64)
+    save_geometry(other, tmp_path)
+    cache_path(tmp_path, "0" * 64).replace(path)
+    assert load_geometry(res.key, res.trace.ids, tmp_path) is None

@@ -486,3 +486,33 @@ class TransientResult:
     converged: bool
     orbits_run: int
     cycle_error_k: float
+
+
+class Severity(enum.Enum):
+    """Severity of a validation finding.
+
+    ERROR stops a run; WARN and INFO are reported only.
+    """
+
+    ERROR = "ERROR"
+    WARN = "WARN"
+    INFO = "INFO"
+
+
+@dataclass(slots=True, frozen=True)
+class Finding:
+    """One result of an input or result check.
+
+    Inputs:
+        rule (str): rule id of the spec, for example ``"S2"``.
+        severity (Severity): ERROR, WARN or INFO.
+        obj (str): the object the finding is about, ``<file>:<json-like path>``, for
+            example ``baseline.json:nodes[kick_stbd].surfaces[stbd_outer].x_m``.
+        message (str): one sentence that says what is wrong and what to do.
+    Notes: findings are data. No check prints or raises for a rule violation.
+    """
+
+    rule: str
+    severity: Severity
+    obj: str
+    message: str

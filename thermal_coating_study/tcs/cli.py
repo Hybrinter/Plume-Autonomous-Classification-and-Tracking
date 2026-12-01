@@ -1,6 +1,8 @@
 """Command line of the thermal tool: ``check``, ``run``, ``plot``, ``heatflow``, ``diff``,
-``fmt`` (spec 5.13). Only ``check`` and ``fmt`` are implemented here; the other commands
-parse their options and print "not implemented yet" (exit code 2).
+``fmt`` (spec 5.13). A thin dispatcher: ``check``, ``plot`` and ``fmt`` are here; ``run``
+is ``cases.run_cmd`` (it reuses the ``check`` steps: ``check_inputs``,
+``check_geometry``, ``write_check_report``); ``heatflow`` and ``diff`` parse their
+options and print "not implemented yet" (exit code 2).
 
 ``check`` (spec 5.12 to 5.14, notes R16, R19, R21): load the graph, the selected
 environments (``--env a,b``; default every ``environments/*.json`` in name order) and the
@@ -10,8 +12,10 @@ to G4, K4) for every pose the cases of each environment use. With an ERROR it wr
 trace and map (cached in ``.cache/geometry_<key>.npz``; the same placed geometry in two
 environments is traced once), the traced rules (G5 to G7, K5), resolve (G8, E3) and write
 ``runs/<graph>/<environment>/resolved/<pose>.json`` and ``.view_factors.csv``; then
-``validation.md`` and the viewer (``write_view_html``, a later step). Other files of an
+``validation.md`` and the viewer (``write_view_html``: ``report.html_view``). Other files of an
 earlier run are left untouched. Exit code 1 if any ERROR, else 0.
+
+``plot RUN_DIR [--all-nodes]``: ``report.plot.draw_run``.
 
 ``fmt FILE... [--check]``: canonical layout; ``--check`` only reports and gives exit code
 1 if a file is not canonical.
@@ -22,9 +26,10 @@ Non-obvious behaviour:
     - File hashes are SHA-256 of the bytes with ``\\r\\n`` read as ``\\n`` (R16).
     - Text files are written UTF-8 with ``\\n`` line ends (R17).
     - ``--no-cache`` neither reads nor writes the geometry cache.
-    - Thresholds of G6 and G7 are 0.01 (R30; ``check`` has no ``--quick``).
+    - Thresholds of G6 and G7 are 0.01 (R30; ``check`` has no ``--quick``; ``run --quick``
+      passes 0.03).
 
-Satisfies: spec 5.13 (check, fmt; the other commands' options), 5.12, notes R16, R17,
+Satisfies: spec 5.13 (check, plot, fmt; the other commands' options), 5.12, notes R16, R17,
 R19, R21, R30.
 """
 

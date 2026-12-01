@@ -8,10 +8,15 @@ Rows per coating, in this order (positive ``mean_w`` runs from ``a`` to ``b``):
     - ``radiation``: every link ``rad:<a>:<b>`` (sorted by name), ``a``/``b`` its nodes.
     - ``power``: every node with power; ``id`` = ``a`` = the node, ``b`` empty.
     - ``env_solar``, ``env_albedo``, ``env_earth_ir``: one row per real surface (payload
-      and near) with a load; ``id`` the surface, ``a`` its node, ``b`` empty. The value is
-      the part of that surface's incident load of the band that is absorbed anywhere in
-      the network, reflections included (``P_i (1 - lost_i)``, R11); it is not only what
-      the surface's own node keeps.
+      and near) that absorbs power of the band (also a surface that has no incident load
+      of its own but absorbs reflections); ``id`` the surface, ``a`` its node, ``b``
+      empty. The value is the power of the band that the surface absorbs: its own
+      incident load times its absorptivity plus what it absorbs of the reflections from
+      the other surfaces (``sum_i P_i share[i, j]``, R11). The rows of the surfaces of a
+      node sum to the environmental load of that node used by the solver, so power,
+      environment rows and the conductor and radiation flows into a diffusion node close
+      its balance (steady: exactly; repeating orbit: the orbit means, to the cycle
+      tolerance and the time-step error of rule E1).
     - ``surface_net_to_space``: one row per real surface that sees space; ``id`` the
       surface, ``a`` its node, ``b`` ``space``:
       ``sigma eps_i A_i B[i, space] (T_node^4 - T_space^4)``.

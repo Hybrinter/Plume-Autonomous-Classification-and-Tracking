@@ -9,6 +9,10 @@ Benches:
       +90 in XVV_POS), the swept coating, no conductor; flux set ``hot`` with no albedo
       and 1e-9 W/m2 Earth infrared (rule S5 wants it above 0). Equilibrium
       ``(a S / (e sigma) + T_space^4)^(1/4)``.
+    - ``corner``: two payload nodes, wall (plate facing -y, 2 W in mode ``on``) and floor
+      (plate facing +z in front of the wall), both grey (absorptance 0.3, emittance 0.5),
+      conductor 0.02 W/K; the plates see each other, so each absorbs reflections of the
+      other's loads. A steady case at beta 60 and an orbit case at beta 0.
 """
 
 import copy
@@ -79,6 +83,34 @@ PLATE_ENV: dict[str, Any] = {
     "attitude": {"kind": "station"}, "finishes": {}, "nodes": [], "conductors": [], "sky": [],
     "cases": [{"id": "st", "kind": "steady_sweep", "pose": "p", "attitude": "XVV_POS",
                "flux": "hot", "schedule": "off", "beta_deg": [90]}],
+    "bars": [], "heatflow": [],
+}  # fmt: skip
+
+
+CORNER_GRAPH: dict[str, Any] = {
+    "schema": "tcs-graph/1", "name": "corner", "description": "two plates in an L",
+    "frame": "body", "materials": {"m": {"cp_j_per_kg_k": 900.0, "tag": T}},
+    "finishes": {"grey": {"absorptance": 0.3, "emittance": 0.5, "tag": T}},
+    "poses": {"p": {"note": "as written"}}, "power": [{"node": "wall", "w": {"on": 2.0}, "tag": T}],
+    "nodes": [
+        {"id": "wall", "mass": [{"material": "m", "mass_kg": 0.05, "tag": T}],
+         "surfaces": [{"id": "w", "normal": "-y", "x_m": [0.0, 0.1], "y_m": 0.0,
+                       "z_m": [0.0, 0.1], "finish": "grey", "tag": T}]},
+        {"id": "floor", "mass": [{"material": "m", "mass_kg": 0.05, "tag": T}],
+         "surfaces": [{"id": "f", "normal": "+z", "x_m": [0.0, 0.1], "y_m": [-0.1, 0.0],
+                       "z_m": 0.0, "finish": "grey", "tag": T}]},
+    ],
+    "conductors": [{"id": "wf", "a": "wall", "b": "floor",
+                    "parts": [{"g_w_per_k": 0.02, "tag": T}]}],
+}  # fmt: skip
+
+CORNER_ENV: dict[str, Any] = {
+    "schema": "tcs-env/1", "name": "sun", "description": "d", "frame": "f",
+    "attitude": {"kind": "station"}, "finishes": {}, "nodes": [], "conductors": [], "sky": [],
+    "cases": [{"id": "st", "kind": "steady_sweep", "pose": "p", "attitude": "XVV_POS",
+               "flux": "hot", "schedule": "win", "duty": [0.3], "beta_deg": [60]},
+              {"id": "orb", "kind": "cyclic_sweep", "pose": "p", "attitude": "XVV_POS",
+               "flux": "hot", "schedule": "win", "beta_deg": [0]}],
     "bars": [], "heatflow": [],
 }  # fmt: skip
 
@@ -166,3 +198,10 @@ def bench_writer() -> Writer:
 def chain_dicts() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Fresh copies of the chain graph, environment and study dictionaries."""
     return copy.deepcopy(CHAIN_GRAPH), copy.deepcopy(CHAIN_ENV), study_dict()
+
+
+@pytest.fixture
+def corner_setup(tmp_path: Path) -> EnvSetup:
+    """EnvSetup of the corner bench."""
+    return setup_of(write_bench(tmp_path / "in", copy.deepcopy(CORNER_GRAPH),
+                                copy.deepcopy(CORNER_ENV), study_dict()))  # fmt: skip

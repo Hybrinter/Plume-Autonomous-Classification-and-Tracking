@@ -45,6 +45,7 @@ def test_two_panels_values_and_ticks(run_template: Path, run_inputs: RunInputs) 
     )
     assert jetson_az93.get_height() == pytest.approx(expected)  # type: ignore[attr-defined]
     assert f"{expected:.1f}" in [t.get_text() for t in hot_ax.texts]
+    assert all(t.get_bbox_patch() is not None and t.get_zorder() > 2 for t in hot_ax.texts)
     assert jetson_az93.get_facecolor()[:3] == pytest.approx((0.0, 0x72 / 255, 0xB2 / 255))
     ticks = {c.get_gid(): c for c in hot_ax.collections if (c.get_gid() or "").startswith("tick:")}
     assert len(ticks) == 32

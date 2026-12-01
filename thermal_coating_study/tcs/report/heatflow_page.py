@@ -14,6 +14,9 @@ Non-obvious behaviour:
       pose and life to the ``flows`` block), which keeps a page at roughly the size of
       one scene of ``view.html``. If no scene has that pose, every scene of the
       environment is kept.
+    - The ``env_*`` rows hold the power each surface absorbs (its own incident load and
+      the reflections it receives); the page sums them per node into the Q label, so P,
+      Q and the arrows into a diffusion node balance.
     - Same inputs give the same bytes (no time stamp; ``flows_block`` rounds to 6
       significant digits).
 

@@ -11,7 +11,9 @@ Non-obvious behaviour:
     - A panel whose case list is empty is left out; so is a panel whose cases have no
       table (``--only``) or no rows. ``bars_figure`` returns None when no panel is left.
     - x: the panel nodes (``chart_common.panel_nodes``) of the rows; each bar is
-      labelled with its value to 0.1 deg C.
+      labelled with its value to 0.1 deg C. The label sits on a white, partly opaque box
+      drawn above the limit tick, so a value next to its tick stays readable (the tick
+      shows through faintly).
 
 Satisfies: spec 5.7 "Which limit applies", 5.11 chart (c) (thermal tool redesign).
 """
@@ -27,6 +29,13 @@ from .chart_common import ChartContext, CoatingStyle, PanelNode, coating_styles,
 from .limits import applicable_limits, is_off_schedule
 from .style import LABEL_SIZE, TICK_COLOR, chart_title, new_figure, set_title
 from .table_rows import CaseRow
+
+LABEL_BOX: dict[str, str | float] = {
+    "boxstyle": "square,pad=0.08",
+    "facecolor": "#ffffff",
+    "edgecolor": "none",
+    "alpha": 0.75,
+}
 
 
 def bars_chart_name(bar_id: str) -> str:
@@ -78,7 +87,8 @@ def _draw_panel(
             patch = ax.bar([x], [value], width=width * 0.95, color=coating.color)[0]
             patch.set_gid(f"bar:{coating.id}:{node.id}")
             va = "bottom" if value >= 0.0 else "top"
-            ax.text(x, value, f"{value:.1f}", ha="center", va=va, fontsize=LABEL_SIZE - 2.5)
+            ax.text(x, value, f"{value:.1f}", ha="center", va=va, fontsize=LABEL_SIZE - 2.5,
+                    zorder=4, bbox=LABEL_BOX)  # fmt: skip
             applied = applicable_limits(node.limits, is_off_schedule(row.schedule))
             limit_k = applied.hot if hot else applied.cold
             if limit_k is not None:

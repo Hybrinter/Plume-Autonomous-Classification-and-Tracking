@@ -84,14 +84,16 @@ uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q
 
 ## Run times
 
-Measured on 4 cores with the example (`graphs/baseline.json`, three environments, four
-coatings):
+Measured on an idle 4-core machine with the example (`graphs/baseline.json`, three
+environments, four coatings, both coating lives, orbit time step 15 s). "Not cached" is
+`--no-cache`.
 
 | Command | Geometry not cached | Geometry cached |
 |---|---|---|
 | `check` | 42 s | 2 s |
-| `run` (both coating lives) | about 145 s | about 100 s |
-| `run --steady` | - | 60 s |
+| `run` | 177 s | 132 s |
+| `run --steady` | 74 s | 31 s |
+| `run --quick` | 79 s | 71 s |
 
 The geometry cache is `.cache/geometry_<key>.npz`. Its key is the placed geometry, the ray
 count, the seed, the visibility settings and the version of the trace code. Masses,
@@ -155,12 +157,20 @@ A run writes a temporary folder and then swaps it in. If a file of the old run i
 5. `diff` the parent and the copy:
    `thermal.py diff graphs/baseline.json graphs/<new name>.json`.
 
-`graphs/README.md` has the full rules and a table of common edits.
+`graphs/README.md` has the full rules and a table of common edits. A graph needs at least
+one surface; for a conduction-only bench, give one node a surface with a finish of
+absorptance 0 and emittance 0.
 
 ## Known limits
 
 Physics:
 
+- A flux of exactly zero (solar constant, OLR) is refused by rule S5. Use a small positive
+  number instead.
+- Sun and Earth loads are sampled at 360 steps per orbit, so the eclipse edge is resolved
+  to one step.
+- Shaded Sun loads agree with an exact per-ray reference within about 2 percent of the
+  surface load at the settings of the example.
 - Surfaces are diffuse and gray in two bands (solar and infrared). Silver Teflon is about
   90 percent specular; the tool treats it as diffuse. There is no specular reflection.
 - Each node has one temperature.

@@ -21,7 +21,9 @@ near surfaces gets both contributions in one link.
 Absorption (``absorption``, R11). For incident power P_i on surface i, node n absorbs
 ``sum_i P_i (a_i [node(i) = n] + (1 - a_i) sum_{j in n} B_band[i, j])`` and the share
 ``(1 - a_i) sum_sinks B_band[i, sink]`` is lost (it reaches space or a region). Rows of
-``to_nodes`` plus ``lost`` sum to 1 for every surface, which is rule E3.
+``to_nodes`` plus ``lost`` sum to 1 for every surface, which is rule E3. ``to_surfaces``
+keeps the same shares per real surface (before the sum into nodes), so that the power a
+surface absorbs, ``sum_i P_i to_surfaces[i, j]``, can be reported per surface.
 
 Classes: Life, Exchange, Absorption. Functions: build_exchange, gebhart_full, ir_links,
 absorption, surface_optics, g300_w_per_k.
@@ -84,12 +86,14 @@ class Absorption:
 
     Fields: nodes (tuple[str, ...]); to_nodes (FloatArray, (S, N)): share of the power
     incident on surface i absorbed by node n; lost (FloatArray, (S,)): share that reaches
-    a sink.
+    a sink; to_surfaces (FloatArray, (S, S)): share of the power incident on surface i
+    absorbed by real surface j (``to_nodes`` is its sum over the surfaces of each node).
     """
 
     nodes: tuple[str, ...]
     to_nodes: FloatArray  # np.ndarray[float64, (S, N)]
     lost: FloatArray  # np.ndarray[float64, (S,)]
+    to_surfaces: FloatArray  # np.ndarray[float64, (S, S)]
 
 
 def sink_nodes(region_nodes: Sequence[str]) -> tuple[str, ...]:
@@ -213,9 +217,10 @@ def absorption(ex: Exchange, absorptivity: FloatArray) -> Absorption:
     share = surface_shares(ex, absorptivity)  # np.ndarray[float64, (S, S + K)]
     names = ex.node_order()
     member = _membership(ex, names)[:n_s]  # np.ndarray[float64, (S, N)]
-    to_nodes = share[:, :n_s] @ member  # np.ndarray[float64, (S, N)]
+    to_surfaces = share[:, :n_s]  # np.ndarray[float64, (S, S)]
+    to_nodes = to_surfaces @ member  # np.ndarray[float64, (S, N)]
     lost = np.sum(share[:, n_s:], axis=1)  # np.ndarray[float64, (S,)]
-    return Absorption(names, to_nodes, lost)
+    return Absorption(names, to_nodes, lost, to_surfaces)
 
 
 def coating_absorptance(coating: Coating, life: Life) -> float:

@@ -342,7 +342,7 @@ function drawGraph(pg) {
   slider.addEventListener('input', () => { S.minLog = Number(slider.value); render(); });
   add(ctl, [h('label', null, ['Hide radiation links below ', slider, ' ', h('b', null, num(Math.pow(10, S.minLog)) + ' W/K')]), shown]);
   add(pg, ctl);
-  add(pg, h('p', { class: 'note' }, 'Solid: conductors, width by W/K, value on the line. Dashed: radiation links at 300 K (' + S.coating + '), same width scale. Hatched: boundary nodes. Badges: P power, L limits, F fixed finish.' + (fs ? ' Arrows: orbit-mean heat flow in W; node fill by mean temperature; P and Q above a node: power and absorbed environmental heat into it.' : '')));
+  add(pg, h('p', { class: 'note' }, 'Solid: conductors, width by W/K, value on the line. Dashed: radiation links at 300 K (' + S.coating + '), same width scale. Hatched: boundary nodes. Badges: P power, L limits, F fixed finish.' + (fs ? ' Arrows: orbit-mean heat flow in W; node fill by mean temperature; P above a node: its power; Q above a node: the environmental heat (Sun, albedo, Earth infrared) that node absorbs, reflections from other surfaces included; both orbit mean.' : '')));
   if (!GM) add(pg, h('p', { class: 'note' }, 'This page was written without the input files: automatic grid, no mass items, no conductor parts.'));
   if (L.spare.length) add(pg, h('p', { class: 'note' }, 'No view_xy, placed in the spare row: ' + L.spare.join(', ')));
   const W = L.cols * CW + 2 * MG, H = L.rows * CH + 2 * MG;

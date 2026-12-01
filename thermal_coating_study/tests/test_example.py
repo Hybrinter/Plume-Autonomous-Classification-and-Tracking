@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tcs.cases.assemble import output_nodes
 from tcs.inputs.fmt import format_text
 from tcs.inputs.load import load_environment, load_graph, load_study
 from tcs.types import Severity
@@ -67,6 +68,22 @@ def _error_rules(validation_md: Path) -> list[str]:
     section = text.split("### ERROR", 1)[1].split("### WARN", 1)[0]
     rows = [line for line in section.splitlines() if line.startswith("| ")]
     return [row.split("|")[1].strip() for row in rows if row.split("|")[1].strip() != "Rule"]
+
+
+def _node_net(flows_csv: Path) -> dict[str, dict[str, tuple[float, int]]]:
+    """Mean power, environment rows and link flows into each node, and the row count."""
+    net: dict[str, dict[str, tuple[float, int]]] = {}
+    with flows_csv.open(encoding="utf-8", newline="") as handle:
+        for r in csv.DictReader(handle):
+            if r["kind"] == "surface_net_to_space":
+                continue
+            d = net.setdefault(r["coating"], {})
+            mean = float(r["mean_w"])
+            ends = ((r["a"], mean),) if not r["b"] else ((r["a"], -mean), (r["b"], mean))
+            for node, value in ends:
+                total, count = d.get(node, (0.0, 0))
+                d[node] = (total + value, count + 1)
+    return net
 
 
 @pytest.fixture(scope="module")
@@ -126,8 +143,9 @@ def test_check_counts_and_totals(cheap_study: Path, tmp_path: Path) -> None:
 
 
 def test_quick_partial_run_writes_every_file(cheap_study: Path, tmp_path: Path) -> None:
-    """A quick run of two cheap cases writes the files of spec 5.12 with no E1 to E4 ERROR."""
-    args = ["--quick", "--only", "steady_cold,cold", "--env", "on_facility", "--life", "bol"]
+    """A quick run writes every file, has no E1-E4 ERROR, and steady node balances close."""
+    args = ["--quick", "--only", "steady_cold,cold,steady_hot", "--env", "on_facility"]
+    args += ["--life", "bol"]
     args += ["--study", str(cheap_study), "--out", str(tmp_path), "--no-cache"]
     done = _thermal(["run", str(GRAPH), *args])
     assert done.returncode == 0, done.stdout + done.stderr
@@ -152,3 +170,11 @@ def test_quick_partial_run_writes_every_file(cheap_study: Path, tmp_path: Path) 
         assert max(abs(float(r["energy_imbalance"])) for r in rows) <= 1e-3
         temps_k = [float(r[k]) + 273.15 for r in rows for k in ("t_min_c", "t_max_c")]
         assert 3.0 <= min(temps_k) and max(temps_k) <= 1000.0
+    graph, env = load_graph(GRAPH).value, load_environment(ENVIRONMENTS[0]).value
+    assert graph is not None and env is not None
+    diffusion = output_nodes(graph, env)
+    (steady,) = sorted((life / "tables").glob("flows_steady_hot__*.csv"))
+    for coating, net in _node_net(steady).items():
+        for node in diffusion:
+            total, count = net.get(node, (0.0, 0))  # 6-decimal cells: 5e-7 W rounding each
+            assert abs(total) < 1e-6 + 5e-7 * count, (coating, node, total)

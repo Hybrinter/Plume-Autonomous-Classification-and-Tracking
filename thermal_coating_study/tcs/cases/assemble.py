@@ -117,9 +117,10 @@ class Bands:
     """Absorbed environment loads per surface and power per node at given times.
 
     Inputs: solar, albedo, earth_ir (FloatArray, (M, S)): W per real surface, the power
-        of that surface's incident load that is absorbed anywhere in the network
-        (``P_i (1 - lost_i)`` with reflections, R11); power (FloatArray, (M, N)), W per
-        network node.
+        that surface absorbs, ``sum_i P_i to_surfaces[i, j]``: its own incident load
+        times its absorptivity plus what it absorbs of the reflections from the other
+        surfaces (R11). Summed over the surfaces of a node it is that node's environmental
+        load of the band; power (FloatArray, (M, N)), W per network node.
     """
 
     solar: FloatArray  # np.ndarray[float64, (M, S)]
@@ -368,21 +369,23 @@ class Assembler:
         return mode_plan(self.setup.study, cond.schedule, cond.duty, cond.beta_deg, period)
 
     def bands_at(self, cond: Conditions, coating: Coating, life: Life, times: FloatArray) -> Bands:
-        """Absorbed loads per band and power at given times (heat-flow tables).
+        """Absorbed loads per surface and band, and power, at given times (heat-flow tables).
 
         Inputs: cond; coating; life; times (FloatArray, (M,)), s from orbit noon.
         Outputs: Bands.
+        Notes: the surface loads are mapped from the incident loads on the flux grid and
+            then interpolated; interpolation is linear, so their sum per node equals the
+            node loads of ``problem`` at the same times to rounding.
         """
         inc = self.incident(cond).incident
         areas = self.exchange(cond).areas_m2  # np.ndarray[float64, (S,)]
         a_sol, a_ir = self.absorptions(cond, coating, life)
-        kept_sol = areas * (1.0 - a_sol.lost)  # np.ndarray[float64, (S,)]
-        kept_ir = areas * (1.0 - a_ir.lost)  # np.ndarray[float64, (S,)]
+        s_sol, s_ir = a_sol.to_surfaces, a_ir.to_surfaces  # np.ndarray[float64, (S, S)]
         period = inc.period_s
         return Bands(
-            periodic_interp(inc.t_s, inc.solar_w_per_m2 * kept_sol, period, times),
-            periodic_interp(inc.t_s, inc.albedo_w_per_m2 * kept_sol, period, times),
-            periodic_interp(inc.t_s, inc.earth_ir_w_per_m2 * kept_ir, period, times),
+            periodic_interp(inc.t_s, (inc.solar_w_per_m2 * areas) @ s_sol, period, times),
+            periodic_interp(inc.t_s, (inc.albedo_w_per_m2 * areas) @ s_sol, period, times),
+            periodic_interp(inc.t_s, (inc.earth_ir_w_per_m2 * areas) @ s_ir, period, times),
             power_at(self.plan(cond), self.setup.graph, self.names, times),
         )
 

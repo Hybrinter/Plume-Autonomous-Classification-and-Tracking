@@ -51,9 +51,16 @@ from ..inputs.graph_schema import Surface as WrittenSurface
 from ..inputs.shape_schema import AlignedRect, Coord, CylinderSide, Disc, Shape, TiltedRect
 from ..types import FloatArray
 from .shapes import CylinderSide as KernelSide
-from .shapes import FlatShape, ShapeKind, Surface, make_axis_rect, make_cylinder, make_disc
+from .shapes import (
+    FlatShape,
+    ShapeKind,
+    Surface,
+    make_axis_rect,
+    make_cylinder,
+    make_disc,
+    make_rect,
+)
 from .shapes import Shape as KernelShape
-from .shapes import make_rect
 from .sky import SkyRegion, make_cap, make_patch
 from .transform import rotation_about_axis, transform_shape, translation_for_pivot
 
@@ -267,13 +274,17 @@ def place(graph: Graph, env: Environment, pose_id: str) -> PlacedGeometry:
         for s in node.surfaces:
             obj = f"{graph.source}:nodes[{node.id}].surfaces[{s.id}]"
             out.append(
-                PlacedSurface(_surface(s, shapes, False), node.id, SurfaceKind.PAYLOAD, s.finish, obj)
+                PlacedSurface(
+                    _surface(s, shapes, False), node.id, SurfaceKind.PAYLOAD, s.finish, obj
+                )
             )
     for env_node in env.nodes:
         for s in env_node.surfaces:
             obj = f"{env.source}:nodes[{env_node.id}].surfaces[{s.id}]"
             out.append(
-                PlacedSurface(_surface(s, shapes, True), env_node.id, SurfaceKind.NEAR, s.finish, obj)
+                PlacedSurface(
+                    _surface(s, shapes, True), env_node.id, SurfaceKind.NEAR, s.finish, obj
+                )
             )
     return PlacedGeometry(pose_id, tuple(out))
 

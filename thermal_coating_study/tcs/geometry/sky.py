@@ -36,8 +36,11 @@ raw_shares, sphere_shares, overlap_shares
 split_escaped, split_all
     The fractions of a surface's escaped view that go to space and to each region: the
     cosine-weighted visibility ``sum_f share_f vis_f(d) max(0, n_f . d)`` summed over the
-    map directions each owns, normalised to sum to 1. A surface with no visibility at
-    all gets everything in space (it multiplies an escaped fraction of 0).
+    map directions each owns, normalised to sum to 1. A surface whose map is all zero
+    (every map direction blocked, yet the trace may still let some rays escape between
+    map directions) uses its unblocked cosine-weighted hemisphere weights
+    ``sum_f share_f max(0, n_f . d)`` instead, the same split as a surface with nothing
+    in front of it. Only a surface with no facet weight at all gets everything in space.
 """
 
 import enum
@@ -220,14 +223,22 @@ def overlap_shares(regions: tuple[SkyRegion, ...], n_dense: int = DENSE_DIRECTIO
     return out
 
 
-def _split(weights: FloatArray, owner: IntArray, n_regions: int) -> FloatArray:
+def _split(
+    weights: FloatArray, fallback: FloatArray | None, owner: IntArray, n_regions: int
+) -> FloatArray:
     """Sum direction weights into space (column 0) and regions (columns 1..R).
 
-    Inputs: weights (FloatArray, (D,)), >= 0; owner (IntArray, (D,)); n_regions (int).
-    Outputs: FloatArray, (1 + R,), summing to 1 (space 1 when all weights are 0).
+    Inputs: weights (FloatArray, (D,)), >= 0; fallback (FloatArray, (D,), >= 0, or None),
+    the unblocked hemisphere weights; owner (IntArray, (D,)); n_regions (int).
+    Outputs: FloatArray, (1 + R,), summing to 1.
+    Notes: ``fallback`` is used only when every weight is 0 (see module notes); when it is
+    None or also all 0 the result is space 1.
     """
     out = np.bincount(owner + 1, weights=weights, minlength=n_regions + 1).astype(np.float64)
     total = float(np.sum(out))
+    if total <= 0.0 and fallback is not None:
+        out = np.bincount(owner + 1, weights=fallback, minlength=n_regions + 1).astype(np.float64)
+        total = float(np.sum(out))
     if total <= 0.0:
         out = np.zeros(n_regions + 1, dtype=np.float64)
         out[0] = 1.0
@@ -263,11 +274,13 @@ def split_escaped(
     (F,)); vis (FloatArray, (F, D)); directions (FloatArray, (D, 3)), map directions,
     site frame; r_site_to_station (FloatArray, (3, 3)); regions (tuple[SkyRegion, ...]).
     Outputs: FloatArray, (1 + R,): space first, then each region; sums to 1.
+    Notes: an all-zero ``vis`` falls back to the unblocked hemisphere (module notes).
     """
     owner = _station_owner(directions, r_site_to_station, regions)
     cos_pos = np.maximum(normals @ directions.T, 0.0)  # np.ndarray[float64, (F, D)]
     weights = np.sum(shares[:, None] * vis * cos_pos, axis=0)  # np.ndarray[float64, (D,)]
-    return _split(weights, owner, len(regions))
+    fallback = np.sum(shares[:, None] * cos_pos, axis=0)  # np.ndarray[float64, (D,)]
+    return _split(weights, fallback, owner, len(regions))
 
 
 def split_all(
@@ -278,10 +291,18 @@ def split_all(
     Inputs: vmap (VisibilityMap); r_site_to_station (FloatArray, (3, 3)); regions
     (tuple[SkyRegion, ...]).
     Outputs: FloatArray, (S, 1 + R), rows sum to 1, column 0 is space.
+    Notes: a surface whose map is all zero falls back to its unblocked hemisphere
+    (module notes); the fallback is evaluated for such surfaces only.
     """
     owner = _station_owner(vmap.directions, r_site_to_station, regions)  # (D,)
     cos_pos = np.maximum(vmap.facet_normals @ vmap.directions.T, 0.0)  # (F, D)
     facet_w = vmap.facet_shares[:, None] * vmap.vis * cos_pos  # (F, D)
     surf_w = np.add.reduceat(facet_w, vmap.facet_start[:-1], axis=0)  # (S, D)
-    rows = [_split(surf_w[i], owner, len(regions)) for i in range(surf_w.shape[0])]
+    rows: list[FloatArray] = []
+    for i in range(surf_w.shape[0]):
+        fallback: FloatArray | None = None
+        if not np.any(surf_w[i] > 0.0):
+            lo, hi = int(vmap.facet_start[i]), int(vmap.facet_start[i + 1])
+            fallback = np.sum(vmap.facet_shares[lo:hi, None] * cos_pos[lo:hi], axis=0)  # (D,)
+        rows.append(_split(surf_w[i], fallback, owner, len(regions)))
     return np.array(rows, dtype=np.float64).reshape(surf_w.shape[0], len(regions) + 1)

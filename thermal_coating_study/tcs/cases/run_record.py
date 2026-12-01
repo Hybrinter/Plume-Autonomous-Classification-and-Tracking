@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..cli import TOOL_ROOT
+from ..check_cmd import TOOL_ROOT
 from ..report.tables import case_kind_word
 from ..resolve.exchange import Life
 from .runner import EnvRun, life_word

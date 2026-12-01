@@ -8,7 +8,13 @@ solves that point in the main process: a ``steady_sweep`` case gives the steady 
 it has ``at``, from the chain of cases it names (pose, attitude, flux set, schedule;
 duty by R4), never from a pick, so nothing else is solved. Transients are refused.
 
-Classes: PointFlows. Functions: point_conditions, solve_point_flows.
+Duty (R4, ``duty_choices``): the first case of the ``at`` chain that states a ``duty``
+list or names a ``schedule`` decides: its own list, else that schedule's duty in
+``study.json`` (None for a ``constant`` schedule). A point without an explicit duty takes
+the single choice; a list of several values needs an explicit duty (ValueError).
+
+Classes: PointFlows. Functions: chain_of, duty_choices, point_conditions,
+solve_point_flows.
 
 Satisfies: spec 5.13 ``heatflow`` (solver part), 5.10, 5.11 (d).
 """
@@ -45,13 +51,31 @@ class PointFlows:
     end_c: dict[str, float]
 
 
-def _chain(env: Environment, case: Case) -> list[Case]:
-    """The case and the cases its first ``at`` names, in order. Outputs: list[Case]."""
+def chain_of(env: Environment, case: Case) -> list[Case]:
+    """The case and the cases its first ``at`` names, in order.
+
+    Inputs: env (Environment); case (Case). Outputs: list[Case], the case first.
+    """
     by_id = {c.id: c for c in env.cases}
     out = [case]
     while out[-1].at and out[-1].at[0].case in by_id and len(out) <= len(env.cases):
         out.append(by_id[out[-1].at[0].case])
     return out
+
+
+def duty_choices(env: Environment, study: Study, case: Case) -> tuple[float, ...] | None:
+    """The duty values a point of the case may have (module notes, R4).
+
+    Inputs: env; study; case. Outputs: tuple[float, ...] (one value or the deciding
+        case's list) or None (``constant`` schedule, or no schedule in the chain).
+    """
+    for c in chain_of(env, case):
+        if c.duty:
+            return c.duty
+        if c.schedule is not None:
+            value = schedule_duty(study, c.schedule)
+            return None if value is None else (value,)
+    return None
 
 
 def point_conditions(
@@ -61,10 +85,11 @@ def point_conditions(
     """The point of a case at given values (see module notes).
 
     Inputs: env; study; case; orientation (int | None): free environments (None is 0);
-        beta_deg (float); duty (float | None): None takes the schedule's duty.
+        beta_deg (float); duty (float | None): None takes the single value of
+        ``duty_choices``.
     Outputs: CasePoint. Raises ValueError for missing conditions.
     """
-    chain = _chain(env, case)
+    chain = chain_of(env, case)
     pose = next((c.pose for c in chain if c.pose is not None), None)
     flux = next((c.flux for c in chain if c.flux is not None), None)
     attitude = next((c.attitude for c in chain if c.attitude is not None), None)
@@ -74,7 +99,12 @@ def point_conditions(
     free = is_free(env)
     if not free and attitude is None:
         raise ValueError(f"case '{case.id}': no station attitude.")
-    eff = duty if duty is not None else schedule_duty(study, owner.schedule)
+    eff = duty
+    if eff is None:
+        choices = duty_choices(env, study, case)
+        if choices is not None and len(choices) > 1:
+            raise ValueError(f"case '{case.id}' sweeps duty {list(choices)}; give one.")
+        eff = None if choices is None else choices[0]
     orient = (orientation if orientation is not None else 0) if free else None
     cond = Conditions(pose, None if free else attitude, orient, flux, owner.schedule, beta_deg, eff)
     duty_col = eff if any(c.duty for c in chain) else None

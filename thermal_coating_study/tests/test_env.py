@@ -1,4 +1,8 @@
-"""Tests for tcs.env: view factors, eclipse, attitudes and per-face flux."""
+"""Tests for tcs.env: view factors, eclipse, attitudes and per-face flux.
+
+The tests after the helper ``_vec`` are independent review checks: every reference value
+is derived here by a method that differs from the module under test.
+"""
 
 import math
 import time
@@ -10,6 +14,12 @@ from tcs.types import Attitude, EnvParams, FloatArray, OrbitCase
 
 H = env.DEFAULT_ALTITUDE_M
 UNIT = EnvParams("UNIT", 1.0, 1.0, 1.0)
+# Flux sets of the hot and cold example cases (study.json), entered here explicitly.
+HOT = EnvParams("HOT", 1414.0, 0.31, 274.0)
+COLD = EnvParams("COLD", 1322.0, 0.16, 200.0)
+R_E = 6378.14e3
+R_S = R_E + 30.0e3
+R_SAT = R_E + H
 
 # LVLH face normals: nadir, ram, wake, -y (port in +XVV), +y (starboard), zenith.
 FACES: FloatArray = np.array(
@@ -132,8 +142,8 @@ def test_beta_sign_symmetry() -> None:
     """Fluxes at -beta equal fluxes at +beta with the +y and -y faces swapped."""
     swap = [NADIR, RAM, WAKE, PLUS_Y, MINUS_Y, ZENITH]
     for beta in (30.0, 60.0, 75.0):
-        p = env.face_fluxes(FACES, OrbitCase(beta, H, env.ENV_HOT), 360)
-        m = env.face_fluxes(FACES, OrbitCase(-beta, H, env.ENV_HOT), 360)
+        p = env.face_fluxes(FACES, OrbitCase(beta, H, HOT), 360)
+        m = env.face_fluxes(FACES, OrbitCase(-beta, H, HOT), 360)
         np.testing.assert_allclose(m.solar_w_per_m2, p.solar_w_per_m2[:, swap], atol=1e-9)
         np.testing.assert_allclose(m.albedo_w_per_m2, p.albedo_w_per_m2[:, swap], atol=1e-9)
         np.testing.assert_allclose(m.earth_ir_w_per_m2, p.earth_ir_w_per_m2[:, swap], atol=1e-9)
@@ -161,7 +171,7 @@ def test_albedo_hot_envelope_matches_scoping() -> None:
         60.0: {NADIR: 86.0, RAM: 28.0, MINUS_Y: 35.0, PLUS_Y: 22.0},
     }
     for beta, row in ref.items():
-        avg = env.face_fluxes(FACES, OrbitCase(beta, H, env.ENV_HOT), 360).albedo_w_per_m2
+        avg = env.face_fluxes(FACES, OrbitCase(beta, H, HOT), 360).albedo_w_per_m2
         for face, value in row.items():
             assert float(avg[:, face].mean()) == pytest.approx(value, abs=0.6)
 
@@ -170,9 +180,9 @@ def test_earth_ir_is_view_factor_times_olr() -> None:
     """Earth IR on each face equals the view factor times OLR at every time."""
     rots = env.random_rotations(3, 7)
     normals = np.vstack([FACES, (rots @ FACES[NADIR]), _tilted(130.0)[None, :]])
-    fh = env.face_fluxes(normals, OrbitCase(20.0, H, env.ENV_COLD), 90)
+    fh = env.face_fluxes(normals, OrbitCase(20.0, H, COLD), 90)
     for j, n in enumerate(normals):
-        expected = env.earth_view_factor(n, H) * env.ENV_COLD.olr_w_per_m2
+        expected = env.earth_view_factor(n, H) * COLD.olr_w_per_m2
         np.testing.assert_allclose(fh.earth_ir_w_per_m2[:, j], expected, rtol=1e-12)
 
 
@@ -180,7 +190,7 @@ def test_face_fluxes_speed() -> None:
     """Ten faces and 360 steps take well under one second."""
     normals = env.random_rotations(10, 3)[:, :, 0]
     start = time.perf_counter()
-    env.face_fluxes(normals, OrbitCase(45.0, H, env.ENV_HOT), 360)
+    env.face_fluxes(normals, OrbitCase(45.0, H, HOT), 360)
     assert time.perf_counter() - start < 0.5
 
 
@@ -227,26 +237,9 @@ def test_random_rotations() -> None:
     np.testing.assert_allclose(mats.mean(axis=0), np.zeros((3, 3)), atol=0.05)
 
 
-def test_env_sets() -> None:
-    """ENV_SETS holds the three main sets and the TM paired sets."""
-    assert env.ENV_SETS["HOT"] is env.ENV_HOT
-    assert env.ENV_SETS["NOMINAL"] is env.ENV_NOMINAL
-    assert env.ENV_SETS["COLD"] is env.ENV_COLD
-    assert env.ENV_HOT.solar_w_per_m2 == 1414.0
-    assert env.ENV_NOMINAL.solar_w_per_m2 == 1367.0
-    assert env.ENV_COLD.solar_w_per_m2 == 1322.0
-    cold = env.ENV_SETS["COLD_90min_minOLR"]
-    assert (cold.solar_w_per_m2, cold.albedo, cold.olr_w_per_m2) == (1322.0, 0.30, 200.0)
-    hot = env.ENV_SETS["HOT_90min_maxAlb"]
-    assert (hot.solar_w_per_m2, hot.albedo, hot.olr_w_per_m2) == (1414.0, 0.31, 204.0)
-    assert len([k for k in env.ENV_SETS if k.count("_") == 2]) == 42
-    for key, e in env.ENV_SETS.items():
-        assert e.name == key
-
-
 def test_face_fluxes_weights_of_one_change_nothing() -> None:
     """Sun and Earth weights of exactly 1 give the unweighted result bit for bit."""
-    orbit = OrbitCase(40.0, H, env.ENV_HOT)
+    orbit = OrbitCase(40.0, H, HOT)
     ref = env.face_fluxes(FACES, orbit, 90)
     n_cap = env.earth_cap(H)[0].shape[0]
     got = env.face_fluxes(
@@ -259,7 +252,7 @@ def test_face_fluxes_weights_of_one_change_nothing() -> None:
 
 def test_face_fluxes_zero_and_half_weights() -> None:
     """Zero weights remove the band; a uniform Earth weight of 0.5 halves IR and albedo."""
-    orbit = OrbitCase(20.0, H, env.ENV_HOT)
+    orbit = OrbitCase(20.0, H, HOT)
     ref = env.face_fluxes(FACES, orbit, 60)
     n_cap = env.earth_cap(H)[0].shape[0]
     f = FACES.shape[0]
@@ -295,3 +288,151 @@ def test_earth_cap_samples() -> None:
     assert float(np.min(np.einsum("nd,nd->n", mean, dhat))) > math.cos(math.radians(2.0))
     with pytest.raises(ValueError):
         env.earth_cap_samples(H, 0)
+
+
+def _vec(x: float, y: float, z: float) -> FloatArray:
+    """Return a float64 3-vector."""
+    return np.array([x, y, z], dtype=np.float64)
+
+
+def _sun_lvlh_inertial(u: float, beta: float) -> tuple[FloatArray, bool]:
+    """Return the Sun vector in LVLH and the sunlit flag from an inertial orbit model."""
+    e1 = _vec(1.0, 0.0, 0.0)
+    e2 = _vec(0.0, 1.0, 0.0)
+    h_hat = np.cross(e1, e2)
+    sun = math.cos(beta) * e1 + math.sin(beta) * h_hat
+    r_hat = math.cos(u) * e1 + math.sin(u) * e2
+    v_hat = -math.sin(u) * e1 + math.cos(u) * e2
+    z_ax = -r_hat
+    y_ax = np.cross(z_ax, v_hat)
+    r_vec = R_SAT * r_hat
+    along = float(r_vec @ sun)
+    off_axis = float(np.linalg.norm(r_vec - along * sun))
+    lit = not (along < 0.0 and off_axis < R_E)
+    return np.array([sun @ v_hat, sun @ y_ax, sun @ z_ax]), lit
+
+
+def _cone_grid(n_alpha: int, n_psi: int) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Return ray directions into the Earth disc, their solid angles and the hit normals."""
+    rho = math.asin(R_S / R_SAT)
+    alpha = (np.arange(n_alpha) + 0.5) * rho / n_alpha
+    psi = (np.arange(n_psi) + 0.5) * 2.0 * math.pi / n_psi
+    a2, p2 = np.meshgrid(alpha, psi, indexing="ij")
+    dirs = np.stack([np.sin(a2) * np.cos(p2), np.sin(a2) * np.sin(p2), np.cos(a2)], axis=-1)
+    dirs = dirs.reshape(-1, 3)  # np.ndarray[float64, (M, 3)]
+    d_omega = (np.sin(a2) * (rho / n_alpha) * (2.0 * math.pi / n_psi)).ravel()
+    center = _vec(0.0, 0.0, R_SAT)
+    b = dirs @ center
+    dist = b - np.sqrt(np.clip(b**2 - (R_SAT**2 - R_S**2), 0.0, None))
+    normals = (dirs * dist[:, None] - center) / R_S  # np.ndarray[float64, (M, 3)]
+    return dirs, d_omega, normals
+
+
+def _tilted_az(gamma_deg: float, azimuth_rad: float) -> FloatArray:
+    """Return a unit normal at angle gamma from nadir with a given azimuth about nadir."""
+    g = math.radians(gamma_deg)
+    return _vec(
+        math.sin(g) * math.cos(azimuth_rad), math.sin(g) * math.sin(azimuth_rad), math.cos(g)
+    )
+
+
+def test_sun_vector_and_eclipse_from_inertial_orbit() -> None:
+    """Direct solar and the sunlit flag follow an inertial-frame orbit built here."""
+    n_steps = 48
+    for beta_deg in (60.0, 20.0, -35.0):
+        fh = env.face_fluxes(FACES, OrbitCase(beta_deg, H, UNIT), n_steps)
+        for k in range(n_steps):
+            sun, lit = _sun_lvlh_inertial(2.0 * math.pi * k / n_steps, math.radians(beta_deg))
+            assert bool(fh.sunlit[k]) == lit
+            expected = np.clip(FACES @ sun, 0.0, None) * float(lit)
+            np.testing.assert_allclose(fh.solar_w_per_m2[k], expected, atol=1e-12)
+
+
+def test_positive_beta_lights_minus_y_and_time_zero_is_noon() -> None:
+    """At positive beta the -y face is lit, +y is dark, and t = 0 has the Sun at zenith side."""
+    fh = env.face_fluxes(FACES, OrbitCase(50.0, H, UNIT), 4)
+    assert fh.t_s[0] == 0.0
+    assert fh.solar_w_per_m2[0, ZENITH] == pytest.approx(math.cos(math.radians(50.0)))
+    assert fh.solar_w_per_m2[0, MINUS_Y] == pytest.approx(math.sin(math.radians(50.0)))
+    assert float(fh.solar_w_per_m2[:, PLUS_Y].max()) == 0.0
+    assert fh.solar_w_per_m2[1, WAKE] == pytest.approx(math.cos(math.radians(50.0)))
+    assert fh.solar_w_per_m2[1, RAM] == 0.0
+
+
+def test_named_attitudes_put_documented_face_on_ram() -> None:
+    """Each named attitude maps the documented body face to ram and keeps +z on nadir."""
+    ram = _vec(1.0, 0.0, 0.0)
+    on_ram = {
+        Attitude.XVV_POS: _vec(1.0, 0.0, 0.0),
+        Attitude.XVV_NEG: _vec(-1.0, 0.0, 0.0),
+        Attitude.YVV_POS: _vec(0.0, 1.0, 0.0),
+        Attitude.YVV_NEG: _vec(0.0, -1.0, 0.0),
+    }
+    for attitude, body_face in on_ram.items():
+        r = env.attitude_matrix(attitude)
+        np.testing.assert_allclose(r @ body_face, ram, atol=1e-12)
+        np.testing.assert_allclose(r @ _vec(0.0, 0.0, 1.0), _vec(0.0, 0.0, 1.0), atol=1e-12)
+        assert float(np.linalg.det(r)) == pytest.approx(1.0)
+    r_neg = env.attitude_matrix(Attitude.XVV_NEG)
+    np.testing.assert_allclose(r_neg @ _vec(0.0, 1.0, 0.0), _vec(0.0, -1.0, 0.0), atol=1e-12)
+
+
+def test_view_factor_tilted_plates_against_solid_angle_integral() -> None:
+    """The closed-form Earth view factor matches a solid-angle integral for tilted plates."""
+    dirs, d_omega, _ = _cone_grid(500, 900)
+    for gamma in (0.0, 15.0, 19.3, 40.0, 75.0, 90.0, 105.0, 120.0, 140.0, 155.0, 161.0, 175.0):
+        for azimuth in (0.0, 1.1, 4.0):
+            n = _tilted_az(gamma, azimuth)
+            mine = float((np.clip(dirs @ n, 0.0, None) * d_omega).sum() / math.pi)
+            assert env.earth_view_factor(3.0 * n, H) == pytest.approx(mine, abs=2e-6)
+
+
+def test_albedo_against_solid_angle_integral() -> None:
+    """Albedo on side and partly-viewing tilted faces matches an independent integration."""
+    dirs, d_omega, normals = _cone_grid(240, 480)
+    faces = np.array(
+        [FACES[MINUS_Y], FACES[PLUS_Y], FACES[RAM], _tilted_az(120.0, -0.5 * math.pi), FACES[NADIR]]
+    )  # np.ndarray[float64, (5, 3)]
+    weights = np.clip(dirs @ faces.T, 0.0, None) * d_omega[:, None] / math.pi  # (M, 5)
+    n_steps = 36
+    for beta_deg in (0.0, 60.0):
+        fh = env.face_fluxes(faces, OrbitCase(beta_deg, H, UNIT), n_steps, sza_correction=False)
+        mine = np.empty((n_steps, faces.shape[0]))  # np.ndarray[float64, (T, 5)]
+        for k in range(n_steps):
+            sun, _ = _sun_lvlh_inertial(2.0 * math.pi * k / n_steps, math.radians(beta_deg))
+            mine[k] = np.clip(normals @ sun, 0.0, None) @ weights
+        np.testing.assert_allclose(fh.albedo_w_per_m2, mine, atol=5e-5)
+        np.testing.assert_allclose(fh.albedo_w_per_m2.mean(axis=0), mine.mean(axis=0), rtol=2e-3)
+
+
+def test_sza_correction_adds_polynomial_to_albedo() -> None:
+    """The default correction scales albedo by (a + c(SZA)) / a with the TM polynomial."""
+    coeff = (1.3798e-3, -2.1793e-5, 6.0372e-8, 4.9115e-9)
+    n_steps = 72
+    orbit = OrbitCase(60.0, H, COLD)
+    on = env.face_fluxes(FACES, orbit, n_steps).albedo_w_per_m2
+    off = env.face_fluxes(FACES, orbit, n_steps, sza_correction=False).albedo_w_per_m2
+    u = 2.0 * math.pi * np.arange(n_steps) / n_steps
+    sza = np.degrees(np.arccos(np.clip(math.cos(math.radians(60.0)) * np.cos(u), -1.0, 1.0)))
+    z = np.clip(sza, 0.0, 90.0)
+    corr = coeff[0] * z + coeff[1] * z**2 + coeff[2] * z**3 + coeff[3] * z**4
+    scale = (COLD.albedo + corr) / COLD.albedo
+    np.testing.assert_allclose(on, off * scale[:, None], rtol=1e-12, atol=1e-12)
+    ratio = on[:, NADIR].mean() / off[:, NADIR].mean()
+    assert ratio == pytest.approx(1.74, abs=0.02)
+
+
+def test_eclipse_edge_sampling_error_is_at_most_one_step() -> None:
+    """The sampled eclipse duration is within one step, and side-face solar within 0.7 %."""
+    period = env.orbit_period_s(H)
+    for n_steps, rel_tol in ((90, 0.03), (360, 0.007)):
+        worst_s = 0.0
+        worst_rel = 0.0
+        for beta_deg in np.arange(2.0, 69.5, 1.5):
+            fh = env.face_fluxes(FACES[MINUS_Y], OrbitCase(float(beta_deg), H, UNIT), n_steps)
+            frac = env.eclipse_fraction(float(beta_deg), H)
+            worst_s = max(worst_s, abs((1.0 - float(fh.sunlit.mean()) - frac) * period))
+            exact = math.sin(math.radians(float(beta_deg))) * (1.0 - frac)
+            worst_rel = max(worst_rel, abs(float(fh.solar_w_per_m2.mean()) / exact - 1.0))
+        assert worst_s <= period / n_steps * 1.001
+        assert worst_rel < rel_tol

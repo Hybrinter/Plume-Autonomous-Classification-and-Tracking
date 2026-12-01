@@ -14,6 +14,7 @@ directions: worst measured 0.0013 for D = 10,000 (0.0049 for D = 2,000). Bound: 
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -149,3 +150,15 @@ def test_frame_rule_turns_site_into_station() -> None:
     rot = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
     split = _lone_split(X, (make_cap(Y, math.radians(90.0)),), rot)
     assert split[1] == pytest.approx(1.0) and split[0] == pytest.approx(0.0)
+
+
+def test_blind_map_falls_back_to_unblocked_hemisphere() -> None:
+    """An all-zero map splits like an unblocked surface; a full-sphere region takes all."""
+    vm = compute_visibility((Surface("p", make_disc(np.zeros(3), Y, 0.1)),), 2000)
+    blind = replace(vm, vis=np.zeros_like(vm.vis))
+    cone = (make_cap(Y, math.radians(60.0)),)
+    assert np.array_equal(split_all(blind, np.eye(3), cone), split_all(vm, np.eye(3), cone))
+    whole = (make_cap(Z, math.pi),)
+    assert split_all(blind, np.eye(3), whole).tolist() == [[0.0, 1.0]]
+    n, s, v = surface_facets(blind, 0)
+    assert split_escaped(n, s, v, blind.directions, np.eye(3), whole).tolist() == [0.0, 1.0]

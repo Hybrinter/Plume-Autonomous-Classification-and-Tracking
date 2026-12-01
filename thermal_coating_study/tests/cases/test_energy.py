@@ -1,6 +1,7 @@
 """Tests of tcs.cases.energy on a hand-made network."""
 
 import numpy as np
+from scipy.integrate import solve_ivp
 from tcs.cases.energy import (
     boundary_inflow,
     link_flows,
@@ -10,7 +11,7 @@ from tcs.cases.energy import (
     steady_imbalance,
     time_mean,
 )
-from tcs.types import Conductor, Network, Node, RadLink
+from tcs.types import SIGMA_W_PER_M2_K4, Conductor, Network, Node, RadLink
 
 NET = Network(
     (Node("a", 100.0, False, 300.0), Node("s", 0.0, True, 250.0)),
@@ -30,9 +31,26 @@ def test_flows_and_balance() -> None:
     t = np.array([0.0, 10.0])
     loads = np.array([[load, 0.0], [load, 0.0]])
     value = series_imbalance(NET, t, temps, loads, q_c, q_r)
-    out = float(np.sum(q_c + q_r, axis=1).mean() * 10.0 + 100.0 * 10.0)
-    expected = abs(load * 10.0 - out) / max(load * 10.0, out)
+    e_b = float(np.sum(q_c + q_r, axis=1).mean() * 10.0)
+    stored = 100.0 * 10.0
+    expected = abs(load * 10.0 - e_b - stored) / max(load * 10.0, e_b, stored)
     assert np.isclose(value, expected)
+
+
+def test_cooldown_without_load_balances() -> None:
+    """A radiating node cooling to a cold sink with zero load has an imbalance far below 1e-3."""
+    net = Network((Node("n", 1000.0, False, 293.15), Node("s", 0.0, True, 3.0)), (),
+                  (RadLink("r", "n", "s", 0.01),))  # fmt: skip
+    t = np.linspace(0.0, 36000.0, 601)
+    sol = solve_ivp(
+        lambda _t, y: [-SIGMA_W_PER_M2_K4 * 0.01 * (y[0] ** 4 - 3.0**4) / 1000.0],
+        (0.0, 36000.0), [293.15], t_eval=t, rtol=1e-11, atol=1e-9,
+    )  # fmt: skip
+    temps = np.column_stack([sol.y[0], np.full(t.size, 3.0)])
+    q_c, q_r = link_flows(net, temps, np.zeros((t.size, 0), dtype=bool))
+    value = series_imbalance(net, t, temps, np.zeros_like(temps), q_c, q_r)
+    assert temps[-1, 0] < 250.0
+    assert value < 1e-4
 
 
 def test_statistics() -> None:

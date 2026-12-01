@@ -130,6 +130,21 @@ def test_summary_variant_and_quick_note(setup: tuple[Side, Side, Path, Path]) ->
     assert "`t_max_c`: 40.000 C at beta+0 -> 45.000 C at beta+0  (+5.000 K)" in text
 
 
+def test_run_json_as_run_writes_it(setup: tuple[Side, Side, Path, Path]) -> None:
+    """quick and graph.sha256 are read from run.json in the layout run writes."""
+    a, b, runs, env_dir = setup
+    _summary(runs / "parent", 40.0, None)
+    _summary(runs / "child", 41.0, None)
+    for side, sha, quick in ((a, a.sha256, True), (b, "0" * 64, True)):
+        data = {"schema": "tcs-run/1", "graph": {"name": side.name, "file": side.path.name,
+                "sha256": sha}, "quick": quick}  # fmt: skip
+        (runs / side.name / "run.json").write_text(json.dumps(data), encoding="utf-8")
+    text = diff_report(a, b, runs, env_dir, None)
+    assert "a: runs/parent (quick: yes)." in text
+    assert "b: runs/child (quick: yes), made from an earlier version of child.json." in text
+    assert "One run is a quick run" not in text
+
+
 def test_cmd_diff_writes_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The command prints the report and writes runs/<b>/diff_against_<a>.md, same bytes
     twice."""

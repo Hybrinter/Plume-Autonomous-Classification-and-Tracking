@@ -8,15 +8,18 @@ Under ``<run>/<environment>/<life>/``:
     - ``tables/<case>__<point>_history.csv`` and ``states/<case>__<point>.json`` for every
       time-chart point of a repeating-orbit case and for every transient (point ``run``);
     - ``tables/flows_<case>__<point>.csv`` and ``states/<case>__<point>.json`` for every
-      ``heatflow`` entry whose case ran (CSV only; the heat-flow page is a later step).
+      ``heatflow`` entry whose case ran. ``write_life_files`` also returns the flows of
+      those points (``FlowPoint``) so that the caller writes the heat-flow pages
+      (``report.heatflow_page``) without computing the flows twice.
 
-Functions: write_life, heatflow_points.
+Functions: write_life, write_life_files, heatflow_points.
 
 Satisfies: spec 5.7 state files, 5.11 (d) table, 5.12, notes R25, R32.
 """
 
 from pathlib import Path
 
+from ..report.heatflow_page import FlowPoint
 from ..report.tables import (
     FlowRow,
     case_table_path,
@@ -28,7 +31,7 @@ from ..report.tables import (
 )
 from ..resolve.exchange import Life
 from ..types import ZERO_C_K
-from .flows import point_flows
+from .flows import node_temps_c, point_flows
 from .points import CasePoint
 from .results import PointSolution, end_label, final_temps, history_of
 from .runner import CaseState, EnvRun, life_word, resolve_ref
@@ -88,6 +91,17 @@ def write_life(er: EnvRun, life: Life, life_path: Path, graph_sha: str) -> list[
     Inputs: er (solved); life; life_path (``<run>/<env>/<life>``); graph_sha (str).
     Outputs: list[Path] of the files written.
     """
+    return write_life_files(er, life, life_path, graph_sha)[0]
+
+
+def write_life_files(
+    er: EnvRun, life: Life, life_path: Path, graph_sha: str
+) -> tuple[list[Path], list[FlowPoint]]:
+    """``write_life`` that also returns the flows of the ``heatflow`` points.
+
+    Inputs: er (solved); life; life_path (``<run>/<env>/<life>``); graph_sha (str).
+    Outputs: (files written, list[FlowPoint] in ``heatflow`` entry order).
+    """
     word = life_word(life)
     written: list[Path] = []
     names = er.asm.names
@@ -106,20 +120,27 @@ def write_life(er: EnvRun, life: Life, life_path: Path, graph_sha: str) -> list[
                 path = history_path(life_path, case.id, chart)
                 write_history(path, history)
                 written.append(path)
+    flow_points: list[FlowPoint] = []
     for hf_state, hf_point in heatflow_points(er, word):
         states[(hf_state.case.id, hf_point.name)] = hf_state
         rows: list[FlowRow] = []
+        temps: dict[str, dict[str, tuple[float, float, float]]] = {}
         for coating in er.setup.study.coatings:
             sol = hf_state.sols.get((hf_point.name, coating.id))
             if sol is not None:
                 rows += point_flows(er.asm, sol, coating, life)
+                node_t = node_temps_c(er.asm, sol)
+                if node_t:
+                    temps[coating.id] = node_t
         path = flows_path(life_path, hf_state.case.id, hf_point.name)
         write_flows(path, rows)
         written.append(path)
+        pose = hf_point.cond.pose
+        flow_points.append(FlowPoint(hf_state.case.id, hf_point.name, pose, tuple(rows), temps))
     for (case_id, name), owner in states.items():
         content = _state(er, owner, name, word, graph_sha)
         if content is not None:
             path = state_path(life_path, case_id, name)
             write_state(path, content)
             written.append(path)
-    return written
+    return written, flow_points

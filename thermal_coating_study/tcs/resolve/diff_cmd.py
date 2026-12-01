@@ -24,7 +24,8 @@ Non-obvious behaviour:
       (``__quick``), the first that has ``summary.csv`` on both sides. The report names
       the folders and the ``quick`` value of each ``run.json``; when the two differ it
       says so in a separate line. A run whose ``run.json`` names another graph SHA-256
-      than the file has now is reported as made from an earlier version of the file.
+      (``graph.sha256``, as ``run`` writes it) than the file has now is reported as
+      made from an earlier version of the file.
     - Exit code 0 when the report was written (differences do not change it), 1 when a
       graph file cannot be read.
     - The report has no time stamp and no absolute path (file names and hashes only).
@@ -79,7 +80,7 @@ class CliCheck:
     """``CheckRunner`` that calls the ``check`` command with the options of ``diff``.
 
     Inputs: study (str | None); out (str | None); no_cache (bool).
-    Notes: ``tcs.cli`` is imported when used, so that ``cli`` may import this module.
+    Notes: ``tcs.check_cmd`` is imported when used (it imports much of the tool).
     """
 
     study: str | None
@@ -88,7 +89,7 @@ class CliCheck:
 
     def check(self, graph_path: Path) -> int:
         """Run ``check`` on every environment. Inputs: graph_path. Outputs: int."""
-        from ..cli import cmd_check
+        from ..check_cmd import cmd_check
 
         ns = argparse.Namespace(
             graph=str(graph_path), env=None, study=self.study, out=self.out,
@@ -224,11 +225,16 @@ def _resolved_sections(
 
 
 def _run_info(run_dir: Path, side: Side) -> str:
-    """Description of a run folder from its ``run.json``. Outputs: str."""
+    """Description of a run folder from its ``run.json``.
+
+    Inputs: run_dir (Path); side (Side). Outputs: str.
+    Notes: reads ``quick`` (bool) and ``graph.sha256`` as ``run`` writes them; a missing
+    ``run.json`` or key reads as "quick: no" and no version remark.
+    """
     data = as_obj(_read_json(run_dir / "run.json"))
     quick = data.get("quick")
     text = f"runs/{run_dir.name} (quick: {'yes' if quick is True else 'no'})"
-    sha = as_str(data.get("graph_sha256")) or as_str(as_obj(data.get("graph")).get("sha256"))
+    sha = as_str(as_obj(data.get("graph")).get("sha256"))
     if sha is not None and sha != side.sha256:
         text += f", made from an earlier version of {side.path.name}"
     return text

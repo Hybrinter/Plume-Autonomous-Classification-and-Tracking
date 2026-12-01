@@ -11,8 +11,13 @@ Non-obvious behaviour:
       imbalance is ``|P_in - P_out| / max(|P_in|, |P_out|, 1e-12)``. A history: the same
       with energies over the solved span by the trapezoid rule on the output times, and
       the change of stored energy ``sum C (T_end - T_start)`` on the output side. The
-      trapezoid rule is second order like the kept BDF2 scheme, so a correct solve gives
-      an imbalance well below the 1e-3 threshold at the kept step sizes.
+      denominator of a history is the gross scale
+      ``max(|E_in|, |E_boundary|, |E_stored|, 1e-12)``: in a pure cooldown ``E_in`` is
+      about 0 and ``E_boundary + E_stored`` is a difference of two large numbers, so the
+      net sums alone would divide noise by noise. For a repeating orbit ``E_stored`` is
+      about 0 and the value equals the R24 form. The trapezoid rule is second order like
+      the kept BDF2 scheme, so a correct solve gives an imbalance well below the 1e-3
+      threshold at the kept step sizes.
     - Time means are trapezoid means over the output times (the steps are not uniform:
       the solver lands on every load breakpoint).
     - ``max_rate`` (R14): the largest ``|dT| / dt`` between consecutive output times, in
@@ -112,14 +117,16 @@ def series_imbalance(
 
     Inputs: net; t_s (FloatArray, (T,)); temps_k (FloatArray, (T, N)); loads_w
         (FloatArray, (T, N)): loads at the output times; q_c, q_r: ``link_flows``.
-    Outputs: float, relative imbalance.
+    Outputs: float, relative imbalance ``|E_in - E_boundary - E_stored|`` over the gross
+        scale ``max(|E_in|, |E_boundary|, |E_stored|, 1e-12)`` (module notes).
     """
     mask = _diffusion_mask(net)  # np.ndarray[float64, (N,)]
     cap = np.array([n.capacitance_j_per_k for n in net.nodes], dtype=np.float64) * mask
     e_in = _trapz(loads_w @ mask, t_s)
     stored = float(cap @ (temps_k[-1] - temps_k[0]))
-    e_out = _trapz(boundary_inflow(net, q_c, q_r), t_s) + stored
-    return _relative(e_in, e_out)
+    e_boundary = _trapz(boundary_inflow(net, q_c, q_r), t_s)
+    scale = max(abs(e_in), abs(e_boundary), abs(stored), 1e-12)
+    return abs(e_in - e_boundary - stored) / scale
 
 
 def time_mean(t_s: FloatArray, values: FloatArray) -> FloatArray:

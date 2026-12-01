@@ -1,4 +1,7 @@
-"""Tests for tcs.network: validation, flows, switches and load schedules."""
+"""Tests for tcs.network: validation, flows, switches and load schedules.
+
+The last two tests are independent review checks (finite differences, a q_max limit).
+"""
 
 import math
 from collections.abc import Callable
@@ -21,6 +24,7 @@ from tcs.network import (
     update_switches,
     validate,
 )
+from tcs.solve import solve_steady
 from tcs.types import (
     SIGMA_W_PER_M2_K4,
     Conductor,
@@ -277,3 +281,80 @@ def test_breakpoints_kinks_only() -> None:
     ramp: FloatArray = np.array([[0.0], [1.0], [2.0]])  # np.ndarray[float64, (M, N)]
     lin = LoadSchedule(np.array([0.0, 10.0, 20.0]), ramp, None)
     assert np.allclose(breakpoints(lin, 100.0), [20.0])
+
+
+def _node(name: str, cap: float, temp_k: float = 300.0) -> Node:
+    """Return a diffusion node."""
+    return Node(name, cap, False, temp_k)
+
+
+def _bound(name: str, temp_k: float) -> Node:
+    """Return a boundary node."""
+    return Node(name, 0.0, True, temp_k)
+
+
+def _random_switched_network(seed: int) -> Network:
+    """Return a random 11-node network with radiation and three switches, two limited."""
+    rng = np.random.default_rng(seed)
+    n_free = 9
+    nodes = [_node(f"n{i}", float(rng.uniform(1.0, 500.0))) for i in range(n_free)]
+    nodes += [_bound("space", 3.0), _bound("fac", 288.0)]
+    names = [n.name for n in nodes]
+    conds: list[Conductor] = []
+    rads: list[RadLink] = [RadLink("rs", "n0", "space", 0.03)]
+    for i in range(n_free):
+        j = int(rng.integers(0, len(nodes)))
+        j = (i + 1) % len(nodes) if j == i else j
+        conds.append(Conductor(f"c{i}", names[i], names[j], float(rng.uniform(0.02, 3.0)), None))
+        k = int(rng.integers(0, len(nodes)))
+        if k != i:
+            rads.append(RadLink(f"r{i}", names[i], names[k], float(rng.uniform(1e-3, 0.05))))
+    sw_a = ThermalSwitch(2.0, 0.02, 275.0, 273.0, SwitchSense.COLDER_END, 3.0, True)
+    sw_b = ThermalSwitch(1.0, 0.01, 275.0, 273.0, SwitchSense.NODE_A, math.inf, False)
+    sw_c = ThermalSwitch(5.0, 0.03, 275.0, 273.0, SwitchSense.NODE_B, 0.5, True)
+    conds.append(Conductor("s1", "n1", "n2", 0.0, sw_a))
+    conds.append(Conductor("s2", "n3", "n4", 0.0, sw_b))
+    conds.append(Conductor("s3", "n5", "fac", 0.0, sw_c))
+    return Network(tuple(nodes), tuple(conds), tuple(rads))
+
+
+def test_jacobian_matches_central_differences_on_random_switched_network() -> None:
+    """The analytic Jacobian equals central differences with saturated limited switches."""
+    net = _random_switched_network(42)
+    validate(net)
+    cn = compile_network(net)
+    rng = np.random.default_rng(7)
+    for _ in range(8):
+        temps = rng.uniform(150.0, 400.0, cn.n)
+        loads = rng.uniform(-5.0, 20.0, cn.n)
+        states = tuple(bool(x) for x in rng.integers(0, 2, 3))
+        g, q_max = link_conductances(cn, states)
+        res, jac = residual_jacobian(cn, temps, loads, g, q_max, with_jacobian=True)
+        assert jac is not None
+        fd = np.empty_like(jac)
+        for j in range(cn.n):
+            step = np.zeros(cn.n)
+            step[j] = 1e-4
+            up, _ = residual_jacobian(cn, temps + step, loads, g, q_max, with_jacobian=False)
+            dn, _ = residual_jacobian(cn, temps - step, loads, g, q_max, with_jacobian=False)
+            fd[:, j] = (up - dn) / 2e-4
+        np.testing.assert_allclose(jac, fd, atol=1e-7 * max(1.0, float(np.abs(jac).max())))
+        assert float(res.sum()) == pytest.approx(float(loads.sum()), abs=1e-9)
+
+
+def test_soft_limit_never_exceeds_q_max_and_steady_solution_balances() -> None:
+    """A limited switch carries at most q_max, and the steady residual closes."""
+    net = _random_switched_network(42)
+    rng = np.random.default_rng(3)
+    loads = np.concatenate([rng.uniform(0.0, 10.0, 9), [0.0, 0.0]])
+    res = solve_steady(net, loads, (True, False, True))
+    assert res.converged
+    assert float(np.abs(node_residual(net, res.temps_k, loads, (True, False, True))).max()) < 1e-6
+    cn = compile_network(net)
+    g, q_max = link_conductances(cn, (True, False, True))
+    q_lin = g * (res.temps_k[cn.cond_a] - res.temps_k[cn.cond_b])
+    limited = np.isfinite(q_max)
+    assert int(limited.sum()) == 2
+    assert bool(np.any(np.abs(q_lin[limited]) > q_max[limited]))
+    flows = conductor_flows(net, res.temps_k, (True, False, True))
+    assert bool(np.all(np.abs(flows[limited]) <= q_max[limited]))

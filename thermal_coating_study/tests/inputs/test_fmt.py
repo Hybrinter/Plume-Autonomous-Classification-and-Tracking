@@ -12,23 +12,13 @@ FILES = [
     ROOT / "study.json",
     *(ROOT / "environments" / f"{n}.json" for n in ("on_facility", "transfer", "worksite")),
 ]
-DESIGN = [
-    ROOT / "design" / "baseline_graph.json",
-    ROOT / "design" / "study.json",
-    *(
-        ROOT / "design" / "environments" / f"{n}.json"
-        for n in ("on_facility", "transfer", "worksite")
-    ),
-]
-
-
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
 def test_installed_files_are_canonical(path: Path) -> None:
     """The installed example files are already canonical."""
     assert is_canonical(path.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("path", DESIGN, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
 def test_stable_and_lossless(path: Path) -> None:
     """fmt(fmt(t)) == fmt(t) and the content is unchanged."""
     text = path.read_text(encoding="utf-8")
@@ -36,12 +26,6 @@ def test_stable_and_lossless(path: Path) -> None:
     assert format_text(once) == once
     assert json.loads(once) == json.loads(text)
     assert once.endswith("}\n") and "\r" not in once
-
-
-def test_installed_equal_design() -> None:
-    """Each installed file holds exactly the content of its design file."""
-    for installed, design in zip(FILES, DESIGN, strict=True):
-        assert json.loads(installed.read_text()) == json.loads(design.read_text())
 
 
 def test_one_record_per_line() -> None:

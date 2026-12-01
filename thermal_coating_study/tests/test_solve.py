@@ -1,11 +1,23 @@
-"""Tests for tcs.solve: steady, branch, transient and cyclic solvers."""
+"""Tests for tcs.solve: steady, branch, transient and cyclic solvers.
+
+The last four tests are independent review checks (a Radau reference, a cycle energy
+balance, an analytic load step, an analytic periodic mean).
+"""
 
 import math
 import time
 
 import numpy as np
 import pytest
-from tcs.network import conductor_flows, node_residual, radiation_flows
+from scipy.integrate import solve_ivp
+from tcs.network import (
+    conductor_flows,
+    loads_at_times,
+    node_residual,
+    radiation_flows,
+    schedule_at,
+    steady_loads,
+)
 from tcs.solve import solve_cyclic, solve_steady, solve_steady_branches, solve_transient
 from tcs.types import (
     SIGMA_W_PER_M2_K4,
@@ -382,3 +394,115 @@ def test_performance_20_nodes() -> None:
     assert res.converged
     assert t_steady < 0.05
     assert t_orbit < 1.0
+
+
+def _node(name: str, cap: float, temp_k: float = 300.0) -> Node:
+    """Return a diffusion node."""
+    return Node(name, cap, False, temp_k)
+
+
+def _bound(name: str, temp_k: float) -> Node:
+    """Return a boundary node."""
+    return Node(name, 0.0, True, temp_k)
+
+
+def test_stiff_network_transient_matches_radau_reference() -> None:
+    """Tiny capacitance, a radiation-only node, a weak link and a 500 W step stay accurate."""
+    net = Network(
+        (
+            _node("plate", 900.0),
+            _node("tiny", 1e-6),
+            _node("radonly", 50.0),
+            _node("slow", 300.0),
+            _node("hot", 20.0),
+            _bound("space", 3.0),
+            _bound("fac", 288.15),
+        ),
+        (
+            Conductor("p_t", "plate", "tiny", 5.0, None),
+            Conductor("t_f", "tiny", "fac", 0.3, None),
+            Conductor("weak", "plate", "slow", 0.02, None),
+            Conductor("p_h", "plate", "hot", 0.2, None),
+        ),
+        (
+            RadLink("p_s", "plate", "space", 0.05),
+            RadLink("ro_p", "radonly", "plate", 0.004),
+            RadLink("ro_s", "radonly", "space", 0.002),
+            RadLink("h_s", "hot", "space", 0.001),
+        ),
+    )
+    caps = np.array([900.0, 1e-6, 50.0, 300.0, 20.0])
+    knots = [0.0, 1000.0, 1000.001, 2000.0, 2000.001, 3000.0]
+    q = np.zeros((5, 7))  # np.ndarray[float64, (M, N)]
+    q[:, 0] = 10.0
+    q[2:4, 4] = 500.0
+    sched = LoadSchedule(np.array(knots[:5]), q, None)
+    start = solve_steady(net, q[0]).temps_k
+
+    def rhs(t: float, y: FloatArray) -> FloatArray:
+        """Return dT/dt of the diffusion nodes."""
+        temps = np.concatenate([y, [3.0, 288.15]])
+        out: FloatArray = node_residual(net, temps, schedule_at(sched, t), ())[:5] / caps
+        return out
+
+    y = start[:5].copy()
+    for t0, t1 in zip(knots[:-1], knots[1:]):
+        y = solve_ivp(rhs, (t0, t1), y, method="Radau", rtol=1e-9, atol=1e-9).y[:, -1]
+    out = solve_transient(net, sched, start, 3000.0, 15.0)
+    fine = solve_transient(net, sched, start, 3000.0, 3.75)
+    np.testing.assert_allclose(out.temps_k[-1, :5], y, atol=0.15)
+    np.testing.assert_allclose(fine.temps_k[-1, :5], y, atol=0.015)
+    assert float(out.temps_k[:, 4].max()) > 1400.0
+
+
+def test_cycle_energy_balance_and_periodic_wrap() -> None:
+    """Over a converged cycle the load energy equals the energy radiated to the sink."""
+    period = 5566.0
+    net = Network(
+        (_node("plate", 900.0), _node("inner", 150.0), _bound("space", 3.0)),
+        (Conductor("link", "plate", "inner", 0.2, None),),
+        (RadLink("r", "plate", "space", 0.05), RadLink("ri", "inner", "plate", 0.01)),
+    )
+    t = np.array([0.0, 0.6 * period, 0.6 * period + 1e-3, period - 1e-3])
+    q = np.zeros((4, 3))  # np.ndarray[float64, (M, N)]
+    q[:2, 0] = 30.0
+    q[2:, 0] = 5.0
+    q[:, 1] = 2.0
+    sched = LoadSchedule(t, q, period)
+    assert schedule_at(sched, period)[0] == pytest.approx(30.0)
+    assert schedule_at(sched, 3.0 * period + 0.3 * period)[0] == pytest.approx(30.0)
+    assert schedule_at(sched, period - 0.5e-3)[0] == pytest.approx(17.5)
+    assert steady_loads(sched)[0] == pytest.approx(0.6 * 30.0 + 0.4 * 5.0, abs=1e-4)
+    out = solve_cyclic(net, sched, 15.0, 1e-6, 400)
+    assert out.converged
+    loads = loads_at_times(sched, out.t_s)
+    to_space = np.array([radiation_flows(net, temps)[0] for temps in out.temps_k])
+    e_in = float(np.trapezoid(loads[:, 0] + loads[:, 1], out.t_s))
+    e_out = float(np.trapezoid(to_space, out.t_s))
+    assert e_out == pytest.approx(e_in, rel=1e-4)
+
+
+def test_load_step_on_a_large_capacitance_node_integrates() -> None:
+    """A 1 ms load step on a 50 kJ/K node integrates without a Newton failure."""
+    sched = LoadSchedule(
+        np.array([0.0, 1000.0, 1000.001]), np.array([[0.0, 0.0], [0.0, 0.0], [10.0, 0.0]]), None
+    )
+    out = solve_transient(_rc(5.0e4, 1.0, 300.0), sched, np.array([300.0, 300.0]), 3000.0, 15.0)
+    exact = 300.0 + 10.0 * (1.0 - math.exp(-(3000.0 - 1000.0005) / 5.0e4))
+    assert out.temps_k[-1, 0] == pytest.approx(exact, abs=1e-3)
+
+
+def test_cyclic_converged_means_within_tolerance_of_periodic_state() -> None:
+    """A converged cyclic result lies within tol_k of the analytic periodic mean."""
+    cap, g, t_b, q0, q1, period = 2.0e4, 0.5, 280.0, 10.0, 8.0, 5566.0
+    m = 90
+    ts = np.arange(m) * period / m
+    q = np.zeros((m, 2))  # np.ndarray[float64, (M, N)]
+    q[:, 0] = q0 + q1 * np.sin(2.0 * math.pi * ts / period)
+    tol = 0.01
+    out = solve_cyclic(
+        _rc(cap, g, t_b), LoadSchedule(ts, q, period), 62.0, tol, 400, np.array([250.0, t_b])
+    )
+    assert out.converged
+    mean = float(np.trapezoid(out.temps_k[:, 0], out.t_s)) / period
+    assert abs(mean - (t_b + q0 / g)) < tol

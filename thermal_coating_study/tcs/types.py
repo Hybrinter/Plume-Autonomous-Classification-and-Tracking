@@ -28,28 +28,22 @@ Sign conventions
 Heat flow through a conductor or radiation link is positive from ``node_a`` to
 ``node_b``. A heat load is positive into its node.
 
-Interface contract (functions each module must provide)
--------------------------------------------------------
-tcs.finishes
-    FINISHES: Mapping[str, Finish]
-    get_finish(name: str) -> Finish
-    optical(finish: Finish, state: FinishState, corner: Corner) -> Optical
-tcs.env
-    ENV_HOT, ENV_NOMINAL, ENV_COLD: EnvParams; ENV_SETS: Mapping[str, EnvParams]
+Interface contract of the kept physics core
+-------------------------------------------
+tcs.orbit (re-exported by tcs.env)
     orbit_period_s(altitude_m: float) -> float
     eclipse_fraction(beta_deg: float, altitude_m: float) -> float
     earth_view_factor(normal_lvlh: FloatArray, altitude_m: float) -> float
     attitude_matrix(attitude: Attitude) -> FloatArray            # (3, 3)
     axis_aligned_rotations() -> FloatArray                       # (24, 3, 3)
     random_rotations(n: int, seed: int) -> FloatArray            # (n, 3, 3)
+    sun_directions(beta_deg, altitude_m, n_steps) -> (t_s, period_s, sun, sunlit)
+tcs.env
     face_fluxes(normals_lvlh: FloatArray, orbit: OrbitCase, n_steps: int) -> FluxHistory
+    earth_cap(altitude_m), earth_cap_samples(altitude_m, n_sub)
 tcs.radiation
-    rect_patch(name, surface, origin, edge_u, edge_v) -> Patch
-    box_patches(surface: str, center: FloatArray, size: FloatArray) -> tuple[Patch, ...]
-    view_factors(patches: Sequence[Patch], n_rays: int, seed: int) -> ViewFactors
     gebhart(f: FloatArray, eps: FloatArray) -> FloatArray        # (n, n)
     radiation_links(vf: ViewFactors, eps: FloatArray, nodes: Sequence[str]) -> tuple[RadLink, ...]
-    absorbed_fractions(vf: ViewFactors, absorptivity: FloatArray, source: str) -> FloatArray
 tcs.network
     conductance_matrix(net: Network, switch_on: Sequence[bool]) -> FloatArray
     conductor_flows(net: Network, temps_k: FloatArray, switch_on: Sequence[bool]) -> FloatArray
@@ -94,21 +88,6 @@ def k_to_c(temp_k: float) -> float:
     return temp_k - ZERO_C_K
 
 
-class Level(enum.Enum):
-    """Which end of an uncertainty band to use."""
-
-    LOW = "LOW"
-    NOM = "NOM"
-    HIGH = "HIGH"
-
-
-class FinishState(enum.Enum):
-    """Age of a surface finish: start of life, or after 6 months on the ISS exterior."""
-
-    NEW = "NEW"
-    AGED = "AGED"
-
-
 class Attitude(enum.Enum):
     """Named station attitudes. Each maps the body frame to the LVLH frame on-facility.
 
@@ -128,92 +107,6 @@ class SwitchSense(enum.Enum):
     COLDER_END = "COLDER_END"
     NODE_A = "NODE_A"
     NODE_B = "NODE_B"
-
-
-@dataclass(slots=True, frozen=True)
-class Band:
-    """A low / nominal / high value of one uncertain quantity.
-
-    Inputs: lo, nom, hi (float), in the quantity's own SI unit, with lo <= nom <= hi.
-    Notes: ``pick`` selects one of the three by Level.
-    """
-
-    lo: float
-    nom: float
-    hi: float
-
-    def pick(self, level: Level) -> float:
-        """Return the band value for a level.
-
-        Inputs: level (Level).
-        Outputs: float, the lo, nom or hi value.
-        """
-        if level is Level.LOW:
-            return self.lo
-        if level is Level.HIGH:
-            return self.hi
-        return self.nom
-
-
-@dataclass(slots=True, frozen=True)
-class Corner:
-    """A correlated choice of band levels for the uncertain inputs.
-
-    Inputs:
-        name (str): label used in result tables.
-        absorptance (Level): level for every solar absorptance band.
-        emittance (Level): level for every infrared emittance band.
-        joints (Level): level for bolted-joint conductances.
-        links (Level): level for straps, the motor path and lens threads.
-    Notes: three corners are predefined below. Screening studies vary one field at a time.
-    """
-
-    name: str
-    absorptance: Level
-    emittance: Level
-    joints: Level
-    links: Level
-
-
-CORNER_COLD = Corner("COLD", Level.LOW, Level.HIGH, Level.HIGH, Level.HIGH)
-CORNER_NOMINAL = Corner("NOMINAL", Level.NOM, Level.NOM, Level.NOM, Level.NOM)
-CORNER_HOT = Corner("HOT", Level.HIGH, Level.LOW, Level.LOW, Level.LOW)
-
-
-@dataclass(slots=True, frozen=True)
-class Finish:
-    """Thermo-optical description of one surface finish.
-
-    Inputs:
-        name (str): key used in design configurations.
-        absorptance_new (Band): solar absorptance at start of life.
-        absorptance_aged (Band): solar absorptance after 6 months external exposure.
-        emittance (Band): infrared emittance (treated as stable with age).
-        specular (bool): True if the finish is largely specular. Used only as a
-            non-thermal constraint flag in the decision matrix.
-        min_service_temp_k (float | None): lowest rated temperature of the finish or its
-            adhesive, or None if no rating applies. Constraint flag only.
-        source (str): where the numbers come from (INPUTS.md section or research note).
-    """
-
-    name: str
-    absorptance_new: Band
-    absorptance_aged: Band
-    emittance: Band
-    specular: bool
-    min_service_temp_k: float | None
-    source: str
-
-
-@dataclass(slots=True, frozen=True)
-class Optical:
-    """One resolved pair of surface properties.
-
-    Inputs: absorptance (float, solar, 0 to 1), emittance (float, infrared, 0 to 1).
-    """
-
-    absorptance: float
-    emittance: float
 
 
 @dataclass(slots=True, frozen=True)
@@ -271,27 +164,6 @@ class FluxHistory:
 
 
 @dataclass(slots=True, frozen=True)
-class Patch:
-    """One flat one-sided rectangle used for view-factor ray casting.
-
-    Inputs:
-        name (str): unique patch label.
-        surface (str): name of the radiating surface this patch belongs to. Several
-            patches may share one surface (for example the six faces of a box).
-        origin: one corner of the rectangle, body frame, metres.
-        edge_u, edge_v: the two edge vectors from the origin, metres, perpendicular.
-    Notes: the emitting side is the side of ``edge_u x edge_v``. Rays arriving from the
-    back side are still intercepted (the patch is opaque).
-    """
-
-    name: str
-    surface: str
-    origin: FloatArray  # np.ndarray[float64, (3,)]
-    edge_u: FloatArray  # np.ndarray[float64, (3,)]
-    edge_v: FloatArray  # np.ndarray[float64, (3,)]
-
-
-@dataclass(slots=True, frozen=True)
 class ViewFactors:
     """View factors between named radiating surfaces of one enclosure.
 
@@ -300,8 +172,9 @@ class ViewFactors:
         areas_m2: emitting area of each surface.
         f: view-factor matrix, ``f[i, j]`` from surface i to surface j. Reciprocity
             (``A_i f_ij = A_j f_ji``) holds and every row sums to 1.
-        leak_fraction (float): largest fraction of rays from any surface that hit
-            nothing before normalization. A closed enclosure gives a value near 0.
+        leak_fraction (float): largest share of any surface's view that leaves the
+            enclosure; 0 for a closed one. Carried with the matrix, not used by the
+            exchange math.
     """
 
     names: tuple[str, ...]

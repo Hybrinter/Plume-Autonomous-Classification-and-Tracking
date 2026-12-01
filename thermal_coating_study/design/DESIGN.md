@@ -23,14 +23,16 @@ lenses a maximum rate of change; loss of power on the facility is a design case;
 carrier and facility values are assumptions that wait for Aegis (4.6). The changes are
 listed in 4.8.
 
-Files in this folder:
+Files of this revision. The example files were moved out of this folder into the tool
+folder (paths below are relative to `thermal_coating_study/`); only this spec and
+`environment_investigation.md` stay here.
 
-| File | Becomes | Content |
+| File | Now at | Content |
 |---|---|---|
 | `baseline_graph.json` | `graphs/baseline.json` | example payload: 16 nodes, 20 conductors, 38 surfaces |
-| `environments/on_facility.json` | same name | installed on the carrier: carrier plate, facility underside, blocked sky regions, the mount |
-| `environments/transfer.json` | same name | on the tray, open sky, unknown orientation |
-| `environments/worksite.json` | same name | on the tray, attached to the station near the site |
+| `environments/on_facility.json` | `environments/on_facility.json` | installed on the carrier: carrier plate, facility underside, blocked sky regions, the mount |
+| `environments/transfer.json` | `environments/transfer.json` | on the tray, open sky, unknown orientation |
+| `environments/worksite.json` | `environments/worksite.json` | on the tray, attached to the station near the site |
 | `study.json` | `study.json` | coatings, orbit, hot and cold flux sets, schedules, numerical settings |
 | `environment_investigation.md` | (stays here) | the investigation behind section 3 |
 
@@ -132,7 +134,7 @@ first study's tables.
 11. The surroundings are representative, not detailed: near surfaces, sky regions and one
     mount conductance. No station geometry model and no transfer path.
 12. The payload geometry and configuration will be redefined with another agent; the tool
-    only has to be configurable. `baseline_graph.json` is an example.
+    only has to be configurable. `graphs/baseline.json` is an example.
 13. Shapes: rectangles at any orientation, discs and cylinders.
 14. Switched conductors stay as an optional element.
 15. The numbers of the first study are not important; verification is by physics checks.
@@ -323,7 +325,7 @@ the lenses (-20 C), the visible camera (-25 C) and the motor (-30 C) are warmer 
 ### 4.3 Uncoated surfaces (`../research/uncoated_surface_optics.md`)
 
 Unchanged from revision 3 and accepted. Absorptance / hemispherical emittance in
-`baseline_graph.json`: visible lens front 0.90 / 0.84; SWIR lens front 0.85 / 0.84; visible
+`graphs/baseline.json`: visible lens front 0.90 / 0.84; SWIR lens front 0.85 / 0.84; visible
 camera body 0.65 / 0.81; SWIR camera body 0.85 / 0.83; Jetson outward face 0.80 / 0.85;
 motor face 0.85 / 0.83; bare copper 0.30 / 0.03. The lens fronts are treated as opaque:
 sunlight that passes the glass is absorbed inside the lens and camera.
@@ -528,7 +530,7 @@ thermal_coating_study/
     cli.py               the six commands                                                280
   tests/                 one test file per module; physics tests kept
   research/              unchanged
-  design/                this spec and the example files
+  design/                this spec and environment_investigation.md
   archive/2026-11_v1_study/   old RESULTS.md, results/, core_breakdown.html
   runs/  .cache/         generated, ignored by git
 ```
@@ -573,7 +575,7 @@ are chosen by `if / elif` on an enum), 100 columns. Dependencies: numpy, scipy, 
 
 ### 5.3 The graph file: the payload
 
-Full example: `baseline_graph.json`.
+Full example: `graphs/baseline.json`.
 
 **Body frame.** The frame the payload is drawn in; its meaning is stated in the file's
 `frame` text. In the example: +x stowed lens direction, +y outward normal of the starboard

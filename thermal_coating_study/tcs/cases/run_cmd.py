@@ -3,7 +3,7 @@ notes R1, R2, R16, R17, R19, R26, R30, R32).
 
 Steps:
     1. Leftovers of a crashed run are removed (R26). ``check`` runs into the temporary
-       folder ``<target>.tmp-<pid>`` (``cli.check_inputs`` / ``check_geometry``), with
+       folder ``<target>.tmp-<pid>`` (``check_cmd.check_inputs`` / ``check_geometry``), with
        the ``--quick`` reduction (R1: 20,000 rays, 500 directions, beta and duty lists
        reduced, G6/G7 threshold 0.03) applied after validation. The point references
        (S4) and the start files (I1) are checked too. With an ERROR, ``validation.md``
@@ -12,7 +12,10 @@ Steps:
     2. The cases are solved (``runner.solve_all``), level by level, in a spawn pool of
        ``--workers`` processes (default: the number of CPUs).
     3. Per environment and life: tables, histories, states, flow tables
-       (``outputs.write_life``) and the charts (``report.plot.draw_environment_life``).
+       (``outputs.write_life_files``) and the charts
+       (``report.plot.draw_environment_life``); then the heat-flow pages of every
+       ``heatflow`` entry (``report.heatflow_page.write_run_pages``, in this process from
+       the flows the tables were written from).
        Then ``summary.csv``, ``validation.md`` (every finding, E rules included),
        ``view.html``, the input copies under ``input/`` (the graph under its own file
        name, ``study.json``, ``environments/<name>.json``) and ``run.json``.
@@ -48,7 +51,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ..cli import (
+from ..check_cmd import (
     TOOL_ROOT,
     CheckRun,
     check_geometry,
@@ -61,6 +64,7 @@ from ..cli import (
 from ..inputs.env_schema import Case
 from ..inputs.load import Inputs
 from ..inputs.validate import has_error
+from ..report.heatflow_page import LifeFlows, write_run_pages
 from ..report.plot import RunInputs
 from ..report.tables import (
     SummaryRow,
@@ -76,7 +80,7 @@ from ..types import Finding, Severity
 from .assemble import EnvSetup
 from .checks import point_reference_findings
 from .folders import SwapError, clean_leftovers, swap_in, target_name, temp_path
-from .outputs import write_life
+from .outputs import write_life_files
 from .points import quick_env
 from .run_record import RUN_SCHEMA, case_entries, merge_run_json, stamp, tool_sha256
 from .runner import EnvRun, RunOptions, life_word, make_env_run, solve_all
@@ -90,7 +94,7 @@ FULL_TOL: float = 0.01
 
 @dataclass(frozen=True, slots=True)
 class QuickAdjust:
-    """The ``--quick`` change of the loaded inputs (R1); an ``cli.InputsHook``."""
+    """The ``--quick`` change of the loaded inputs (R1); a ``check_cmd.InputsHook``."""
 
     def apply(self, inputs: Inputs) -> Inputs:
         """Fewer rays and directions; reduced grids. Inputs: inputs. Outputs: Inputs."""
@@ -344,6 +348,7 @@ def _solve_and_write(run: _Run) -> int:
         _copy_inputs(run.tmp, run.graph_path, run.study_path, run.env_files)
         all_rows = []
         jobs: list[DrawJob] = []
+        flow_lives: list[LifeFlows] = []
         t1 = time.perf_counter()
         for er in run.envs:
             cr.state.findings += er.findings
@@ -352,13 +357,19 @@ def _solve_and_write(run: _Run) -> int:
             for life in run.lives:
                 word = life_word(life)
                 path = life_dir(run.tmp, er.setup.env.name, word)
-                write_life(er, life, path, graph_sha)
+                flow_lives.append(
+                    LifeFlows(er.setup.env.name, word, path,
+                              tuple(write_life_files(er, life, path, graph_sha)[1]))
+                )  # fmt: skip
                 for case in _cases_of(er):
                     state = er.cases.get((word, case.id))
                     if state is not None:
                         all_rows += state.rows
                 jobs.append(DrawJob(inputs, er.setup.env.name, word, path))
         n_charts = executor.draw(jobs)
+        t_pages = time.perf_counter()
+        pages = write_run_pages(cr.results, cr.report, cr.inputs, cr.state.findings, flow_lives)
+        t_pages = time.perf_counter() - t_pages
         t_write = time.perf_counter() - t1
     write_summary(summary_path(run.tmp), _merge_summary(run, summary_rows(all_rows)))
     findings = cr.state.findings
@@ -379,6 +390,7 @@ def _solve_and_write(run: _Run) -> int:
     print(f"  solves: {solves}; {workers} worker(s)")
     print(f"  geometry: {cr.state.traced} traced, {cr.state.from_cache} from the cache")
     print(f"  solve {t_solve:.1f} s; tables and {n_charts} charts {t_write:.1f} s")
+    print(f"  {len(pages)} heat-flow pages {t_pages:.1f} s")
     print(f"  wrote {run.target}")
     print(f"  {time.perf_counter() - run.start:.1f} s")
     return 1 if has_error(findings) else 0

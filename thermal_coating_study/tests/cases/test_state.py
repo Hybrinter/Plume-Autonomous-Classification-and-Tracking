@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+from tcs.cases.assemble import EnvSetup
 from tcs.cases.state import (
     StateFile,
     check_state_start,
@@ -14,8 +15,6 @@ from tcs.cases.state import (
 )
 from tcs.inputs.env_schema import Start, StartKind
 from tcs.types import Severity
-
-from tcs.cases.assemble import EnvSetup
 
 
 def _state(graph: str, nodes: dict[str, float], coatings: list[str]) -> StateFile:

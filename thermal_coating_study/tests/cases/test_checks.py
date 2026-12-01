@@ -37,8 +37,18 @@ def test_e_rules(chain_setup: EnvSetup) -> None:
     plan = ModePlan("on", "off", 100.0, 5000.0, 0.04)
     temps = np.array([[300.0, 290.0, 293.15, 3.0], [400.0, 295.0, 293.15, 3.0]])
     branch = SteadyBranch(np.array([300.0, 292.0, 293.15, 3.0]), True, (), 0.0, None)
-    good = Series(np.array([0.0, 5000.0]), temps, np.zeros((2, 0), bool), True, 3, 0.001,
-                  1e-6, np.array([301.0, 292.5, 0.0, 0.0]), np.array([0.1, 0.1, 0.0, 0.0]), None)
+    good = Series(
+        np.array([0.0, 5000.0]),
+        temps,
+        np.zeros((2, 0), bool),
+        True,
+        3,
+        0.001,
+        1e-6,
+        np.array([301.0, 292.5, 0.0, 0.0]),
+        np.array([0.1, 0.1, 0.0, 0.0]),
+        None,
+    )
     sol = PointSolution(point, "az93", (branch,), good, None, plan, 0.0, 410000.0)
     names, outputs = ("a", "b", "sink", "space"), (0, 1)
     assert e_findings(setup.env, "bol", setup.env.cases[1], [sol], names, outputs,

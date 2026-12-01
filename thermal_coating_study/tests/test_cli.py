@@ -1,4 +1,4 @@
-"""Tests of tcs.cli: the commands check and fmt, the placeholders, hashes and paths.
+"""Tests of tcs.cli: the commands check, plot and fmt, the placeholders, hashes and paths.
 
 ``check`` runs end to end on the example with a study copy of few rays (2000 per surface,
 200 map directions), without the cache and into a temporary folder."""
@@ -71,7 +71,7 @@ def test_check_stops_before_the_trace_on_an_error(
 
 
 @pytest.mark.parametrize("command", [
-    ["run", "g.json"], ["plot", "runs/x"], ["diff", "a.json", "b.json"],
+    ["diff", "a.json", "b.json"],
     ["heatflow", "g.json", "--env", "e", "--life", "eol", "--case", "hot", "--beta", "30",
      "--coating", "az93"],
 ])  # fmt: skip
@@ -79,6 +79,12 @@ def test_placeholders(command: list[str], capsys: pytest.CaptureFixture[str]) ->
     """Commands of later steps parse and say they are not implemented yet."""
     assert main(command) == 2
     assert "not implemented yet" in capsys.readouterr().out
+
+
+def test_plot_of_a_missing_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """plot reports a folder without input copies and exits 1."""
+    assert main(["plot", str(tmp_path / "none")]) == 1
+    assert "plot" in capsys.readouterr().out
 
 
 def test_fmt_check_on_installed_files(capsys: pytest.CaptureFixture[str]) -> None:

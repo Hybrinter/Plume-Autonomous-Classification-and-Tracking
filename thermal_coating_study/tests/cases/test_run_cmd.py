@@ -23,10 +23,20 @@ def test_run_writes_the_folder(chain: tuple[Path, Path, Path], tmp_path: Path,
     out = tmp_path / "runs"
     assert _run(chain, out) == 0, capsys.readouterr().out
     run = out / "chain"
-    for rel in ("run.json", "summary.csv", "validation.md", "view.html", "input/chain.json",
-                "input/study.json", "input/environments/bench.json", "bench/resolved/p.json",
-                "bench/bol/tables/orb.csv", "bench/eol/states/tr__run.json",
-                "bench/bol/charts/time_orb__beta+0.png", "bench/eol/charts/bars_all.png"):
+    for rel in (
+        "run.json",
+        "summary.csv",
+        "validation.md",
+        "view.html",
+        "input/chain.json",
+        "input/study.json",
+        "input/environments/bench.json",
+        "bench/resolved/p.json",
+        "bench/bol/tables/orb.csv",
+        "bench/eol/states/tr__run.json",
+        "bench/bol/charts/time_orb__beta+0.png",
+        "bench/eol/charts/bars_all.png",
+    ):
         assert (run / rel).is_file(), rel
     data: dict[str, Any] = json.loads((run / "run.json").read_text("utf-8"))
     assert data["quick"] is False and data["lives"] == ["bol", "eol"]
@@ -50,7 +60,10 @@ def test_steady_only_and_partial(chain: tuple[Path, Path, Path], tmp_path: Path)
     assert not (out / "chain__steady" / "bench" / "bol" / "tables" / "tr.csv").exists()
     assert _run(chain, out, "--only", "tr", "--life", "eol", "--quick") == 0
     tables = out / "chain__partial" / "bench" / "eol" / "tables"
-    assert sorted(p.name for p in tables.glob("*.csv") if "__" not in p.name) == ["st.csv", "tr.csv"]
+    assert sorted(p.name for p in tables.glob("*.csv") if "__" not in p.name) == [
+        "st.csv",
+        "tr.csv",
+    ]
     assert json.loads((out / "chain__partial" / "run.json").read_text("utf-8"))["quick"] is True
     assert not (out / "chain").exists()
 

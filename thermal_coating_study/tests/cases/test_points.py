@@ -68,7 +68,9 @@ def test_startup_keeps_its_own_schedule(study: Study) -> None:
 def test_at_points_of_a_free_environment(study: Study) -> None:
     """orbit_cold inherits orientation and beta; name att07_beta-45."""
     env = _env("transfer")
-    src = [p for p in grid_points(env, study, _case(env, "steady_cold")) if p.name == "att07_beta-45"]
+    src = [
+        p for p in grid_points(env, study, _case(env, "steady_cold")) if p.name == "att07_beta-45"
+    ]
     (point,) = at_points(_case(env, "orbit_cold"), study, src * 2)
     assert point.name == "att07_beta-45" and point.cond.pose == "stowed"
     assert point.cond.schedule == "off"

@@ -7,7 +7,7 @@ descriptive pages.
 
 | Name | Meaning |
 | --- | --- |
-| arbiter | Pure FSM that resolves gimbal mode and request type |
+| activation | Accepted `SystemModeActivatedMsg` that selects a payload graph |
 | band plane | Half-resolution spectral plane after demosaic |
 | blob | Connected region extracted from a detection mask |
 | boresight error | Angular offset from the optical axis to the target, in degrees |
@@ -20,7 +20,10 @@ descriptive pages.
 | housekeeping | Thermal and electrical scalar telemetry |
 | mosaic frame | Raw 2x2 filter mosaic image from the sensor |
 | payload | Science subsystem that runs acquire through point |
-| profile | Environment config that selects real or sim drivers per axis |
+| profile | Deployment profile TOML that merges with `config/default.toml` |
+| driver config | Per-axis sim/real HAL wiring (`DriverConfig`, `[drivers]`) |
+| drivers | Per-axis sim/real HAL wiring in `PactConfig.drivers` and profile TOML |
+| environment | Simulated world in pact-sim (`EnvironmentConfig`, named models) |
 | SAFE | System mode that stows motion and waits for ground exit |
 | scene | Synthetic imagery and readings used by SIL |
 | SIL | Software-in-the-loop harness that steps flight apps |
@@ -42,5 +45,6 @@ descriptive pages.
 
 ## Mode names
 
-Use the enum member text as written: `IDLE`, `TRACKING`, `REWIND`,
-`SCAN`, `SAFE`, `ABSOLUTE`, `STOW`, `HOME`.
+Payload graph modes: `IDLE`, `STOW`, `SAFE`, `INIT`, `OPERATE`. Operate nodes
+use the enum member text as written: `TRACKING`, `REWIND`, `FAST_REWIND`,
+`HOLD`.

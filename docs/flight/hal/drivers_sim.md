@@ -17,14 +17,11 @@ composition roots. Each driver satisfies the matching HAL Protocol structurally.
 | [`ephemeris`](drivers_sim/ephemeris.md) | driver | `SimIssEphemeris` circular ECI orbit |
 | [`station`](drivers_sim/station.md) | driver | `SimStationLink` replays inbound CCSDS packets |
 | [`scalar`](drivers_sim/scalar.md) | driver | `SimScalarSensor` replays scalar readings |
-| [`launch_lock`](drivers_sim/launch_lock.md) | driver | `SimLaunchLock` in-memory launch lock |
 
 ## Package interface
 
-Re-exports: `SimGimbal`, `SimIssEphemeris`, `SimLaunchLock`, `SimScalarSensor`,
+Re-exports: `SimGimbal`, `SimIssEphemeris`, `SimScalarSensor`,
 `SimSensor`, `SimStationLink`.
-
-`SimLaunchLock` is the only launch-lock implementation. No real driver exists yet.
 
 ## Interactions
 
@@ -41,6 +38,10 @@ type (stall, hold-last, or empty queue).
 - `SimGimbal` integrates the plant on `set_torque` and on clock jumps after catch-up
   debt. The harness advances the clock after the payload catch-up methods.
 - `SimStationLink.sent` is a test inspection hook with no real-driver counterpart.
+- `SimSensor.load_next`, `SimSensor.unread_scripted_count`,
+  `SimGimbal.advance_plant`, `SimGimbal.true_el_deg`, and `SimGimbal.snapshot`
+  are sim-only mutators and observability hooks. They are not on the HAL
+  Protocols.
 
 ## Related documents
 

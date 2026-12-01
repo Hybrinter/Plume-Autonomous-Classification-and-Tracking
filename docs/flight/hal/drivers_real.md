@@ -6,7 +6,7 @@
 ## Purpose
 
 This package holds concrete drivers for real flight hardware. The flight composition root
-constructs these drivers when the environment config selects a real axis.
+constructs these drivers when the driver config selects a real axis.
 
 ## Contents
 
@@ -22,8 +22,6 @@ constructs these drivers when the environment config selects a real axis.
 
 Re-exports: `RealGimbal`, `RealIssEphemeris`, `RealScalarSensor`, `RealSensor`,
 `RealStationLink`.
-
-There is no `RealLaunchLock`. Launch-lock hardware is not integrated yet.
 
 ## Interactions
 

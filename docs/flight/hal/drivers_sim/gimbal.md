@@ -5,15 +5,18 @@
 
 ## Purpose
 
-`SimGimbal` integrates `J * omega_dot + B * omega = tau` in SI. It quantizes an
-18-bit encoder, adds seeded Gaussian noise, and satisfies `GimbalActuator`
-structurally for SIL and tests.
+`SimGimbal` integrates `J * omega_dot + B * omega + friction = tau` in SI, where
+friction is a Coulomb/static-friction term (zero drive torque below the configured
+breakaway magnitude). It quantizes the encoder at the real XD-C controller's count
+resolution, adds seeded Gaussian noise sized to the datasheet effective resolution,
+and satisfies `GimbalActuator` structurally for SIL and tests.
 
 ## Public interface
 
 | Name | Kind | Description |
 | --- | --- | --- |
 | `SimGimbal` | class | Rigid-body elevation plant |
+| `GimbalSnapshot` | class | Cached delivered encoder and plant truth |
 
 ## Inputs and outputs
 
@@ -27,10 +30,13 @@ and the inner period used for frozen-clock catch-up.
 | `home()` | None | `Ok(None)` |
 | `stow()` | None | `Ok(None)` |
 | `read_position()` | None | `Result[GimbalPosition, FaultCode]` |
+| `advance_plant()` | None | None (sim-only plant integrate) |
+| `snapshot()` | None | `GimbalSnapshot` (sim-only, non-mutating) |
 | `read_stow_switch()` | None | `Result[bool, FaultCode]` |
 | `freeze_encoder()` | None | Hold encoder reads at the current pose |
 
-Observability properties: `true_el_deg`, `true_omega_rad_s`.
+Observability properties: `true_el_deg`, `true_omega_rad_s`. `advance_plant` and
+`snapshot` are sim-only and are not on `GimbalActuator`.
 
 ## Behavior
 
@@ -40,10 +46,15 @@ Observability properties: `true_el_deg`, `true_omega_rad_s`.
 3. `stow` / `home` / `goto_angle` latch a pose target. Motion comes from torque.
    The driver does not close a position or rate loop.
 4. `read_position` quantizes true elevation to encoder counts and adds Gaussian
-   noise.
-5. `read_stow_switch` is true after `stow()` and when elevation is within 0.5 deg of
+   noise. It caches the delivered elevation and last-feedback time.
+5. `advance_plant` integrates the plant to the clock. It does not sample the
+   encoder or update last-feedback time.
+6. `snapshot` returns the cached delivered encoder, true pose and rate, held
+   torque, and stow state. It does not draw noise, integrate the plant, expire a
+   lease, or write last-feedback time. Stow switch uses the current true pose.
+7. `read_stow_switch` is true after `stow()` and when elevation is within 0.5 deg of
    the stow pose.
-6. Travel and slew clips apply inside the ODE step.
+8. Coulomb/static friction and travel/slew clips apply inside the ODE step.
 
 ## Errors and faults
 
@@ -56,13 +67,15 @@ None.
 
 ## Configuration
 
-Reads `GimbalConfig` plant scalars, travel, slew, encoder counts, noise, and seed.
+Reads `GimbalConfig` plant scalars (including `tau_coulomb_nm`), travel, slew, encoder
+counts, noise, and seed.
 
 ## Constraints
 
 - The payload catch-up methods step the plant at frozen clock time. The harness
   advances `ManualClock` after the step.
 - The driver enforces the hardware envelope from config.
+- `snapshot` is an observer. It is not an encoder acquisition.
 
 ## Related documents
 

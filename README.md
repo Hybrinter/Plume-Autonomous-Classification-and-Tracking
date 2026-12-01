@@ -16,8 +16,8 @@ The flight software is a **Python-only `uv` workspace** under `packages/`, built
 
 | Capability | Description |
 |-----------|-------------|
-| **Plume detection** | A binary ONNX classifier gates a U-Net-class ONNX segmentor. The classifier skips segmentation on empty frames. The segmentor produces a plume probability mask; blobs are extracted for tracking. Raw 2×2 mosaic frames are demosaiced into BLUE/GREEN/RED/NIR bands (≈ Sentinel-2 B2/B3/B4/B8) in pure preprocessing. |
-| **Closed-loop pointing** | Cascaded elevation torque loop: inner PI + computed torque at ~1 ms, outer residual filter + co-rotating predictor at ~20 ms. Arbiter modes are TRACKING / REWIND / SAFE. |
+| **Plume detection** | The full RGB prism frame is split into an 8×8 grid. A GSD-conditioned ONNX classifier gates segmentation per tile. The detector stitches probabilities into a full-frame mask and extracts blobs for tracking. Calibration, normalization, tiling, and footprint geometry live in flight. |
+| **Closed-loop pointing** | Cascaded elevation torque loop: inner PI + computed torque at ~1 ms, outer residual filter + co-rotating predictor at ~20 ms. Arbiter modes are TRACKING / REWIND / FAST_REWIND / SAFE. |
 | **ISS command path** | Authenticated CCSDS command ingress (CRC + per-source sequence dedup + HMAC-SHA256 + command-dictionary validation); every command yields an ACCEPTED or REJECTED ack. |
 | **FDIR / SAFE** | Heartbeat watchdog + fault-to-mode policy; SAFE-triggering faults latch the system into a single SAFE mode (stow + quiesce), exited only by ground command. |
 | **Validation** | A configuration matrix of driver / compute profiles with a requirement → venue VCRM. A deterministic in-process SIL and a `sil-link-real` x86 partial run in CI, driven by declarative scenarios through the GSE harness. |
@@ -36,14 +36,14 @@ packages/
   gse/      # pact-gse    — ground support: CCSDS station emulator + declarative scenarios + orchestrator
   analysis/ # pact-analysis — design/performance studies (depends on flight + sim; not STE-mirrored)
 config/     # default.toml (+ flight.toml override) — all tunable parameters, no magic numbers in source
-profiles/   # sil / sil-link-real (run) + pil / hil (defined, not run) environment profiles
+profiles/   # sil / sil-link-real (run) + pil / hil (defined, not run) driver profiles
 scenarios/  # declarative validation scenarios (scene + command timeline + assertions)
 scripts/    # check_vcrm.py, check_docs.py, check_adr.py, check_flight_image.py — CI gates
 docs/       # package-mirrored descriptive docs, ADRs, requirements (VCRM), validation
 ```
 
 Each subsystem under `packages/flight/src/flight/` (`payload`, `fault`, `iss_iface`, `thermal`,
-`electrical`, `mechanical`) is an isolated app: a thin imperative shell around a pure decision
+`electrical`) is an isolated app: a thin imperative shell around a pure decision
 core, talking to peers **only** over `flight.libs.bus`. `flight.core` is the sole composition root.
 
 ---
@@ -71,6 +71,33 @@ uv run python scripts/check_adr.py --strict
 uv run python scripts/check_flight_image.py
 uv run pytest -m "not e2e"
 ```
+
+**Fast local iteration** (matches PR CI — skips `slow` integration/training tests):
+
+```bash
+uv run pytest -m "not slow and not e2e" -n 2
+```
+
+**Package-scoped** while editing one member:
+
+```bash
+uv run pytest packages/flight -m "not slow and not e2e"
+uv run pytest packages/tools -m "not slow and not e2e"
+```
+
+**Full suite** (matches `main` push + nightly slow job):
+
+```bash
+uv run pytest -m "not e2e" -n auto
+uv run pytest -m "slow" -n 2
+```
+
+CI shards tests across parallel jobs (`test-flight`, `test-sim`, `test-gse`, `test-tools`).
+PRs run the `pull_request` workflow once; `push` CI is `main` only. The required merge
+check is the fan-in job `gates`. Lean shards sync with `uv sync --extra dev-ci-flight`
+and omit `pact-tools`. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+Mark `@pytest.mark.slow` on the expensive test, not on the whole module.
 
 ### Flight-only (payload computer / experiment image)
 
@@ -114,21 +141,42 @@ A CUDA-enabled install prints a `+cu130` version tag on both Windows and Linux. 
 `True` once an NVIDIA GPU and a matching driver are present. The train loop selects CUDA when it is
 available; pass `--device` to override.
 
-Run inference engineering workflows through the installed tools command:
+Build a finished dataset from reviewed examples, then train and export through
+the model tools command:
 
 ```bash
-pact-tools inference fetch
-pact-tools inference train --kind segmentor --out artifacts/segmentor.pt
-pact-tools inference export \
-  --kind segmentor \
-  --checkpoint artifacts/segmentor.pt \
+pact-tools ml-models dataset build --source flight \
+  --source-dir raw/reviewed-flight --out datasets/flight
+pact-tools ml-models train --kind segmentor --dataset datasets/flight \
+  --run-id segmentor
+pact-tools ml-models export \
+  --checkpoint artifacts/runs/segmentor/checkpoints/last.pt \
   --out artifacts/segmentor.onnx
+pact-tools ml-models accept --artifact artifacts/segmentor.onnx \
+  --manifest artifacts/segmentor.json --dataset datasets/flight
 ```
 
-Factory flight graphs are `data/models/active_classifier.onnx` (ShuffleNetV2-x0.5)
-and `data/models/active_segmentor.onnx` (DilateNet-w32). `config/default.toml`
-`[inference]` points at those paths. `pact-tools inference finalize --promote`
-copies a passed artifact there.
+Repeat training, export, and acceptance for the classifier, then use
+`pact-tools ml-models pair` with both sidecars to create the deployment manifest.
+Export and pairing check training GSD coverage. `--allow-partial-gsd` records an
+explicit coverage exception; `--dynamic-spatial` creates a research export that
+cannot pass flight promotion or pairing. Export and pairing write artifacts;
+they do not activate models on the payload.
+
+Flight expects dynamic-batch `image` and `gsd` inputs, with fixed 193×258 image tiles
+for the default 1544×2064 frame and 8×8 grid. GSD is lateral/along-track metres
+encoded as `ln(gsd / gsd_reference_m)`. The checked-in factory graphs at
+`data/models/active_classifier.onnx` and `data/models/active_segmentor.onnx`
+use the previous single-input contract and are rejected by the new loader.
+Compatible trained artifacts are required for `compute=real`; scripted SIL
+exercises the tiled path without those artifacts. Ground dataset geometry and
+full-frame evaluation reuse flight processing APIs. The retired `tools.inference`
+workflow is replaced by `tools.ml_models`.
+
+Training-example collection, configurable negative/positive balancing,
+training-example storage, and downlink are deferred. Flight owns these
+future collection responsibilities; ground owns preparation and training
+after positive and negative examples are compiled.
 
 Use `python -m tools` as an alias for `pact-tools`.
 

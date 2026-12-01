@@ -27,6 +27,22 @@ def test_s5_albedo(example: dict[str, Any], new_findings: Mutate) -> None:
     assert rules(new_findings(example)) == {"S5"}
 
 
+def test_s5_zero_flux_allowed(example: dict[str, Any], new_findings: Mutate) -> None:
+    """A solar constant and an Earth infrared flux of exactly zero give no finding."""
+    example["study"]["flux_sets"]["cold"]["solar_w_per_m2"] = 0.0
+    example["study"]["flux_sets"]["cold"]["olr_w_per_m2"] = 0.0
+    assert rules(new_findings(example)) == set()
+
+
+def test_s5_negative_flux(example: dict[str, Any], new_findings: Mutate) -> None:
+    """A negative solar constant or Earth infrared flux is S5."""
+    example["study"]["flux_sets"]["cold"]["solar_w_per_m2"] = -1.0
+    example["study"]["flux_sets"]["cold"]["olr_w_per_m2"] = -1.0
+    found = new_findings(example)
+    assert rules(found) == {"S5"}
+    assert len(found) == 2
+
+
 def test_s6_flux_set_tag(example: dict[str, Any], new_findings: Mutate) -> None:
     """A flux set without a tag is S6."""
     del example["study"]["flux_sets"]["cold"]["tag"]

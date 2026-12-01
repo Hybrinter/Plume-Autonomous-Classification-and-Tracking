@@ -165,8 +165,6 @@ absorptance 0 and emittance 0.
 
 Physics:
 
-- A flux of exactly zero (solar constant, OLR) is refused by rule S5. Use a small positive
-  number instead.
 - Sun and Earth loads are sampled at 360 steps per orbit, so the eclipse edge is resolved
   to one step.
 - Shaded Sun loads agree with an exact per-ray reference within about 2 percent of the

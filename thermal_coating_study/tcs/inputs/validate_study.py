@@ -23,6 +23,13 @@ def _positive(out: Out, path: str, values: list[tuple[str, float]]) -> None:
             out.add("S5", f"{path}.{name}", f"{name} must be above 0.")
 
 
+def _not_negative(out: Out, path: str, values: list[tuple[str, float]]) -> None:
+    """S5: every value 0 or more. Inputs: out; path; values. Outputs: None."""
+    for name, value in values:
+        if value < 0.0:
+            out.add("S5", f"{path}.{name}", f"{name} must be 0 or more.")
+
+
 def validate_study(study: Study) -> list[Finding]:
     """Static rules on the study file.
 
@@ -48,7 +55,7 @@ def validate_study(study: Study) -> list[Finding]:
     for fid, flux in study.flux_sets.items():
         path = f"flux_sets.{fid}"
         check_id(out, path, fid, "flux set id")
-        _positive(
+        _not_negative(
             out,
             path,
             [("solar_w_per_m2", flux.solar_w_per_m2), ("olr_w_per_m2", flux.olr_w_per_m2)],

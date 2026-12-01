@@ -2,8 +2,8 @@
 
 **Status: proposed, waiting for owner review. No code has been changed.**
 
-History: revision 1 was the merged output of a three-round design council (round files in
-`../council/`). Revision 2 added environment files, uncoated finishes, discs and cylinders,
+History: revision 1 was the merged output of a three-round design council (the round files
+are deleted; they are in the git history). Revision 2 added environment files, uncoated finishes, discs and cylinders,
 state files and physics-only verification. Revision 3 removed the sky viewer, made the
 surroundings representative instead of detailed (section 3) and took checked coating and
 uncoated-surface values (section 4). Revision 4 follows the owner's review of revision 3:
@@ -1355,7 +1355,7 @@ Your review, in order: the text diff; `thermal.py diff parent child`; `view.html
 | `research/` | unchanged |
 | `README.md` | rewritten: what the tool is, the six commands, the layout, the known limits of 5.6 |
 | `design/` | this spec; the example files move to `graphs/`, `environments/` and `study.json` |
-| `council/` | round files of the design council; delete once this spec is approved |
+| `council/` | round files of the design council; deleted |
 | `.gitignore` | add `runs/` and `.cache/` |
 
 ### 5.18 Deliberately left out

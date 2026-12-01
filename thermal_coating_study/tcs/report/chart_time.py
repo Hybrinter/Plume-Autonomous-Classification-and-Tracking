@@ -156,28 +156,59 @@ def time_figure(
     n_rows, n_cols = panel_grid(len(panels))
     fig = new_figure(n_rows, n_cols)
     first = series[coatings[0].id] if coatings else None
-    for index, (ax, panel) in enumerate(zip(panel_axes(fig, n_rows, n_cols, len(panels)), panels, strict=True)):
+    for index, (ax, panel) in enumerate(
+        zip(panel_axes(fig, n_rows, n_cols, len(panels)), panels, strict=True)
+    ):
         if first is not None:
             x0 = first.t_s / scale  # np.ndarray[float64, (T,)]
             if not transient:
                 for start, end in true_spans(x0, ~first.sunlit):
-                    ax.axvspan(start, end, color=ECLIPSE_COLOR, alpha=0.7, linewidth=0.0, zorder=0, gid="eclipse")
+                    ax.axvspan(
+                        start,
+                        end,
+                        color=ECLIPSE_COLOR,
+                        alpha=0.7,
+                        linewidth=0.0,
+                        zorder=0,
+                        gid="eclipse",
+                    )
             if on_mode is not None:
                 imaging = np.array([mode == on_mode for mode in first.modes], dtype=np.bool_)
                 for start, end in true_spans(x0, imaging):
-                    ax.axvspan(start, end, ymin=0.95, ymax=1.0, color=IMAGING_COLOR, linewidth=0.0, gid="imaging")
+                    ax.axvspan(
+                        start,
+                        end,
+                        ymin=0.95,
+                        ymax=1.0,
+                        color=IMAGING_COLOR,
+                        linewidth=0.0,
+                        gid="imaging",
+                    )
         for coating in coatings:
             data = series[coating.id]
-            line = ax.plot(data.t_s / scale, data.temps_c[:, column[panel.id]], color=coating.color, linestyle=stat_linestyle(Stat.VALUE), linewidth=VALUE_WIDTH)[0]
+            line = ax.plot(
+                data.t_s / scale,
+                data.temps_c[:, column[panel.id]],
+                color=coating.color,
+                linestyle=stat_linestyle(Stat.VALUE),
+                linewidth=VALUE_WIDTH,
+            )[0]
             line.set_gid(f"value:{coating.id}:{Stat.VALUE.value}")
             for value in steady.get((coating.id, panel.id), []):
-                flat = ax.axhline(value, color=coating.color, linestyle=stat_linestyle(Stat.STEADY), linewidth=VALUE_WIDTH)
+                flat = ax.axhline(
+                    value,
+                    color=coating.color,
+                    linestyle=stat_linestyle(Stat.STEADY),
+                    linewidth=VALUE_WIDTH,
+                )
                 flat.set_gid(f"value:{coating.id}:{Stat.STEADY.value}")
         add_limits(ax, panel.limits, off, ctx.study)
         ax.set_title(panel.label, fontsize=LABEL_SIZE + 1)
         if index % n_cols == 0:
             ax.set_ylabel("deg C", fontsize=LABEL_SIZE)
-        ax.set_xlabel("hours from start" if transient else "minutes from orbit noon", fontsize=LABEL_SIZE)
+        ax.set_xlabel(
+            "hours from start" if transient else "minutes from orbit noon", fontsize=LABEL_SIZE
+        )
     extra = "" if transient else point
     set_title(fig, chart_title(ctx.environment.name, case_label(case), ctx.life, ctx.quick, extra))
     stats = [Stat.VALUE] if transient else [Stat.VALUE, Stat.STEADY]

@@ -81,16 +81,30 @@ def _draw_panel(
             applied = applicable_limits(node.limits, is_off_schedule(row.schedule))
             limit_k = applied.hot if hot else applied.cold
             if limit_k is not None:
-                tick = ax.hlines(k_to_c(limit_k), x - width / 2.0, x + width / 2.0, colors=TICK_COLOR, linewidth=2.0)
+                tick = ax.hlines(
+                    k_to_c(limit_k),
+                    x - width / 2.0,
+                    x + width / 2.0,
+                    colors=TICK_COLOR,
+                    linewidth=2.0,
+                )
                 tick.set_gid(f"tick:{coating.id}:{node.id}")
     ax.axhline(0.0, color="#000000", linewidth=0.5)
-    ax.set_xticks(range(len(nodes)), [node.label for node in nodes], rotation=20, ha="right", fontsize=LABEL_SIZE)
+    ax.set_xticks(
+        range(len(nodes)),
+        [node.label for node in nodes],
+        rotation=20,
+        ha="right",
+        fontsize=LABEL_SIZE,
+    )
     ax.set_ylabel("deg C", fontsize=LABEL_SIZE)
     what = "highest maximum" if hot else "lowest minimum"
     ax.set_title(f"{what}, cases: {', '.join(cases)}", fontsize=LABEL_SIZE + 1)
 
 
-def bars_figure(ctx: ChartContext, spec: BarSpec, tables: Mapping[str, Sequence[CaseRow]]) -> Figure | None:
+def bars_figure(
+    ctx: ChartContext, spec: BarSpec, tables: Mapping[str, Sequence[CaseRow]]
+) -> Figure | None:
     """Figure (c) of one ``bars`` entry.
 
     Inputs: ctx (ChartContext); spec (BarSpec); tables (Mapping[str, Sequence[CaseRow]]):
@@ -107,7 +121,9 @@ def bars_figure(ctx: ChartContext, spec: BarSpec, tables: Mapping[str, Sequence[
     every = [row for _, _, rows in panels for row in rows]
     coatings = coating_styles(ctx.study, [r.coating for r in every])
     nodes = panel_nodes(ctx, [r.node for r in every])
-    fig = new_figure(len(panels), 1, width_in=max(8.0, 1.3 * len(nodes)), panel_h_in=3.6, hspace=0.75)
+    fig = new_figure(
+        len(panels), 1, width_in=max(8.0, 1.3 * len(nodes)), panel_h_in=3.6, hspace=0.75
+    )
     for index, (hot, cases, rows) in enumerate(panels):
         _draw_panel(fig, index, len(panels), rows, hot, nodes, coatings, cases)
     label = spec.title if spec.title is not None else spec.id
@@ -116,5 +132,7 @@ def bars_figure(ctx: ChartContext, spec: BarSpec, tables: Mapping[str, Sequence[
     labels = [c.label for c in coatings]
     handles.append(Line2D([], [], color=TICK_COLOR, linewidth=2.0))
     labels.append("limit that applies")
-    fig.legend(handles, labels, loc="lower center", ncol=len(labels), fontsize=LABEL_SIZE, frameon=False)
+    fig.legend(
+        handles, labels, loc="lower center", ncol=len(labels), fontsize=LABEL_SIZE, frameon=False
+    )
     return fig

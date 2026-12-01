@@ -21,6 +21,7 @@ Satisfies: spec 5.11 (thermal tool redesign).
 import enum
 import math
 from pathlib import Path
+from typing import Literal
 
 import matplotlib
 from matplotlib.axes import Axes
@@ -31,6 +32,8 @@ from ..inputs.study_schema import Coating
 from .limits import LimitKind
 
 matplotlib.use("Agg")
+
+LineStyle = Literal["-", "--", "-.", ":"]
 
 DPI = 150
 PANEL_W_IN = 4.2
@@ -60,7 +63,7 @@ class Stat(enum.Enum):
     VALUE = "VALUE"
 
 
-def stat_linestyle(stat: Stat) -> str:
+def stat_linestyle(stat: Stat) -> LineStyle:
     """Line style of a value line.
 
     Inputs: stat (Stat). Outputs: str: ``-`` for maximum and a plain history value,
@@ -73,7 +76,7 @@ def stat_linestyle(stat: Stat) -> str:
     return "-"
 
 
-def limit_style(kind: LimitKind) -> tuple[str, str]:
+def limit_style(kind: LimitKind) -> tuple[str, LineStyle]:
     """Colour and line style of a limit line.
 
     Inputs: kind (LimitKind). Outputs: (colour, line style).
@@ -83,7 +86,7 @@ def limit_style(kind: LimitKind) -> tuple[str, str]:
     return (HOT_COLOR if hot else COLD_COLOR), ("-" if operating else "--")
 
 
-def guideline_style() -> tuple[str, str]:
+def guideline_style() -> tuple[str, LineStyle]:
     """Colour and line style of the provider guideline. Outputs: (colour, line style)."""
     return GUIDELINE_COLOR, "-."
 

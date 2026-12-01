@@ -30,6 +30,7 @@ from .limits import all_limits, has_limit
 from .style import (
     LABEL_SIZE,
     LIMIT_WIDTH,
+    LineStyle,
     Stat,
     coating_color,
     coating_label,
@@ -91,7 +92,9 @@ def coating_styles(study: Study, present: Sequence[str]) -> list[CoatingStyle]:
     for index, coating in enumerate(study.coatings):
         known.add(coating.id)
         if coating.id in wanted:
-            out.append(CoatingStyle(coating.id, coating_label(coating), coating_color(coating, index)))
+            out.append(
+                CoatingStyle(coating.id, coating_label(coating), coating_color(coating, index))
+            )
     extra = [cid for cid in dict.fromkeys(present) if cid not in known]
     for offset, cid in enumerate(extra):
         out.append(CoatingStyle(cid, cid, f"C{(len(study.coatings) + offset) % 10}"))
@@ -116,14 +119,12 @@ def panel_nodes(ctx: ChartContext, data_nodes: Sequence[str]) -> list[PanelNode]
     env_labels = {node.id: node.label for node in ctx.environment.nodes}
     for node_id in dict.fromkeys(data_nodes):
         if node_id not in graph_ids:
-            label = env_labels.get(node_id)
-            out.append(PanelNode(node_id, label if label is not None else node_id, None))
+            env_label = env_labels.get(node_id)
+            out.append(PanelNode(node_id, env_label if env_label is not None else node_id, None))
     return out
 
 
-def add_limits(
-    ax: Axes, limits: Limits | None, schedule_off: bool, study: Study
-) -> list[Line2D]:
+def add_limits(ax: Axes, limits: Limits | None, schedule_off: bool, study: Study) -> list[Line2D]:
     """Draw every limit of a node, and the guideline in an ``off`` case.
 
     Inputs: ax (Axes); limits (Limits | None); schedule_off (bool); study (Study).
@@ -132,7 +133,9 @@ def add_limits(
     lines: list[Line2D] = []
     for limit in all_limits(limits):
         color, style = limit_style(limit.kind)
-        line = ax.axhline(k_to_c(limit.value_k), color=color, linestyle=style, linewidth=LIMIT_WIDTH)
+        line = ax.axhline(
+            k_to_c(limit.value_k), color=color, linestyle=style, linewidth=LIMIT_WIDTH
+        )
         line.set_gid(f"limit:{limit.kind.value}")
         lines.append(line)
     guide = study.guideline
@@ -145,7 +148,7 @@ def add_limits(
     return lines
 
 
-def _proxy(color: str, style: str, width: float) -> Line2D:
+def _proxy(color: str, style: LineStyle, width: float) -> Line2D:
     """Legend handle not attached to any axes. Inputs: color, style (str); width (float)."""
     return Line2D([], [], color=color, linestyle=style, linewidth=width)
 
@@ -172,4 +175,11 @@ def add_legend(
         color, style = guideline_style()
         handles.append(_proxy(color, style, LIMIT_WIDTH))
         labels.append("provider guideline")
-    fig.legend(handles, labels, loc="lower center", ncol=min(len(labels), 5), fontsize=LABEL_SIZE, frameon=False)
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        ncol=min(len(labels), 5),
+        fontsize=LABEL_SIZE,
+        frameon=False,
+    )

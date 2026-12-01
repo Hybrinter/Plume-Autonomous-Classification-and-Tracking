@@ -138,7 +138,9 @@ def sweep_lines(
     return out
 
 
-def sweep_figure(ctx: ChartContext, case: Case, rows: Sequence[CaseRow], beta: float | None) -> Figure:
+def sweep_figure(
+    ctx: ChartContext, case: Case, rows: Sequence[CaseRow], beta: float | None
+) -> Figure:
     """Figure (b) of a case, for one beta of a duty sweep or for the whole case.
 
     Inputs: ctx (ChartContext); case (Case); rows (Sequence[CaseRow]): the case table;
@@ -155,11 +157,21 @@ def sweep_figure(ctx: ChartContext, case: Case, rows: Sequence[CaseRow], beta: f
     panels = panel_nodes(ctx, [r.node for r in rows])
     n_rows, n_cols = panel_grid(len(panels))
     fig = new_figure(n_rows, n_cols)
-    for index, (ax, panel) in enumerate(zip(panel_axes(fig, n_rows, n_cols, len(panels)), panels, strict=True)):
+    for index, (ax, panel) in enumerate(
+        zip(panel_axes(fig, n_rows, n_cols, len(panels)), panels, strict=True)
+    ):
         for coating in coatings:
             mine = [r for r in rows if r.coating == coating.id and r.node == panel.id]
             for stat, x, y in sweep_lines(mine, duty_axis, cyclic, free):
-                line = ax.plot(x, y, color=coating.color, linestyle=stat_linestyle(stat), linewidth=VALUE_WIDTH, marker="o", markersize=2.5)[0]
+                line = ax.plot(
+                    x,
+                    y,
+                    color=coating.color,
+                    linestyle=stat_linestyle(stat),
+                    linewidth=VALUE_WIDTH,
+                    marker="o",
+                    markersize=2.5,
+                )[0]
                 line.set_gid(f"value:{coating.id}:{stat.value}")
         add_limits(ax, panel.limits, off, ctx.study)
         ax.set_title(panel.label, fontsize=LABEL_SIZE + 1)
@@ -169,7 +181,9 @@ def sweep_figure(ctx: ChartContext, case: Case, rows: Sequence[CaseRow], beta: f
     extra_parts = [] if beta is None else [point_name(None, beta, None)]
     if free:
         extra_parts.append("warmest and coldest orientation")
-    title = chart_title(ctx.environment.name, case_label(case), ctx.life, ctx.quick, ", ".join(extra_parts))
+    title = chart_title(
+        ctx.environment.name, case_label(case), ctx.life, ctx.quick, ", ".join(extra_parts)
+    )
     set_title(fig, title)
     stats = [Stat.MAX, Stat.MIN, Stat.STEADY] if cyclic else [Stat.STEADY]
     add_legend(fig, coatings, stats, off and ctx.study.guideline is not None)
@@ -240,27 +254,43 @@ def orientation_figure(ctx: ChartContext, case: Case, rows: Sequence[CaseRow]) -
     n_rows, n_cols = panel_grid(len(panels), 2)
     fig = new_figure(n_rows, n_cols, width_in=6.0, panel_h_in=4.2, hspace=1.1)
     width = 0.7 / max(len(coatings), 1)
-    for index, (ax, panel) in enumerate(zip(panel_axes(fig, n_rows, n_cols, len(panels)), panels, strict=True)):
+    for index, (ax, panel) in enumerate(
+        zip(panel_axes(fig, n_rows, n_cols, len(panels)), panels, strict=True)
+    ):
         for c_index, coating in enumerate(coatings):
             offset = (c_index - (len(coatings) - 1) / 2.0) * width
             xs: list[float] = []
             lows: list[float] = []
             highs: list[float] = []
             for position, orientation in enumerate(orientations):
-                mine = [r for r in rows if r.coating == coating.id and r.node == panel.id and r.orientation == orientation]
+                mine = [
+                    r
+                    for r in rows
+                    if r.coating == coating.id
+                    and r.node == panel.id
+                    and r.orientation == orientation
+                ]
                 if mine:
                     low, high = _range(mine, cyclic)
                     xs.append(position + offset)
                     lows.append(low)
                     highs.append(high)
             if xs:
-                ax.vlines(xs, lows, highs, colors=coating.color, linewidth=3.0, gid=f"range:{coating.id}")
+                ax.vlines(
+                    xs, lows, highs, colors=coating.color, linewidth=3.0, gid=f"range:{coating.id}"
+                )
         add_limits(ax, panel.limits, off, ctx.study)
         ax.set_title(panel.label, fontsize=LABEL_SIZE + 1)
         ax.set_xticks(range(len(orientations)), labels, rotation=90, fontsize=LABEL_SIZE - 2)
         if index % n_cols == 0:
             ax.set_ylabel("deg C", fontsize=LABEL_SIZE)
-    title = chart_title(ctx.environment.name, case_label(case), ctx.life, ctx.quick, "range over beta per orientation")
+    title = chart_title(
+        ctx.environment.name,
+        case_label(case),
+        ctx.life,
+        ctx.quick,
+        "range over beta per orientation",
+    )
     set_title(fig, title)
     add_legend(fig, coatings, [], off and ctx.study.guideline is not None)
     return fig

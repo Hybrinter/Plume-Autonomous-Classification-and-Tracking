@@ -301,7 +301,7 @@ def static_points(env: Environment, study: Study, case_id: str) -> list[CasePoin
         if case.kind is CaseKind.TRANSIENT:
             return [transient_point(env, case, study, sources[0] if sources else None)]
         return at_points(case, study, sources)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
 
 

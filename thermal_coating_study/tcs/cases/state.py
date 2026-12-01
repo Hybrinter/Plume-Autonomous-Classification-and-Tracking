@@ -118,8 +118,13 @@ def read_state(path: Path) -> StateFile:
                 raise ValueError(f"'temps_c.{coating}.{node}' is not a number")
             temps[str(coating)][str(node)] = float(value)
     return StateFile(
-        *(_text(data, k) for k in ("graph", "graph_sha256", "environment", "coating_life")),
-        *(_text(data, k) for k in ("case", "point", "at")),
+        _text(data, "graph"),
+        _text(data, "graph_sha256"),
+        _text(data, "environment"),
+        _text(data, "coating_life"),
+        _text(data, "case"),
+        _text(data, "point"),
+        _text(data, "at"),
         temps,
     )
 

@@ -19,7 +19,8 @@ anything is solved); omitted: the steady state. ``--steady`` skips transients an
 repeating-orbit cases as steady states. A case that cannot run (its ``at`` target has no
 rows, a ``where`` names no point, a start is missing) gets no rows and a finding.
 
-Classes: RunOptions, CaseState, EnvRun. Functions: env_levels, solve_all.
+Classes: RunOptions, CaseState, EnvRun. Functions: life_word, make_env_run, resolve_ref,
+env_levels, solve_all.
 
 Satisfies: spec 5.7, 5.12, 5.13 (--only, --steady, --workers), notes R2, R3, R4.
 """
@@ -45,8 +46,8 @@ from .points import (
     transient_point,
 )
 from .results import PointSolution, RowContext, case_rows, final_temps, pick_point
-from .state import StateFile, check_state_start, start_vector, uniform_start
 from .schedule import ModePlan
+from .state import StateFile, check_state_start, start_vector, uniform_start
 from .work import Executor, Outcome, SolveKind, SolveTask
 
 PICK_RULE = "PICK"
@@ -117,7 +118,9 @@ def make_env_run(setup: EnvSetup, options: RunOptions) -> EnvRun:
     env = setup.env
     selected = needed_cases(env, options.only)
     if options.steady_only:
-        selected = [c.id for c in env.cases if c.id in selected and c.kind is not CaseKind.TRANSIENT]
+        selected = [
+            c.id for c in env.cases if c.id in selected and c.kind is not CaseKind.TRANSIENT
+        ]
     er = EnvRun(setup, Assembler(setup), selected)
     names = tuple(er.asm.names[i] for i in er.asm.outputs)
     for case in env.cases:
@@ -131,7 +134,7 @@ def make_env_run(setup: EnvSetup, options: RunOptions) -> EnvRun:
     return er
 
 
-def _resolve(
+def resolve_ref(
     er: EnvRun, life: str, ref: PointRef | tuple[str, PointSel], obj: str
 ) -> CasePoint | None:
     """The point an ``at`` / chart / heatflow selector names, on solved rows.
@@ -175,7 +178,7 @@ def _points(er: EnvRun, case: Case, life: str, sources: list[CasePoint]) -> list
     if case.kind is not CaseKind.TRANSIENT and not case.at:
         return grid_points(env, study, case)
     for ref in case.at:
-        point = _resolve(er, life, ref, obj)
+        point = resolve_ref(er, life, ref, obj)
         if point is None:
             return None
         sources.append(point)
@@ -193,10 +196,10 @@ def _start(
     if start.kind is StartKind.UNIFORM and start.uniform_k is not None:
         return True, uniform_start(names, start.uniform_k)
     if start.kind is StartKind.STATE_FILE:
-        state = er.states.get(case.id)
-        if state is None:
+        sfile = er.states.get(case.id)
+        if sfile is None:
             return False, None
-        return True, start_vector(state, coating.id, names, start, DEFAULT_START_K)
+        return True, start_vector(sfile, coating.id, names, start, DEFAULT_START_K)
     if start.kind is StartKind.END_OF_AT and case.at:
         target = er.cases.get((life, case.at[0].case))
         src = state.sources[0] if state.sources else None
@@ -312,7 +315,7 @@ def _finish(er: EnvRun, case: Case, word: str, steady_only: bool) -> None:
         return
     for i, sel in enumerate(case.time_charts):
         obj = f"{setup.env.source}:cases[{case.id}].time_charts[{i}]"
-        point = _resolve(er, word, (case.id, sel), obj)
+        point = resolve_ref(er, word, (case.id, sel), obj)
         if point is not None and point.name not in state.chart_points:
             state.chart_points.append(point.name)
 

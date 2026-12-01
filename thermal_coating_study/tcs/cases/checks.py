@@ -170,8 +170,10 @@ def _scan(
     limits = {n.id: n.limits for n in graph.nodes}
     for i in outputs:
         name = names[i]
-        t_min = float(np.min(series.temps_k[:, i])) if series is not None else min(
-            float(br.temps_k[i]) for br in sol.branches
+        t_min = (
+            float(np.min(series.temps_k[:, i]))
+            if series is not None
+            else min(float(br.temps_k[i]) for br in sol.branches)
         )
         if coating is not None and coating.min_temp_k is not None and name in coated:
             if t_min < coating.min_temp_k:

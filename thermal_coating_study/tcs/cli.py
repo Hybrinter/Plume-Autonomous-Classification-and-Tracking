@@ -103,7 +103,7 @@ def _common(parser: argparse.ArgumentParser) -> None:
     """Options shared by the solving commands. Inputs: parser. Outputs: None."""
     parser.add_argument("--study", help="study file (default: study.json of the tool folder)")
     parser.add_argument("--out", help="output folder (default: runs/ of the tool folder)")
-    parser.add_argument("--workers", type=int, default=1, help="worker processes")
+    parser.add_argument("--workers", type=int, help="worker processes (default: the CPUs)")
     parser.add_argument("--no-cache", action="store_true", help="do not use the geometry cache")
 
 

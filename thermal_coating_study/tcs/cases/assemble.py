@@ -114,14 +114,17 @@ class Problem:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Bands:
-    """Absorbed environment loads and power of one point at given times.
+    """Absorbed environment loads per surface and power per node at given times.
 
-    Inputs: solar, albedo, earth_ir, power (FloatArray, (M, N)), W per network node.
+    Inputs: solar, albedo, earth_ir (FloatArray, (M, S)): W per real surface, the power
+        of that surface's incident load that is absorbed anywhere in the network
+        (``P_i (1 - lost_i)`` with reflections, R11); power (FloatArray, (M, N)), W per
+        network node.
     """
 
-    solar: FloatArray  # np.ndarray[float64, (M, N)]
-    albedo: FloatArray  # np.ndarray[float64, (M, N)]
-    earth_ir: FloatArray  # np.ndarray[float64, (M, N)]
+    solar: FloatArray  # np.ndarray[float64, (M, S)]
+    albedo: FloatArray  # np.ndarray[float64, (M, S)]
+    earth_ir: FloatArray  # np.ndarray[float64, (M, S)]
     power: FloatArray  # np.ndarray[float64, (M, N)]
 
 
@@ -189,9 +192,7 @@ class Assembler:
         self._exchanges: dict[tuple[str, int | None], Exchange] = {}
         self._absorb: dict[tuple[str, int | None, str, Life], tuple[Absorption, Absorption]] = {}
         self._links: dict[tuple[str, int | None, str], tuple[RadLink, ...]] = {}
-        self._incident: OrderedDict[tuple[str, FrameKey, float, str], SurfaceLoads] = (
-            OrderedDict()
-        )
+        self._incident: OrderedDict[tuple[str, FrameKey, float, str], SurfaceLoads] = OrderedDict()
         outs = output_nodes(setup.graph, setup.env)
         self.outputs = tuple(self.index[name] for name in outs)
 
@@ -366,20 +367,22 @@ class Assembler:
         period = self.incident(cond).incident.period_s
         return mode_plan(self.setup.study, cond.schedule, cond.duty, cond.beta_deg, period)
 
-    def bands_at(
-        self, cond: Conditions, coating: Coating, life: Life, times: FloatArray
-    ) -> Bands:
+    def bands_at(self, cond: Conditions, coating: Coating, life: Life, times: FloatArray) -> Bands:
         """Absorbed loads per band and power at given times (heat-flow tables).
 
         Inputs: cond; coating; life; times (FloatArray, (M,)), s from orbit noon.
         Outputs: Bands.
         """
-        t_s, solar, albedo, earth_ir, _ = self.flux_bands(cond, coating, life)
-        period = self.incident(cond).incident.period_s
+        inc = self.incident(cond).incident
+        areas = self.exchange(cond).areas_m2  # np.ndarray[float64, (S,)]
+        a_sol, a_ir = self.absorptions(cond, coating, life)
+        kept_sol = areas * (1.0 - a_sol.lost)  # np.ndarray[float64, (S,)]
+        kept_ir = areas * (1.0 - a_ir.lost)  # np.ndarray[float64, (S,)]
+        period = inc.period_s
         return Bands(
-            periodic_interp(t_s, solar, period, times),
-            periodic_interp(t_s, albedo, period, times),
-            periodic_interp(t_s, earth_ir, period, times),
+            periodic_interp(inc.t_s, inc.solar_w_per_m2 * kept_sol, period, times),
+            periodic_interp(inc.t_s, inc.albedo_w_per_m2 * kept_sol, period, times),
+            periodic_interp(inc.t_s, inc.earth_ir_w_per_m2 * kept_ir, period, times),
             power_at(self.plan(cond), self.setup.graph, self.names, times),
         )
 

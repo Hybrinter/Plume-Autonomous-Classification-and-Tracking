@@ -4,7 +4,8 @@ the per-node statistics of a history (spec 5.7, 5.14; notes R14, R24).
 Non-obvious behaviour:
     - ``link_flows`` evaluates every conductor (soft power limit and switch state of each
       time included) and every radiation link at every time with the kept compiled
-      network (radiation as ``rad_flows_c``, vectorised over time); switch states that vary in time are handled per distinct state.
+      network (radiation as ``rad_flows_c``, vectorised over time); switch states that
+      vary in time are handled per distinct state.
     - E1 (R24). Steady: ``P_in`` is the sum of the loads on diffusion nodes, ``P_out``
       the net flow into boundary nodes (``space`` and region nodes included); the
       imbalance is ``|P_in - P_out| / max(|P_in|, |P_out|, 1e-12)``. A history: the same
@@ -48,8 +49,8 @@ def link_flows(
         g, q_max = link_conductances(cn, combo)
         for i in rows:
             q_c[i] = cond_flows_c(cn, temps[i], g, q_max)
-    q_r: FloatArray = SIGMA_W_PER_M2_K4 * cn.rad_af[None, :] * (
-        temps[:, cn.rad_a] ** 4 - temps[:, cn.rad_b] ** 4
+    q_r: FloatArray = (
+        SIGMA_W_PER_M2_K4 * cn.rad_af[None, :] * (temps[:, cn.rad_a] ** 4 - temps[:, cn.rad_b] ** 4)
     )  # np.ndarray[float64, (T, R)]
     return q_c, q_r
 

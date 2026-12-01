@@ -142,9 +142,7 @@ def node_power(graph: Graph, mode: str, names: tuple[str, ...]) -> FloatArray:
     return out
 
 
-def power_at(
-    plan: ModePlan, graph: Graph, names: tuple[str, ...], t_s: FloatArray
-) -> FloatArray:
+def power_at(plan: ModePlan, graph: Graph, names: tuple[str, ...], t_s: FloatArray) -> FloatArray:
     """Power of every node at each time.
 
     Inputs: plan; graph; names (network node order); t_s (FloatArray, (T,)).

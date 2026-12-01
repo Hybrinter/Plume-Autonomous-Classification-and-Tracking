@@ -15,7 +15,10 @@ Non-obvious behaviour:
     - A solver failure (``RuntimeError`` / ``ValueError`` of the kept solver) does not
       stop the run: the outcome carries the message and the caller reports it (E2).
 
-Classes: SolveKind, SolveTask, Outcome, Executor. Functions: run_task, run_batch.
+    - The pool also draws the charts, one job per environment and life (``run_draw``).
+
+Classes: SolveKind, SolveTask, Outcome, DrawJob, Executor. Functions: run_task,
+run_batch, run_draw.
 
 Satisfies: spec 5.12 (process pool), 5.13 ``--workers``, notes R17.
 """
@@ -26,9 +29,11 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from types import TracebackType
 
 from ..inputs.study_schema import Numerics
+from ..report.plot import RunInputs, draw_environment_life
 from ..types import FloatArray
 from .assemble import Problem
 from .cyclic import cyclic_point
@@ -100,6 +105,24 @@ def run_batch(batch: Sequence[SolveTask]) -> list[Outcome]:
     return [run_task(task) for task in batch]
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class DrawJob:
+    """Charts of one environment and life.
+
+    Inputs: inputs (RunInputs); environment, life (str); life_path (Path).
+    """
+
+    inputs: RunInputs
+    environment: str
+    life: str
+    life_path: Path
+
+
+def run_draw(job: DrawJob) -> int:
+    """Draw the charts of one job. Inputs: job (DrawJob). Outputs: int, charts written."""
+    return len(draw_environment_life(job.inputs, job.environment, job.life, job.life_path, False))
+
+
 def _cost(batch: Sequence[SolveTask]) -> int:
     """Sort key: transients first, steady states last. Outputs: int."""
     if not batch:
@@ -123,7 +146,7 @@ class Executor:
         self.workers = max(1, workers)
         self._pool: ProcessPoolExecutor | None = None
 
-    def __enter__(self) -> "Executor":
+    def __enter__(self) -> Executor:
         """Start the pool when more than one worker is asked. Outputs: Executor."""
         if self.workers > 1:
             ctx = multiprocessing.get_context("spawn")
@@ -157,3 +180,12 @@ class Executor:
             for outcome in outcomes:
                 out[outcome.tag] = outcome
         return out
+
+    def draw(self, jobs: Sequence[DrawJob]) -> int:
+        """Draw the charts of every job (one job per worker at a time).
+
+        Inputs: jobs (Sequence[DrawJob]). Outputs: int, charts written.
+        """
+        if self._pool is None or len(jobs) < 2:
+            return sum(run_draw(job) for job in jobs)
+        return sum(self._pool.map(run_draw, jobs))

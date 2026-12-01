@@ -150,6 +150,7 @@ def solution_rows(ctx: RowContext, sol: PointSolution) -> list[CaseRow]:
         q = br.q_mount_w
         for node in ctx.outputs:
             t_st = float(br.temps_k[node])
+            stats: tuple[float, float, float, float | None, float | None]
             if series is None or ctx.steady_only:
                 stats = (t_st, t_st, t_st, t_st, None)
                 run: tuple[bool | None, float | None, float, float | None, float | None] = (
@@ -209,7 +210,9 @@ def pick_point(
     best: CasePoint | None = None
     best_value = float("inf")
     for point in points:
-        margins_ = [r.margin_hot_k if hot else r.margin_cold_k for r in by_point.get(point.name, [])]
+        margins_ = [
+            r.margin_hot_k if hot else r.margin_cold_k for r in by_point.get(point.name, [])
+        ]
         present = [m for m in margins_ if m is not None]
         if present and min(present) < best_value:
             best, best_value = point, min(present)

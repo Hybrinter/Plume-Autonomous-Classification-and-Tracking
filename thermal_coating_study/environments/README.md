@@ -16,14 +16,14 @@ ASSUMED and has "Waits for Aegis" in its `note`; the validation report lists the
 |---|---|
 | `schema` | `"tcs-env/1"` |
 | `name`, `description`, `frame` | text; `frame` says what the site axes mean |
-| `attitude` | `{"kind": "station"}` (each case names a station attitude) or `{"kind": "free", "set": "axis_aligned_24"}` (24 orientations are an axis of every sweep) |
-| `placement` | optional: `origin_m` (where the body origin goes), `rotate` (rotations `{"axis", "angle_deg"}` applied in order), tag |
+| `attitude` | required. `{"kind": "station"}` (each case names a station attitude) or `{"kind": "free", "set": "axis_aligned_24"}` (24 orientations are an axis of every sweep) |
+| `placement` | optional: `origin_m` (where the body origin goes; default the origin), `rotate` (rotations `{"axis", "angle_deg"}` with optional `pivot_m`, applied in order), tag |
 | `mount` | optional: `{"to": <environment node>, "g_w_per_k", tag}`. Left out: no conduction to the environment |
 | `finishes` | map id -> `absorptance`, `emittance`, tag. Every near surface names one |
-| `nodes` | list of environment nodes |
+| `nodes` | required. List of environment nodes |
 | `conductors` | list of conductors between environment nodes (same record as in a graph file) |
 | `sky` | list of sky regions |
-| `reference_loads` | optional: `flux`, `attitude` (a station attitude, or an orientation number in a free environment), `beta_deg` list |
+| `reference_loads` | optional. When given, all three keys are required: `flux`, `attitude` (a station attitude, or an orientation number in a free environment), `beta_deg` list |
 | `cases` | list of cases |
 | `bars` | list of `{"id", "title", "hot_cases": [...], "cold_cases": [...]}` |
 | `heatflow` | list of points `{"case", "pick"}` or `{"case", "where": {...}}` |
@@ -31,8 +31,11 @@ ASSUMED and has "Waits for Aegis" in its `note`; the validation report lists the
 ## Node
 
 - Boundary: `{"id", "label", "kind": "boundary", "temp_c": {"hot": .., "cold": .., tag}, "surfaces": [...]}`.
-  Give one temperature for each flux set of `study.json`.
+  Give one temperature for each flux set of `study.json`. The tag of `temp_c` is required.
 - Diffusion (floats): `{"id", "label", "kind": "diffusion", "heat_capacity_j_per_k", tag, "surfaces": [...]}`.
+  The tag is required.
+- `label`, `view_xy` (the cell in the graph view, as in a graph file) and `surfaces` are
+  optional.
 - `surfaces` are near surfaces in the site frame, in the shapes of a graph file. They
   only receive: no rays start on them. `"masked_by": ["mount_footprint"]` cuts the
   payload footprint out of a plate.
@@ -57,8 +60,8 @@ sunlight. Where regions overlap, the one listed first owns the directions.
 | `beta_deg`, `duty` | a number or a list (the grid of a sweep) |
 | `orientations` | free environment only: limits the 24 orientations |
 | `at` | `{"case", "pick"}` or `{"case", "where": {"beta_deg", "duty", "orientation"}}`; a list of these for a cyclic sweep. `pick` is `min_hot_margin` or `min_cold_margin` |
-| `time_charts` | cyclic sweep only: points `{"beta_deg": ..}` or `{"pick": ..}` that get a time chart |
-| `start` | transient only: `"end_of_at"`, `{"uniform_c"}`, or `{"state_file", "default_c"}`. Left out: the steady state |
+| `time_charts` | cyclic sweep only: points `{"beta_deg", "duty", "orientation"}` (any of the three) or `{"pick": ..}` that get a time chart |
+| `start` | transient only: `"end_of_at"`, `{"uniform_c"}`, or `{"state_file"}` with optional `"default_c"`. Left out: the steady state |
 | `duration_h` or `duration_orbits` | transient only; write one of the two |
 
 A transient takes one point: one `at`, and at most one value of `beta_deg`, `duty`

@@ -1017,3 +1017,35 @@ data sheet DS-11105-001 v1.7 (login needed; distributor copy timed out).
 | 11.4 | Eight questions, no status | Status column: 1, 2, 3, 4, 5, 8 answered; 6 and 7 answered in part | Owner statements | GIVEN 2026-11-30 |
 | 5.1 (third update) | Jetson model mass 0.400 kg (GIVEN) | 0.175 kg, the NVIDIA kit weight; whole payload stays 6.1 kg, the difference goes to the mounting plate in the example graph | Owner statement | GIVEN 2026-11-30; [D5a] chapter 4, p.29 |
 | 5.3 (third update) | Jetson operating cold 0 C / operating hot +35 C (kit range) | Operating cold -20 C (owner accepts operation below 0 C); operating hot 90 C at the die; kit range kept in note 1 | Owner statement | GIVEN 2026-11-30 |
+
+## 12. Where the values of this file are held in the tool files (added 2026-12-01)
+
+This file stays the record of what was stated and researched. The thermal tool
+(`thermal.py`) reads only the files below; it does not read this file, except for the
+section numbers that a `src` names (rule P2). A record whose `src` is `"INPUTS <section>"`
+holds a value of that section. Paths are relative to `thermal_coating_study/`.
+
+| Section | File | Keys |
+|---|---|---|
+| 0 | all files | `tag` on each value (same tag words), `src`, `note` |
+| 1 | `study.json` | `coatings` (the swept candidates) |
+| 2.1 | `environments/transfer.json`, `environments/worksite.json` | whole files: tray node, `mount`, `attitude` (free), `cases` |
+| 2.2 | `environments/on_facility.json`; `graphs/baseline.json` | on-facility file: `nodes`, `mount`, `sky`, `cases`; graph: `power` |
+| 2.3 | `study.json` | `guideline_c` |
+| 3.1 | `graphs/baseline.json`; `environments/on_facility.json` | graph: `frame`; environment: `placement`, `attitude`, `sky` |
+| 3.2, 3.3, 5.1A | `graphs/baseline.json` | `surfaces` of each node, `mass[].size_m`, `mount.footprint`, `totals` |
+| 3.4, 8.4 | `graphs/baseline.json` | `materials` |
+| 4, 8A.3 | `graphs/baseline.json`; environment files | graph: `conductors` (parts); environment: `mount.g_w_per_k` |
+| 5.0 | `graphs/baseline.json` | `label` and `note` of each node |
+| 5.1 | `graphs/baseline.json` | `mass` of each node; `totals.mass_kg` |
+| 5.2 | `graphs/baseline.json` | `power` (watts per mode); `totals.power_w` |
+| 5.3 | `graphs/baseline.json` | `limits` of each node |
+| 6 | `study.json`; graph files | `coatings`; a design change is a new graph file |
+| 7 | none | scoping checks; the tool computes these results |
+| 8.1, 8A.2 | `study.json` | `orbit`, `flux_sets` (`hot`, `cold`) |
+| 8.2, 8A.4 | `environments/on_facility.json` | `nodes` (`facility`, `neighbours`, `station`) with `temp_c`, `finishes.pc_plate`, `mount` |
+| 8.3, 8A.1 | `study.json`; `graphs/baseline.json`; environment files | study: `coatings`; graph and environments: `finishes` (fixed finishes) |
+| 8.5 | none | superseded by section 5 |
+| 8A.5 | none | no heat pipe in the example; a conductor `switch` holds one |
+| 9 | all files | values tagged ASSUMED or OPEN; the validation report lists them (rule P1) |
+| 10, 11, 11A | none | index and change logs |

@@ -296,6 +296,30 @@ function route(B, a, b, x1, y1, x2, y2, base) {
   for (const t of [0.5, 0.4, 0.6, 0.32, 0.68, 0.25, 0.75]) { const p = qpt(q, t); if (!inBox(B, p, [], 8)) { m = p; break; } }
   return { q: q, m: m };
 }
+function textW(t) { return 6 * t.length + 2; }
+function overlapArea(r, rects) {
+  let n = 0;
+  for (const o of rects) {
+    const w = Math.min(r[0] + r[2], o[0] + o[2]) - Math.max(r[0], o[0]);
+    const v = Math.min(r[1] + r[3], o[1] + o[3]) - Math.max(r[1], o[1]);
+    if (w > 0 && v > 0) n += w * v;
+  }
+  return n;
+}
+/* Label of a link: the curve point and side with the least overlap of node boxes (badges included) and labels already placed. */
+function placeLabel(B, q, text, boxes, placed) {
+  const w = textW(text); let best = null;
+  for (const t of [0.5, 0.4, 0.6, 0.32, 0.68, 0.25, 0.75]) {
+    const p = qpt(q, t); const onNode = inBox(B, p, [], 3) ? 1e6 : 0;
+    for (const o of [[7, -5], [-7 - w, -5], [7, 13], [-7 - w, 13], [-w / 2, -30], [-w / 2, 40]]) {
+      const r = [p[0] + o[0], p[1] + o[1] - 9, w, 11];
+      const score = onNode + 10 * overlapArea(r, boxes) + overlapArea(r, placed) + 8 * Math.abs(t - 0.5) + (Math.abs(o[1]) > 20 ? 4 : 0);
+      if (!best || score < best.score) best = { score: score, at: p, x: r[0], y: p[1] + o[1], r: r };
+    }
+  }
+  placed.push(best.r);
+  return best;
+}
 function widthOf(g) { return g > 0 ? Math.max(0.7, Math.min(9, 2.0 * (Math.log10(g) + 3.3))) : 0.7; }
 function linkG(l, rad) {
   if (rad) return l.g300_w_per_k[S.coating] || 0;
@@ -330,6 +354,10 @@ function drawGraph(pg) {
   const selLink = S.sel && (S.sel.t === 'cond' || S.sel.t === 'rad') ? S.sel.id : null;
   if (selNode || selLink) svg.setAttribute('class', 'dim');
   const B = boxesOf(L);
+  const nodeRects = B.map((b) => [b[1] - 2, b[2] - 8, BW + 4, BH + 10]);
+  const placed = [];
+  const loadText = (ld) => [ld.p ? 'P ' + num(ld.p) : '', ld.q ? 'Q ' + num(ld.q) : ''].filter(Boolean).join(' ') + ' W';
+  for (const b of B) { const ld = nodeLoads(b[0]); if (ld.any) placed.push([b[1] - 6, b[2] - 19, textW(loadText(ld)), 11]); }
   let nRad = 0, nShown = 0;
   const links = r.conductors.map((c) => ['cond', c]).concat(r.radiation.map((l) => ['rad', l]));
   for (const [t, l] of links) {
@@ -349,11 +377,14 @@ function drawGraph(pg) {
     const fr = fs ? flowRow(t === 'rad' ? 'radiation' : 'conductor', l.id) : null;
     const labCls = 'lab ' + t + (on ? ' on' : '');
     if (fr) {
-      const sgn = fr[4] >= 0 ? 1 : -1;
-      add(grp, arrowHead(mx, my, sgn * (x2 - x1), sgn * (y2 - y1)));
-      add(gt, s('text', { class: 'lab flow' + (on ? ' on' : ''), x: mx + 7, y: my - 5 }, num(Math.abs(fr[4])) + ' W'));
+      const sgn = fr[4] >= 0 ? 1 : -1; const text = num(Math.abs(fr[4])) + ' W';
+      const pl = placeLabel(B, rt.q, text, nodeRects, placed);
+      add(grp, arrowHead(pl.at[0], pl.at[1], sgn * (x2 - x1), sgn * (y2 - y1)));
+      add(gt, s('text', { class: 'lab flow' + (on ? ' on' : ''), x: pl.x, y: pl.y }, text));
     } else if (t === 'cond') {
-      add(gt, s('text', { class: labCls, x: mx + 4, y: my - 4 }, num(g) + (l.switch ? ' (on)' : '')));
+      const text = num(g) + (l.switch ? ' (on)' : '');
+      const pl = placeLabel(B, rt.q, text, nodeRects, placed);
+      add(gt, s('text', { class: labCls, x: pl.x, y: pl.y }, text));
     }
     if (l.switch) {
       add(grp, [s('circle', { cx: mx, cy: my, r: 7, fill: '#fff', stroke: '#2b3a4f', 'stroke-width': 1.5 }),
@@ -390,7 +421,7 @@ function drawGraph(pg) {
     const ld = nodeLoads(n.id);
     if (ld.any) {
       add(gt, arrowHead(x - 4, y - 4, 1, 1));
-      add(gt, s('text', { class: 'lab flow', x: x - 6, y: y - 10 }, [ld.p ? 'P ' + num(ld.p) : '', ld.q ? 'Q ' + num(ld.q) : ''].filter(Boolean).join(' ') + ' W'));
+      add(gt, s('text', { class: 'lab flow', x: x - 6, y: y - 10 }, loadText(ld)));
     }
   }
   add(pg, h('div', { class: 'scroll' }, svg));

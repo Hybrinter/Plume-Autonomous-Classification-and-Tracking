@@ -12,6 +12,8 @@ FILES = [
     ROOT / "study.json",
     *(ROOT / "environments" / f"{n}.json" for n in ("on_facility", "transfer", "worksite")),
 ]
+
+
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
 def test_installed_files_are_canonical(path: Path) -> None:
     """The installed example files are already canonical."""

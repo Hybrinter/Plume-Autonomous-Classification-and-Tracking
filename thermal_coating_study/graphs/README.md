@@ -26,22 +26,23 @@ equal to `name`. `baseline.json` is the example.
 | Key | Content |
 |---|---|
 | `schema` | `"tcs-graph/1"` |
-| `name`, `description`, `frame` | text; `frame` says what the body axes mean |
+| `name`, `description`, `frame` | text, all three required; `frame` says what the body axes mean |
 | `totals` | optional: `mass_kg`, `power_w` per mode, tag. Not model input; checked against the sums |
-| `materials` | map id -> `cp_j_per_kg_k` (required), `k_w_per_m_k` (for bars), `rho_kg_per_m3` (for `size_m`), tag |
+| `materials` | required. Map id -> `cp_j_per_kg_k` (required), `k_w_per_m_k` (for bars), `rho_kg_per_m3` (for `size_m`), tag |
 | `finishes` | map id -> `absorptance`, `emittance`, tag. Fixed optics; a surface names one with `finish` |
-| `poses` | map id -> nothing (as written), or one rotation (`group`, `axis`, `pivot_m`, `angle_deg`), or `moves`: a list of such rotations |
+| `poses` | map id -> `{}` (as written), or one rotation (`group`, `axis`, `angle_deg`, optional `pivot_m`, default the origin), or `moves`: a list of such rotations |
 | `power` | list of `{"node", "w": {mode: watts}, tag}` |
-| `mount` | `{"node", "footprint": {"id": "mount_footprint", "x_m", "y_m", "z_m", tag}}` |
-| `nodes` | list of nodes |
+| `mount` | optional: `{"node", "footprint": {"id": "mount_footprint", "x_m", "y_m", "z_m", tag}}`; `footprint` is optional |
+| `nodes` | required. List of nodes |
 | `conductors` | list of conductors |
 
 ## Node
 
 `{"id", "label", "group", "view_xy": [col, row], "mass": [...], "limits": {...}, "surfaces": [...]}`
 
+- `id` is required; `label`, `group`, `view_xy`, `mass`, `limits` and `surfaces` are optional.
 - Mass item: `{"what", "material", "mass_kg"}` or `{"what", "material", "size_m": [a, b, c]}`
-  (mass = density x volume). Write one of `mass_kg` and `size_m`.
+  (mass = density x volume). Write one of `mass_kg` and `size_m`. `what` is optional.
 - `limits` (optional): any of `cold_survival_c`, `cold_operating_c`,
   `hot_operating_c`, `hot_survival_c`, `max_rate_c_per_min`, and a tag. Leave out a
   limit that does not exist. Order: cold survival <= cold operating < hot operating
@@ -62,8 +63,8 @@ Every surface emits from the side its normal points to. Four forms:
 
 Also on every surface: `id`, optional `masked_by` (ids of coplanar surfaces that are
 holes in this one), optional `finish`, and the tag. A surface with no `finish` takes
-the swept coating. `normal` and `axis` are an axis name (`"+x"` ... `"-z"`) or a
-list of 3 numbers.
+the swept coating. `normal` and `axis` are required: an axis name (`"+x"` ... `"-z"`;
+`"x"` means `"+x"`) or a list of 3 numbers.
 
 A cylinder is the curved surface only. A barrel (`"side": "out"`) without end caps
 shows its inside through the open ends, and the trace reports back hits (rule G5).
@@ -75,9 +76,11 @@ Close the ends with disc surfaces. Holes in a cylinder are not supported.
 
 - Parts are in series. A part is `{"what", "g_w_per_k"}` or a bar
   `{"what", "material", "section_m": [w, t], "length_m"}` (k A / L). `count` puts
-  identical parts in parallel. Heat flow is positive from `a` to `b`.
+  identical parts in parallel. `what` and `count` are optional. Heat flow is positive
+  from `a` to `b`.
 - Switch: `g_on_w_per_k`, `g_off_w_per_k`, `on_above_c`, `off_below_c`,
-  `sense` (`colder_end`, `a` or `b`), `q_max_w` (a number or `null`), `starts_on`, tag.
+  `sense` (`colder_end`, `a` or `b`), `q_max_w` (a number, `null` or left out for no
+  limit), `starts_on` (`true` or `false`), tag. All other switch keys are required.
 
 ## Rules for an agent that edits a graph
 

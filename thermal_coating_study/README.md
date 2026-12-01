@@ -1,70 +1,216 @@
 # Thermal Coating Study
 
-Standalone lumped-parameter thermal model used to choose the kickplate finish and other
-passive thermal measures for the payload. It imports nothing from the rest of the
-repository and is not part of the repository gates.
+`thermal.py` is a lumped-parameter thermal tool for the payload. It reads a graph file
+(the payload: nodes, masses, power, limits, surfaces, conductors), environment files (where
+the payload is: near surfaces, blocked sky regions, boundary temperatures, the mount, the
+cases) and `study.json` (coatings, orbit, flux sets, schedules, numerical settings). It
+traces view factors and visibility, builds the radiation network for each coating, solves
+steady states, repeating orbits and transients, and writes tables, charts and HTML pages.
+It does not score or rank designs.
+
+The folder is standalone. It imports nothing from the rest of the repository and is not
+part of the repository gates.
 
 ## Read first
 
-- `RESULTS.md` -- the findings, the recommended configuration and the open items.
-- `INPUTS.md` -- the single source of truth for every input. Section 8A holds the
-  checked values.
-- `research/` -- research notes; `research/reviews/` -- independent checks of those notes.
-  Read the review before trusting a number from a note.
-
-## Layout
-
-| Path | Content |
-|---|---|
-| `tcs/types.py` | Shared data types, frames, sign conventions, interface contract |
-| `tcs/finishes.py` | Surface finish property bands |
-| `tcs/env.py` | Orbit, eclipse and per-face environmental flux |
-| `tcs/radiation.py` | View factors and Gebhart exchange factors |
-| `tcs/network.py` | Network assembly and heat-flow helpers |
-| `tcs/solve.py` | Steady-state, transient and cyclic solvers |
-| `tcs/payload.py` | Builds the payload network from a design configuration |
-| `tcs/boundaries.py` | On-facility and off-facility boundary models |
-| `tcs/studies.py` | Case matrix and sweeps (studies S1 to S5) |
-| `tcs/design_search.py` | Design search over the passive levers (S6) |
-| `tcs/duty_cycle.py` | Duty-cycle transients, cold-case power, power-on (S7) |
-| `tcs/plots.py` | Figures |
-| `run_study.py` | Entry point |
-| `tests/` | Tests, one file per module |
-| `results/tables/` | Generated tables; its README defines every column |
-| `results/figures/` | Generated figures; its README describes each one |
-| `results/summary.json` | Headline numbers of every study |
+- `INPUTS.md`: the record of every input that was stated or researched. Section 12 says
+  which file and key now holds each value.
+- `graphs/README.md`: the graph file format and the rules for an agent that edits a graph.
+- `environments/README.md`: the environment file format.
+- `design/DESIGN.md`: the specification of this tool.
+- `research/`: research notes; `research/reviews/` holds independent checks of them.
+- `archive/2026-11_v1_study/`: the results of the first study. The code that made them is
+  gone; see the README there.
 
 ## Commands
 
-Run all commands from the repository root.
+Run every command from the repository root. In PowerShell, write the same commands on
+one line.
 
-```powershell
+| Command | Does | Writes |
+|---|---|---|
+| `check` | load, validate, trace (cached), resolve | `validation.md`, `view.html`, `<environment>/resolved/`; exit code 1 on an ERROR |
+| `run` | `check`, then the cases, tables, state files, charts, heat-flow pages | the run folder |
+| `plot` | redraw the charts from the tables of a run; it does not solve | `charts/` |
+| `heatflow` | solve one point and write its heat-flow page | one page, one flow table, one state file |
+| `diff` | compare two graphs: records, resolved graphs, then `summary.csv` if both have run | terminal and `runs/<b>/diff_against_<a>.md` |
+| `fmt` | rewrite graph, environment or study files in the canonical layout; `--check` only reports | the files |
+
+One example each:
+
+```
+uv run python thermal_coating_study/thermal.py check thermal_coating_study/graphs/baseline.json
+uv run python thermal_coating_study/thermal.py run thermal_coating_study/graphs/baseline.json
+uv run python thermal_coating_study/thermal.py plot thermal_coating_study/runs/baseline
+uv run python thermal_coating_study/thermal.py heatflow thermal_coating_study/graphs/baseline.json --env on_facility --life eol --case hot --beta 30 --coating az93
+uv run python thermal_coating_study/thermal.py diff thermal_coating_study/graphs/baseline.json thermal_coating_study/graphs/other.json
+uv run python thermal_coating_study/thermal.py fmt thermal_coating_study/graphs/other.json --check
+```
+
+Options of `check`, `run`, `heatflow` and `diff`: `--study FILE` (default `study.json` of
+this folder), `--out DIR` (default `runs/` of this folder), `--workers N` (default: the
+number of CPUs), `--no-cache` (do not read or write the geometry cache). `check` and `run`
+also take `--env`. `plot` takes `--all-nodes` (one chart panel for every node).
+
+Options of `run` and where each writes (`<name>` is the `name` of the graph):
+
+| Option | Effect | Writes to |
+|---|---|---|
+| (none) | every environment in `environments/`, both coating lives, every case | `runs/<name>/` |
+| `--env a,b` | only these environments | replaces only `runs/<name>/<environment>/` of each |
+| `--life bol` or `eol` | only this coating life (default both) | replaces only `runs/<name>/<environment>/<life>/` |
+| `--quick` | 20,000 rays per surface, 500 visibility directions, the first, middle and last value of each `beta_deg` and `duty` list | `runs/<name>__quick/` |
+| `--steady` | steady states only | `runs/<name>__steady/` |
+| `--only a,b` | these cases and every case they depend on through `at` | `runs/<name>__partial/` |
+
+`--quick`, `--steady` and `--only` never replace a full run. When more than one is given,
+`--only` sets the folder name, then `--steady`, then `--quick`.
+
+`heatflow` options: `--env` (one environment), `--life` (`bol` or `eol`), `--case` (a
+`steady_sweep` or `cyclic_sweep` case), `--beta`, `--coating` (default: every coating),
+`--duty` (needed when the case sweeps duty), `--attitude` (an orientation 0 to 23, free
+environments only). It writes into `runs/<name>/<environment>/<life>/`:
+`heatflow/<case>__<point>.html`, `tables/flows_<case>__<point>.csv` and
+`states/<case>__<point>.json`.
+
+Gates of this folder:
+
+```
+uv run ruff check thermal_coating_study/tcs thermal_coating_study/tests thermal_coating_study/thermal.py
+uv run ruff format --check thermal_coating_study/tcs thermal_coating_study/tests thermal_coating_study/thermal.py
+uv run mypy thermal_coating_study/tcs thermal_coating_study/thermal.py
 uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q
 ```
 
-```powershell
-uv run ruff check thermal_coating_study/tcs thermal_coating_study/tests
+## Run times
+
+Measured on 4 cores with the example (`graphs/baseline.json`, three environments, four
+coatings):
+
+| Command | Geometry not cached | Geometry cached |
+|---|---|---|
+| `check` | 42 s | 2 s |
+| `run` (both coating lives) | about 145 s | about 100 s |
+| `run --steady` | - | 60 s |
+
+The geometry cache is `.cache/geometry_<key>.npz`. Its key is the placed geometry, the ray
+count, the seed, the visibility settings and the version of the trace code. Masses,
+conductors, power, limits, coatings, finishes, boundary temperatures and sky regions are
+not in the key, so an edit of these reuses the cache.
+
+## Layout
+
+```
+thermal_coating_study/
+  thermal.py          entry script
+  study.json          coatings, orbit, flux sets, schedules, numerics
+  graphs/             payload graph files (baseline.json is the example)
+  environments/       on_facility.json, transfer.json, worksite.json
+  tcs/                the code
+    types.py orbit.py env.py radiation.py network.py solve.py   physics core
+    inputs/           file schemas, loader, fmt, validation of the inputs
+    geometry/         shapes, placement, ray trace, visibility map, sky regions, rules G
+    resolve/          resolved graph, radiation exchange, diff
+    cases/            loads, network assembly, the three case kinds, run and heatflow
+    report/           tables, charts, view.html, heat-flow pages, validation.md
+    cli.py            the six commands
+  tests/              one test file per module, test_example.py runs the example
+  design/             the specification
+  research/           research notes
+  archive/            results of the first study
+  runs/  .cache/      generated, not in git
 ```
 
-```powershell
-uv run mypy thermal_coating_study/tcs
+Output of `run`:
+
+```
+runs/<name>/
+  run.json                    hashes of every input, tool version, times, findings, cases
+  input/                      exact copies of the graph, study and environment files
+  validation.md               every finding, the coating table, the provenance tables
+  view.html                   geometry, graph and validation views (one file, no network)
+  summary.csv                 per environment, life, case, coating and node
+  <environment>/
+    resolved/<pose>.json      resolved graph; <pose>.view_factors.csv
+    <life>/                   bol or eol
+      tables/<case>.csv
+      tables/<case>__<point>_history.csv
+      tables/flows_<case>__<point>.csv
+      states/<case>__<point>.json
+      charts/*.png
+      heatflow/*.html
 ```
 
-The scripts under `research/scoping/` are throwaway references and are not linted. Modules
-inside `tcs` import each other with relative imports (`from .types import ...`).
+A run writes a temporary folder and then swaps it in. If a file of the old run is locked
+(for example a CSV open in a spreadsheet), the swap stops and the old run stays as it was.
 
-```powershell
-uv run python thermal_coating_study/run_study.py all
-```
+## How to make a design change
 
-The full run takes about 65 minutes on 16 workers. Subcommands run one study each:
-`screen`, `matrix`, `maps`, `offfacility`, `transients`, `search`, `duty`, `plots`.
-`plots` rebuilds every figure from the tables in under two minutes.
+1. Copy the parent graph: `graphs/baseline.json` to `graphs/<new name>.json`. Set `name`
+   to the new file name without `.json` and change `description`.
+2. Edit the copy. Do not edit `study.json` or an environment file for a design change.
+   Give every new or changed value a `tag` and a `src` or `note`.
+3. `fmt` the file, then `check` it. Fix every ERROR. Look at `runs/<new name>/view.html`.
+4. `run` it (or `run --steady` for a first look).
+5. `diff` the parent and the copy:
+   `thermal.py diff graphs/baseline.json graphs/<new name>.json`.
 
-## Conventions
+`graphs/README.md` has the full rules and a table of common edits.
 
-- SI units. Kelvin inside the model, deg C in reports.
-- ASCII only. Full type annotations. Docstrings on every function and class.
-- Frames and sign conventions are defined in the `tcs/types.py` module docstring.
-- No margins are applied. Uncertainty is shown as cold-biased, nominal and hot-biased
-  corners.
+## Known limits
+
+Physics:
+
+- Surfaces are diffuse and gray in two bands (solar and infrared). Silver Teflon is about
+  90 percent specular; the tool treats it as diffuse. There is no specular reflection.
+- Each node has one temperature.
+- The Earth is a diffuse sphere. The Earth model of the kept core uses a radius of
+  6378.14 km; Earth infrared and albedo come from a sphere 30 km higher. The umbra is a
+  cylinder of the Earth radius; there is no penumbra.
+- Shadow edges are resolved to about 4 deg (the spacing of the 2000 visibility
+  directions). The Sun and Earth directions use the nearest map direction.
+- Objects farther than about 1 m are treated as directions (view error 0.05 at 1 m,
+  0.013 at 4 m). A near surface farther than 5 m gives a warning (rule K4).
+- Near surfaces of an environment only receive. They do not exchange heat with each
+  other. A near surface that another near surface blocks therefore counts that view as
+  escaped. For this reason rule G7 is applied to payload surfaces only.
+- Cylinders are the curved surface only, without end caps and without holes. A cylinder
+  uses 12 flux facets around its axis; its Sun load is within about -2.3 to +1.2 percent
+  of the exact value. Close an open barrel with disc surfaces, or the trace reports back
+  hits (rule G5).
+- Shapes are rectangles, discs and cylinders. Holes are written in the file (`masked_by`);
+  there is no automatic contact detection. Rules G3 and G5 find most mistakes.
+
+Sky regions:
+
+- A sky region is black, has the temperature of its node, does not change during an orbit
+  and reflects no sunlight. Sunlight reflected by the station is not modelled.
+- A sky region hides the Earth behind it. In the example, the 60 deg starboard cone of
+  `on_facility.json` reaches below the Earth's limb and removes part of the Earth view of
+  the starboard and nadir faces.
+- The sky regions of the example are placeholders until the polar plots are read.
+
+Inputs of the example:
+
+- The station temperatures, the tray, the facility layout and every attachment
+  conductance (the mount and the tray bolts) in the example environment files are
+  assumptions. They are tagged ASSUMED; `validation.md` lists them, and those that wait
+  for Aegis in a table of their own.
+- The carrier and the facility are boundary temperatures. The schema allows a floating
+  carrier (a `diffusion` node and a conductor) when the values are known.
+
+Left out on purpose:
+
+- Coating states other than beginning and end of life (`bol`, `eol`); uncertainty bands
+  and corners.
+- Design search, sensitivity studies, lever sweeps, decision matrices, scores and
+  verdicts.
+- Regression against the numbers of the first study.
+- A station geometry model, a transfer path, waypoints and an automatic mission timeline.
+  Cases are chained through state files.
+- A viewer for sky regions or polar plots.
+- Random orientations; more than one imaging window per orbit.
+- Steady states with the loads frozen at one orbit position. A steady state uses the
+  orbit-mean loads and the orbit-mean power of the schedule.
+- A web server, JavaScript libraries and time-stamped run folders.
+- Changes to the solver (`tcs/network.py`, `tcs/solve.py`).

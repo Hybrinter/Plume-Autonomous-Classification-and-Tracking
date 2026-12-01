@@ -273,7 +273,8 @@ def test_sun_directions_match_face_fluxes() -> None:
     assert np.array_equal(t_s, ref.t_s) and period == ref.period_s
     assert np.array_equal(sunlit, ref.sunlit)
     np.testing.assert_allclose(np.linalg.norm(sun, axis=1), 1.0, rtol=1e-14)
-    direct = np.clip(sun @ FACES.T, 0.0, None) * sunlit[:, None]
+    lit = env.sunlit_fraction(30.0, H, 72)
+    direct = np.clip(sun @ FACES.T, 0.0, None) * lit[:, None]
     np.testing.assert_allclose(direct, ref.solar_w_per_m2, rtol=1e-14, atol=0.0)
 
 
@@ -341,10 +342,13 @@ def test_sun_vector_and_eclipse_from_inertial_orbit() -> None:
     n_steps = 48
     for beta_deg in (60.0, 20.0, -35.0):
         fh = env.face_fluxes(FACES, OrbitCase(beta_deg, H, UNIT), n_steps)
+        part = env.sunlit_fraction(beta_deg, H, n_steps)
         for k in range(n_steps):
             sun, lit = _sun_lvlh_inertial(2.0 * math.pi * k / n_steps, math.radians(beta_deg))
             assert bool(fh.sunlit[k]) == lit
-            expected = np.clip(FACES @ sun, 0.0, None) * float(lit)
+            if part[k] in (0.0, 1.0):
+                assert part[k] == float(lit)
+            expected = np.clip(FACES @ sun, 0.0, None) * float(part[k])
             np.testing.assert_allclose(fh.solar_w_per_m2[k], expected, atol=1e-12)
 
 
@@ -355,7 +359,9 @@ def test_positive_beta_lights_minus_y_and_time_zero_is_noon() -> None:
     assert fh.solar_w_per_m2[0, ZENITH] == pytest.approx(math.cos(math.radians(50.0)))
     assert fh.solar_w_per_m2[0, MINUS_Y] == pytest.approx(math.sin(math.radians(50.0)))
     assert float(fh.solar_w_per_m2[:, PLUS_Y].max()) == 0.0
-    assert fh.solar_w_per_m2[1, WAKE] == pytest.approx(math.cos(math.radians(50.0)))
+    part = float(env.sunlit_fraction(50.0, H, 4)[1])
+    assert bool(fh.sunlit[1]) and 0.5 < part < 1.0
+    assert fh.solar_w_per_m2[1, WAKE] == pytest.approx(math.cos(math.radians(50.0)) * part)
     assert fh.solar_w_per_m2[1, RAM] == 0.0
 
 
@@ -436,3 +442,70 @@ def test_eclipse_edge_sampling_error_is_at_most_one_step() -> None:
             worst_rel = max(worst_rel, abs(float(fh.solar_w_per_m2.mean()) / exact - 1.0))
         assert worst_s <= period / n_steps * 1.001
         assert worst_rel < rel_tol
+
+
+SUNLIT_BETAS: tuple[float, ...] = (0.0, 30.0, 45.0, 60.0, 69.0, 75.0, -45.0)
+
+
+def test_sunlit_fraction_mean_range_and_edges() -> None:
+    """The fraction averages to 1 - eclipse fraction and is 0 or 1 away from the edges."""
+    for beta in SUNLIT_BETAS:
+        for n in (7, 360, 361, 1000):
+            lit = env.sunlit_fraction(beta, H, n)
+            assert lit.shape == (n,)
+            assert abs(float(lit.mean()) - (1.0 - env.eclipse_fraction(beta, H))) <= 1e-12
+            assert float(lit.min()) >= 0.0 and float(lit.max()) <= 1.0
+            assert int(np.count_nonzero((lit != 0.0) & (lit != 1.0))) <= 4
+
+
+def test_sunlit_fraction_no_eclipse_is_all_ones() -> None:
+    """Above the full-sun beta every sample is wholly sunlit."""
+    assert np.array_equal(env.sunlit_fraction(75.0, H, 360), np.ones(360))
+
+
+def test_sunlit_fraction_agrees_with_flag_away_from_edges() -> None:
+    """Where the fraction is exactly 0 or 1 it equals the boolean sunlit flag."""
+    for beta in SUNLIT_BETAS:
+        for n in (7, 360, 361, 1000):
+            lit = env.sunlit_fraction(beta, H, n)
+            sunlit = env.sun_directions(beta, H, n)[3]
+            whole = (lit == 0.0) | (lit == 1.0)
+            assert np.array_equal(lit[whole] == 1.0, sunlit[whole])
+
+
+def test_sunlit_fraction_against_fine_flag() -> None:
+    """Each interval fraction matches the flag sampled finely inside that interval."""
+    n, sub = 36, 2000
+    lit = env.sunlit_fraction(30.0, H, n)
+    fine = env.sun_directions(30.0, H, n * sub)[3].astype(np.float64)
+    fine = np.roll(fine, sub // 2).reshape(n, sub).mean(axis=1)
+    np.testing.assert_allclose(lit, fine, atol=1.0 / sub)
+
+
+def _direct_mean(normals: FloatArray, beta_deg: float, n_steps: int) -> FloatArray:
+    """Return the orbit-mean unit direct solar from the Sun grid and the sunlit fraction."""
+    sun = env.sun_directions(beta_deg, H, n_steps)[2]
+    lit = env.sunlit_fraction(beta_deg, H, n_steps)
+    out: FloatArray = np.mean(np.clip(sun @ normals.T, 0.0, None) * lit[:, None], axis=0)
+    return out
+
+
+def test_direct_solar_mean_converges_with_edge_weighting() -> None:
+    """Orbit-mean direct solar of face_fluxes at 360 steps is close to 23040 steps.
+
+    The -y face has a constant cosine, so only the eclipse edge contributes and the
+    match is exact to rounding. On faces whose Sun cosine crosses zero in sunlight the
+    sampled kink of max(0, n . s) leaves a second-order residual of about (pi / n)^2 / 3
+    (2.5e-5 relative at n = 360); the eclipse-edge sample adds a second-order term too.
+    """
+    s3 = 1.0 / math.sqrt(3.0)
+    normals = np.array(
+        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [-s3, s3, -s3]]
+    )  # np.ndarray[float64, (5, 3)]
+    for beta in (0.0, 30.0, 45.0):
+        coarse = env.face_fluxes(normals, OrbitCase(beta, H, UNIT), 360, False)
+        a = coarse.solar_w_per_m2.mean(axis=0)
+        b = _direct_mean(normals, beta, 23040)
+        assert a[0] == pytest.approx(b[0], rel=1e-12, abs=1e-15)
+        np.testing.assert_allclose(a, b, rtol=2e-4, atol=0.0)
+        np.testing.assert_allclose(a, b, rtol=0.0, atol=1e-5)

@@ -59,9 +59,8 @@ HEAD: tuple[str, ...] = (
     "emittance", "min_temp_c", "solar_w_per_m2", "albedo", "olr_w_per_m2", "altitude_m",
     "albedo_sza_correction", "min", "max", "cold_survival_c", "cold_operating_c",
     "hot_operating_c", "hot_survival_c", "max_rate_c_per_min", "rays_per_surface", "ray_seed",
-    "max_back_hit", "visibility_directions", "visibility_points_per_surface",
-    "flux_steps_per_orbit", "cyclic_dt_s", "cyclic_tol_k", "cyclic_max_orbits",
-    "transient_dt_s", "steady_tol_k", "switch",
+    "max_back_hit", "visibility_directions", "flux_steps_per_orbit", "cyclic_dt_s",
+    "cyclic_tol_k", "cyclic_max_orbits", "transient_dt_s", "switch",
 )  # fmt: skip
 TAIL: tuple[str, ...] = ("tag", "src", "note", "mass", "limits", "surfaces", "parts")
 EXPANDED: frozenset[str] = frozenset({"mass", "surfaces", "parts"})

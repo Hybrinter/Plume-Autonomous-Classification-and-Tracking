@@ -12,6 +12,11 @@ Non-obvious points:
 - The Earth is a diffuse gray sphere of radius R_E + 30 km for Earth IR and albedo (the TM
   "top of atmosphere" level). The umbra is a cylinder of the solid-Earth radius R_E.
   Penumbra is ignored.
+- ``sun_directions`` gives the boolean umbra flag at each sample; ``sunlit_fraction`` gives
+  the part of each sample interval ``[u_k - pi/n, u_k + pi/n]`` outside the umbra arc
+  ``pi +- pi eclipse_fraction`` in closed form. Direct solar uses the fraction, so the
+  eclipse edge of an edge sample is weighted by its sunlit part, not rounded to a sample;
+  the plain mean of the fractions is exactly ``1 - eclipse_fraction``.
 - Earth IR uses the closed-form plate-to-sphere view factor ``earth_view_factor``.
 
 Every function is pure: no I/O, no global mutable state; random rotations use a local
@@ -205,7 +210,10 @@ def sun_directions(
     Outputs: tuple of t_s (FloatArray, (T,)), from orbit noon, ``k P / n_steps``;
         period_s (float); sun (FloatArray, (T, 3)), unit Sun vector in LVLH;
         sunlit (BoolArray, (T,)), outside the cylindrical umbra of radius R_E.
-    Notes: exactly the grid, Sun vector and umbra test ``face_fluxes`` uses.
+    Notes: exactly the grid and Sun vector ``face_fluxes`` uses. The boolean umbra test
+    (eclipse where ``cos(beta) cos(u) < 0`` and the distance from the Sun line through the
+    Earth centre is below R_E) is the flag of ``FluxHistory.sunlit``; the direct solar of
+    ``face_fluxes`` is weighted by ``sunlit_fraction`` instead.
     """
     if n_steps < 1:
         raise ValueError("n_steps must be >= 1")
@@ -218,3 +226,44 @@ def sun_directions(
     perp = (R_EARTH_M + altitude_m) * np.sqrt(np.clip(1.0 - cos_sub**2, 0.0, None))
     sunlit = ~((cos_sub < 0.0) & (perp < R_EARTH_M))  # np.ndarray[bool, (T,)]
     return t_s, period, sun, sunlit
+
+
+def sunlit_fraction(beta_deg: float, altitude_m: float, n_steps: int) -> FloatArray:
+    """Return the fraction of each sample interval that lies outside the cylindrical umbra.
+
+    Inputs: beta_deg (float), beta angle in deg; altitude_m (float), m; n_steps (int), >= 1.
+    Outputs: FloatArray (T,), values in [0, 1], on the grid of ``sun_directions``.
+    Notes:
+        Sample k at orbit angle ``u_k = 2 pi k / n`` stands for the interval
+        ``[u_k - pi/n, u_k + pi/n]`` (loads are interpolated linearly and periodically, so the
+        orbit mean is the plain sample mean). The umbra is the arc ``[pi - a, pi + a]`` with
+        ``a = pi eclipse_fraction``; this is the set where the boolean test of
+        ``sun_directions`` holds, since ``cos(beta)^2 cos(u)^2 > h (h + 2 R) / (R + h)^2``
+        with ``cos u < 0`` is ``|u - pi| < acos(sqrt(h (h + 2 R)) / ((R + h) cos beta))``.
+        The value is ``1 - overlap / (2 pi / n)``, the overlap summed over the arc and its
+        copies shifted by +-2 pi (the interval of sample 0 wraps through 0). An interval
+        wholly inside the arc gives exactly 0 and one without overlap exactly 1, so only
+        the samples whose interval holds an arc end differ from the boolean flag. The
+        intervals tile the orbit, so the mean is ``1 - eclipse_fraction`` to rounding. No
+        eclipse gives all ones.
+    """
+    if n_steps < 1:
+        raise ValueError("n_steps must be >= 1")
+    out = np.ones(n_steps, dtype=np.float64)  # np.ndarray[float64, (T,)]
+    half = math.pi * eclipse_fraction(beta_deg, altitude_m)
+    if half <= 0.0:
+        return out
+    width = 2.0 * math.pi / n_steps
+    u = np.arange(n_steps, dtype=np.float64) * width  # np.ndarray[float64, (T,)]
+    lo = u - 0.5 * width  # np.ndarray[float64, (T,)]
+    hi = u + 0.5 * width  # np.ndarray[float64, (T,)]
+    overlap = np.zeros(n_steps, dtype=np.float64)  # np.ndarray[float64, (T,)]
+    inside = np.zeros(n_steps, dtype=np.bool_)  # np.ndarray[bool, (T,)]
+    for shift in (-2.0 * math.pi, 0.0, 2.0 * math.pi):
+        arc_lo = math.pi - half + shift
+        arc_hi = math.pi + half + shift
+        overlap += np.clip(np.minimum(hi, arc_hi) - np.maximum(lo, arc_lo), 0.0, None)
+        inside |= (lo >= arc_lo) & (hi <= arc_hi)
+    out = np.clip(1.0 - overlap / width, 0.0, 1.0)
+    out[inside] = 0.0
+    return out

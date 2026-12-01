@@ -38,6 +38,7 @@ tcs.orbit (re-exported by tcs.env)
     axis_aligned_rotations() -> FloatArray                       # (24, 3, 3)
     random_rotations(n: int, seed: int) -> FloatArray            # (n, 3, 3)
     sun_directions(beta_deg, altitude_m, n_steps) -> (t_s, period_s, sun, sunlit)
+    sunlit_fraction(beta_deg, altitude_m, n_steps) -> FloatArray # (T,), weight of direct solar
 tcs.env
     face_fluxes(normals_lvlh: FloatArray, orbit: OrbitCase, n_steps: int) -> FluxHistory
     earth_cap(altitude_m), earth_cap_samples(altitude_m, n_sub)
@@ -148,7 +149,9 @@ class FluxHistory:
     Inputs:
         t_s: time from orbit noon, uniform grid over one period, endpoint excluded.
         period_s (float): orbit period.
-        sunlit: True where the spacecraft is outside the Earth's shadow.
+        sunlit: True where the spacecraft is outside the Earth's shadow at the sample time
+            (a flag only; the direct solar of an edge sample is weighted by the sunlit
+            fraction of its interval, ``sunlit_fraction``).
         solar_w_per_m2, albedo_w_per_m2, earth_ir_w_per_m2: INCIDENT flux per face. The
             caller multiplies by absorptance or emittance and by area.
     Notes: array shapes are given at each field. Faces are in the order of the normals

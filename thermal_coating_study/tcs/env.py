@@ -9,6 +9,10 @@ geometry (period, eclipse, Earth view factor, Sun direction, attitudes) lives in
 Non-obvious points:
 - Frames and the Earth model are those of ``tcs.orbit``: LVLH +x ram, +z nadir; Earth IR
   and albedo come from a diffuse gray sphere of radius R_E + 30 km; umbra of radius R_E.
+- Direct solar of each sample is weighted by ``sunlit_fraction``, the part of its interval
+  outside the umbra: the direct solar of an eclipse-edge sample is weighted by the sunlit
+  fraction of its interval, so the orbit-mean direct solar has no first-order error in
+  ``1 / n_steps`` from the edge. ``FluxHistory.sunlit`` stays the boolean flag at the sample.
 - Earth IR is the closed-form plate-to-sphere view factor times the outgoing longwave flux.
 - Albedo is the Lambertian sum over a surface grid of the visible cap. Each grid weight is
   the differential view factor, rescaled per face so that the weights sum exactly to the
@@ -40,6 +44,7 @@ from .orbit import (
     orbit_period_s,
     random_rotations,
     sun_directions,
+    sunlit_fraction,
 )
 from .types import FloatArray, FluxHistory, OrbitCase
 
@@ -60,6 +65,7 @@ __all__ = [
     "orbit_period_s",
     "random_rotations",
     "sun_directions",
+    "sunlit_fraction",
 ]
 
 SZA_COEFFS: tuple[float, float, float, float] = (1.3798e-3, -2.1793e-5, 6.0372e-8, 4.9115e-9)
@@ -192,8 +198,10 @@ def face_fluxes(
     Outputs: FluxHistory with t_s = k P / n_steps (k = 0 .. n_steps - 1, orbit noon at 0)
         and (T, F) incident flux arrays in W/m^2.
     Notes:
-        Direct solar is ``S max(0, n . s) sun_weight`` outside the cylindrical umbra of
-        radius R_E. Earth IR is ``OLR * earth_view_factor`` (constant over the orbit),
+        Direct solar is ``S max(0, n . s) sun_weight f_k`` with ``f_k`` the
+        ``sunlit_fraction`` of sample k (the part of ``[u_k - pi/n, u_k + pi/n]`` outside
+        the cylindrical umbra of radius R_E); an eclipse-edge sample is weighted by its
+        sunlit part. Earth IR is ``OLR * earth_view_factor`` (constant over the orbit),
         times ``sum_i w_i e_i / sum_i w_i`` when ``earth_weight`` e is given. Albedo is
         ``S a(u) sum_i w_i e_i max(0, n_i . s)`` over the visible-cap grid, where w_i are
         the differential view factors rescaled so that their sum equals the closed-form
@@ -213,10 +221,11 @@ def face_fluxes(
     altitude = orbit.altitude_m
     beta = math.radians(orbit.beta_deg)
     t_s, period, sun, sunlit = sun_directions(orbit.beta_deg, altitude, n_steps)
+    lit = sunlit_fraction(orbit.beta_deg, altitude, n_steps)  # np.ndarray[float64, (T,)]
     u = 2.0 * math.pi * t_s / period  # np.ndarray[float64, (T,)]
     cos_sub = math.cos(beta) * np.cos(u)  # np.ndarray[float64, (T,)]
 
-    solar = env.solar_w_per_m2 * np.clip(sun @ unit_n.T, 0.0, None) * sunlit[:, None]
+    solar = env.solar_w_per_m2 * np.clip(sun @ unit_n.T, 0.0, None) * lit[:, None]
     if sun_weight is not None:
         solar = solar * np.asarray(sun_weight, dtype=np.float64).reshape(solar.shape)
 

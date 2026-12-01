@@ -114,22 +114,22 @@ class Schedule:
 class Numerics:
     """Numerical settings.
 
-    Inputs: rays_per_surface, ray_seed, visibility_directions,
-        visibility_points_per_surface, flux_steps_per_orbit, cyclic_max_orbits (int);
-        max_back_hit, cyclic_dt_s, cyclic_tol_k, transient_dt_s, steady_tol_k (float).
+    Inputs: rays_per_surface, ray_seed, visibility_directions, flux_steps_per_orbit,
+        cyclic_max_orbits (int); max_back_hit, cyclic_dt_s, cyclic_tol_k, transient_dt_s
+        (float).
+    Notes: the number of visibility sample points per surface is fixed in the code (36);
+    the steady solve uses the fixed tolerances of ``tcs/solve.py``. Neither is a setting.
     """
 
     rays_per_surface: int
     ray_seed: int
     max_back_hit: float
     visibility_directions: int
-    visibility_points_per_surface: int
     flux_steps_per_orbit: int
     cyclic_dt_s: float
     cyclic_tol_k: float
     cyclic_max_orbits: int
     transient_dt_s: float
-    steady_tol_k: float
 
 
 @dataclass(slots=True, frozen=True)

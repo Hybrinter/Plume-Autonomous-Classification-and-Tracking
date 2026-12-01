@@ -85,15 +85,49 @@ uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q
 ## Run times
 
 Measured on an idle 4-core machine with the example (`graphs/baseline.json`, three
-environments, four coatings, both coating lives, orbit time step 15 s). "Not cached" is
-`--no-cache`.
+environments, four coatings, both coating lives) and the settings of `study.json`
+(800,000 rays per surface, 8000 visibility directions, 1440 flux samples per orbit, orbit
+time step 5 s, repeat tolerance 0.001 K).
 
-| Command | Geometry not cached | Geometry cached |
-|---|---|---|
-| `check` | 42 s | 2 s |
-| `run` | 177 s | 132 s |
-| `run --steady` | 74 s | 31 s |
-| `run --quick` | 79 s | 71 s |
+| Command | Geometry cached |
+|---|---|
+| `check` | 3 s |
+| `run` | 488 s |
+| `run --steady` | 45 s |
+| `run --quick` | 218 s |
+
+The trace of the three environments takes about 184 s more when the geometry is not cached
+(`check --no-cache`: 186 s). `--quick` has its own geometry (20,000 rays, 500 directions,
+traced in about 10 s) and solves fewer points with the same solver settings. The run
+folder of a full run is about 310 MB; most of it is the history tables.
+
+## Numerical accuracy
+
+`numerics` in `study.json` sets the accuracy. Each line is the largest and the root mean
+square change of a steady node temperature of the example (39,296 values) when one setting
+is refined, and the last two lines the same for the repeating orbits of `on_facility`.
+
+| Setting | Value | Compared with | Largest | RMS |
+|---|---|---|---|---|
+| `visibility_directions` | 8000 | 32,000 | 0.24 K | 0.05 K |
+| `flux_steps_per_orbit` | 1440 | 5760 | 0.06 K | 0.01 K |
+| `rays_per_surface` | 200,000 | 800,000 | 0.13 K | 0.03 K |
+| `ray_seed` | another seed at 200,000 rays | | 0.07 K | 0.01 K |
+| `cyclic_dt_s` | 5 s | 1 s | 0.008 K | |
+| `cyclic_tol_k` | 0.02 K | 0.0001 K | 0.03 K | |
+
+With 2000 directions the largest change was 1.1 K, with 360 flux samples 0.29 K, with a
+15 s step 0.04 K. The change from 16,000 to 32,000 directions is still 0.23 K, so more
+directions do not help; the 36 visibility sample points per surface (fixed in the code)
+are the likely limit. These are errors of the numerical method only. The assumed inputs
+(station temperatures, attachment conductances, sky regions) move the temperatures by far
+more.
+
+The steady solve is a Newton iteration on the node energy balance; it stops at a residual
+of 1e-6 W. The `energy_imbalance` column of the tables is at most 3e-7 for a steady state.
+For a repeating orbit and a transient it measures the time-step error of the integration:
+at most 7e-5 with the settings above (3e-4 at a 15 s step). A value near 1e-6 needs a
+step of 1 s and a run about four times as long. Rule E1 gives an ERROR above 1e-3.
 
 The geometry cache is `.cache/geometry_<key>.npz`. Its key is the placed geometry, the ray
 count, the seed, the visibility settings and the version of the trace code. Masses,
@@ -165,18 +199,22 @@ absorptance 0 and emittance 0.
 
 Physics:
 
-- Sun and Earth loads are sampled at 360 steps per orbit, so the eclipse edge is resolved
-  to one step.
-- Shaded Sun loads agree with an exact per-ray reference within about 2 percent of the
-  surface load at the settings of the example.
+- Sun and Earth loads are sampled at 1440 steps per orbit. The direct solar of a sample at
+  the eclipse edge is weighted by the sunlit fraction of its interval, so the orbit-mean
+  direct solar load does not depend on where the edge falls between two samples.
+- Shaded Sun loads agree with an exact per-ray reference within 0.5 W per surface at the
+  settings of the example (worst case 0.45 W on a face with a clear load of 28.7 W). The
+  sum over the flat payload surfaces is within 3.3 percent at beta 0 and 1.0 percent at
+  beta 75.
 - Surfaces are diffuse and gray in two bands (solar and infrared). Silver Teflon is about
   90 percent specular; the tool treats it as diffuse. There is no specular reflection.
 - Each node has one temperature.
 - The Earth is a diffuse sphere. The Earth model of the kept core uses a radius of
   6378.14 km; Earth infrared and albedo come from a sphere 30 km higher. The umbra is a
   cylinder of the Earth radius; there is no penumbra.
-- Shadow edges are resolved to about 4 deg (the spacing of the 2000 visibility
-  directions). The Sun and Earth directions use the nearest map direction.
+- Shadow edges are resolved to about 2 deg (the spacing of the 8000 visibility
+  directions) and to 36 sample points per surface. The Sun and Earth directions use the
+  nearest map direction.
 - Objects farther than about 1 m are treated as directions (view error 0.05 at 1 m,
   0.013 at 4 m). A near surface farther than 5 m gives a warning (rule K4).
 - Near surfaces of an environment only receive. They do not exchange heat with each

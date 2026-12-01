@@ -81,13 +81,11 @@ def validate_study(study: Study) -> list[Finding]:
             ("rays_per_surface", n.rays_per_surface),
             ("max_back_hit", n.max_back_hit),
             ("visibility_directions", n.visibility_directions),
-            ("visibility_points_per_surface", n.visibility_points_per_surface),
             ("flux_steps_per_orbit", n.flux_steps_per_orbit),
             ("cyclic_dt_s", n.cyclic_dt_s),
             ("cyclic_tol_k", n.cyclic_tol_k),
             ("cyclic_max_orbits", n.cyclic_max_orbits),
             ("transient_dt_s", n.transient_dt_s),
-            ("steady_tol_k", n.steady_tol_k),
         ],
     )
     if n.ray_seed < 0:

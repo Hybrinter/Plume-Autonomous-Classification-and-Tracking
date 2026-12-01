@@ -191,7 +191,15 @@ def build_model(spec: PayloadSpec) -> PayloadModel:
         if key == spec.radiator_face:
             if spec.radiator_area_m2 > area + 1.0e-12:
                 raise ValueError("radiator area exceeds its face area")
-            faces.append(Face(key + " radiator", spec.radiator_area_m2, normal, spec.radiator_coating, None))
+            faces.append(
+                Face(
+                    key + " radiator",
+                    spec.radiator_area_m2,
+                    normal,
+                    spec.radiator_coating,
+                    None,
+                )
+            )
             area -= spec.radiator_area_m2
         if area > 1.0e-12:
             faces.append(Face(key, area, normal, spec.bare_coating, spec.mli_e_star))

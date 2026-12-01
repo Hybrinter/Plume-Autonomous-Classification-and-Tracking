@@ -39,8 +39,8 @@ from analysis.studies.iss_thermal_extremes.coatings import (
     Z93P,
     Coating,
 )
-from analysis.studies.iss_thermal_extremes.figures import plot_radiator_sweep, plot_worst_orbits
 from analysis.studies.iss_thermal_extremes.environment import period_s
+from analysis.studies.iss_thermal_extremes.figures import plot_radiator_sweep, plot_worst_orbits
 from analysis.studies.iss_thermal_extremes.model import march_orbits
 from analysis.studies.iss_thermal_extremes.sweep import (
     area_sweep,
@@ -123,7 +123,8 @@ def _spec_table(spec: PayloadSpec) -> list[str]:
         "|---|---|",
         f"| Box (zenith x ram x normal) | {spec.size_zenith_m} x {spec.size_ram_m} x "
         f"{spec.size_normal_m} m |",
-        f"| Electronics node | {spec.electronics_mass_kg} kg, {spec.electronics_cp_j_kg_k} J/(kg K) |",
+        f"| Electronics node | {spec.electronics_mass_kg} kg, "
+        f"{spec.electronics_cp_j_kg_k} J/(kg K) |",
         f"| Shell node | {spec.shell_mass_kg} kg, {spec.shell_cp_j_kg_k} J/(kg K) |",
         f"| Coupling | G = {spec.g_cond_w_k} W/K, eps*A internal = {spec.a_rad_int_m2} m^2 |",
         f"| Hot power (sun / eclipse) | {spec.hot_power_sunlit_w} / {spec.hot_power_eclipse_w} W |",

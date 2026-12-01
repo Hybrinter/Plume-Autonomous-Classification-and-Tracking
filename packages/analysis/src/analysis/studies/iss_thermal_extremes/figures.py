@@ -17,6 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 
 from analysis.lib import plot_style
 from analysis.studies.iss_thermal_extremes.assumptions import C_TO_K, PayloadSpec
@@ -32,7 +33,7 @@ _COLOURS = (
 )
 
 
-def _shade_eclipse(ax: plt.Axes, t_min: np.ndarray, eclipse: np.ndarray) -> None:
+def _shade_eclipse(ax: Axes, t_min: np.ndarray, eclipse: np.ndarray) -> None:
     """Shade eclipse spans on an axis.
 
     Args:
@@ -42,8 +43,9 @@ def _shade_eclipse(ax: plt.Axes, t_min: np.ndarray, eclipse: np.ndarray) -> None
     """
     if not np.any(eclipse):
         return
+    shaded: list[bool] = eclipse.astype(bool).tolist()
     ax.fill_between(
-        t_min, 0, 1, where=eclipse, color="0.85", transform=ax.get_xaxis_transform(), zorder=0
+        t_min, 0, 1, where=shaded, color="0.85", transform=ax.get_xaxis_transform(), zorder=0
     )
 
 

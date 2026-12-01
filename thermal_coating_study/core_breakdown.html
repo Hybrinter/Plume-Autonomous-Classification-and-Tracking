@@ -1,0 +1,2741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Thermal Coating Study — Physics Core Breakdown</title>
+<style>
+
+/* ==========================================================================
+   Theme tokens
+   A host may inject its own tokens on :root. The .tcs-standalone class is set
+   by the head script only when it does not, and supplies the palette below.
+   Chart hues are a validated categorical set (orange, blue, aqua, yellow);
+   status hues (success / warning / destructive) are reserved for state.
+   ========================================================================== */
+:root {
+  --tcs-grid: var(--border);
+  --tcs-axis: var(--muted-foreground);
+  --tcs-ink-3: var(--muted-foreground);
+  --tcs-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --tcs-measure: 660px;
+}
+:root.tcs-standalone {
+  color-scheme: light;
+  --background: #f9f9f7; --foreground: #0b0b0b;
+  --card: #fcfcfb; --popover: #fcfcfb;
+  --muted: #f0efec; --muted-foreground: #52514e;
+  --secondary: #f3f2ee; --border: #e1e0d9; --ring: #2a78d6;
+  --success: #0ca30c; --warning: #fab219; --destructive: #d03b3b;
+  --chart-1: #eb6834; --chart-2: #2a78d6; --chart-3: #1baf7a;
+  --chart-4: #eda100; --chart-5: #e87ba4; --chart-6: #008300;
+  --radius: 8px;
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace;
+  --tcs-grid: #e1e0d9; --tcs-axis: #c3c2b7; --tcs-ink-3: #898781;
+}
+@media (prefers-color-scheme: dark) {
+  :root.tcs-standalone:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #0d0d0d; --foreground: #f0efec;
+    --card: #1a1a19; --popover: #1a1a19;
+    --muted: #262624; --muted-foreground: #c3c2b7;
+    --secondary: #212120; --border: #2c2c2a; --ring: #3987e5;
+    --chart-1: #d95926; --chart-2: #3987e5; --chart-3: #199e70;
+    --chart-4: #c98500; --chart-5: #d55181; --chart-6: #0ca30c;
+    --tcs-grid: #2c2c2a; --tcs-axis: #44443f; --tcs-ink-3: #898781;
+  }
+}
+:root.tcs-standalone[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #0d0d0d; --foreground: #f0efec;
+  --card: #1a1a19; --popover: #1a1a19;
+  --muted: #262624; --muted-foreground: #c3c2b7;
+  --secondary: #212120; --border: #2c2c2a; --ring: #3987e5;
+  --chart-1: #d95926; --chart-2: #3987e5; --chart-3: #199e70;
+  --chart-4: #c98500; --chart-5: #d55181; --chart-6: #0ca30c;
+  --tcs-grid: #2c2c2a; --tcs-axis: #44443f; --tcs-ink-3: #898781;
+}
+
+/* ==========================================================================
+   Page
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  color: var(--foreground);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+:root.tcs-standalone body {
+  background: var(--background);
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 56px 28px 96px;
+}
+.tcs-doc {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+/* Header */
+.tcs-hdr {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tcs-eyebrow {
+  font: 500 12.5px/1.4 var(--font-sans);
+  color: var(--muted-foreground);
+}
+.tcs-title {
+  margin: 0;
+  max-width: 24em;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  color: var(--foreground);
+}
+.tcs-lead {
+  margin: 0;
+  max-width: var(--tcs-measure);
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+.tcs-lead strong { font-weight: 600; color: var(--foreground); }
+
+/* Stat row: one hairline-divided strip, label above value */
+.tcs-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 6px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.tcs-kpi {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 4px;
+  background: var(--card);
+  padding: 14px 16px 16px;
+}
+.tcs-kpi-v {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 24px/1.15 var(--font-sans);
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+.tcs-kpi-v.is-ok::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.tcs-kpi-k {
+  font: 400 12.5px/1.35 var(--font-sans);
+  color: var(--muted-foreground);
+}
+.tcs-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tcs-nav a {
+  font: 500 12.5px/1.2 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  text-decoration: none;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+}
+.tcs-nav a:hover {
+  color: var(--foreground);
+  background: var(--tcs-wash);
+}
+.tcs-nav a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* Sections */
+.tcs-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 36px;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 12px;
+}
+.tcs-sec-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 2px;
+}
+.tcs-sec-num {
+  font: 600 13px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--tcs-ink-3);
+}
+.tcs-sec h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+  color: var(--foreground);
+}
+.tcs-sec-files {
+  grid-column: 2;
+  font: 400 12px/1.5 var(--font-mono);
+  color: var(--muted-foreground);
+}
+.tcs-sec h3 {
+  margin: 14px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--foreground);
+}
+.tcs-p {
+  margin: 0;
+  max-width: var(--tcs-measure);
+  color: var(--foreground);
+}
+.tcs-p strong { font-weight: 600; }
+.tcs-doc code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--tcs-wash);
+  color: inherit;
+  padding: 0.1em 0.36em;
+  border-radius: 4px;
+}
+
+/* Formula strip */
+.tcs-eq {
+  background: var(--tcs-wash);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  font: 400 12.5px/1.75 var(--font-mono);
+  color: var(--foreground);
+  overflow-x: auto;
+}
+.tcs-eq-label {
+  display: block;
+  font: 600 12px/1.4 var(--font-sans);
+  color: var(--muted-foreground);
+  margin-bottom: 6px;
+}
+
+/* Callouts */
+.tcs-callout {
+  max-width: calc(var(--tcs-measure) + 38px);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.tcs-callout.is-warn {
+  background: color-mix(in srgb, var(--warning) 7%, var(--card));
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--border));
+}
+.tcs-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 14px/1.4 var(--font-sans);
+  color: var(--foreground);
+  margin-bottom: 8px;
+}
+.tcs-callout.is-warn .tcs-callout-title::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 11px;
+  background: var(--warning);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+/* Figure container */
+.tcs-fig {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+}
+.tcs-fig.is-plain {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.tcs-fig-cap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 16px;
+  font: 600 13.5px/1.4 var(--font-sans);
+  color: var(--foreground);
+}
+.tcs-fig-hint {
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+
+/* Lists, two-column grids, cards */
+.tcs-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tcs-list li { color: var(--foreground); }
+.tcs-list li::marker { color: var(--tcs-ink-3); }
+.tcs-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.tcs-mini-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tcs-mini-title {
+  font: 600 14px/1.35 var(--font-sans);
+  color: var(--foreground);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+/* Tables */
+.tcs-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.tcs-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.tcs-table th {
+  text-align: left;
+  font: 600 12px/1.3 var(--font-sans);
+  color: var(--muted-foreground);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--tcs-axis);
+  white-space: nowrap;
+}
+.tcs-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.tcs-table td:first-child { white-space: nowrap; font-size: 12.5px; }
+.tcs-table tr:last-child td { border-bottom: 0; }
+
+/* Status pills: a shaped mark carries the state, the label stays in ink */
+.tcs-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 12px/1 var(--font-sans);
+  color: var(--foreground);
+  padding: 4px 9px 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  white-space: nowrap;
+}
+.tcs-pill::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tcs-ink-3);
+}
+.tcs-pill.is-keep::before { background: var(--success); }
+.tcs-pill.is-harden::before {
+  background: var(--warning);
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.tcs-pill.is-rethink::before {
+  background: var(--destructive);
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+/* Blueprint numbered cards */
+.tcs-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.tcs-step {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tcs-step-n {
+  font: 500 12px/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.tcs-step-h {
+  font: 600 15px/1.35 var(--font-sans);
+  color: var(--foreground);
+}
+.tcs-step-b {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+
+/* Edge-label halo matches the surface it sits on */
+.tcs-fig .arch-elabel { stroke: var(--card); }
+
+@media (max-width: 580px) {
+  :root.tcs-standalone body { padding: 32px 16px 64px; }
+  .tcs-title { font-size: 24px; }
+  .tcs-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tcs-two-col, .tcs-steps { grid-template-columns: 1fr; }
+  .tcs-fig { padding: 14px; }
+}
+
+/* ==========================================================================
+   Shared figure controls: segmented buttons, sliders, tooltips, stat tiles
+   ========================================================================== */
+.env-seg, .fin-seg, .rad-seg, .sol-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.env-seg button, .fin-seg button, .rad-seg button, .sol-seg button, .env-btn {
+  font: 500 12px/1.2 var(--font-sans);
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+.env-seg button:hover, .fin-seg button:hover, .rad-seg button:hover, .sol-seg button:hover, .env-btn:hover {
+  color: var(--foreground);
+}
+.env-seg button[aria-pressed="true"], .fin-seg button[aria-pressed="true"],
+.rad-seg button[aria-pressed="true"], .sol-seg button[aria-pressed="true"],
+.env-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  color: var(--foreground);
+}
+.env-btn {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.env-seg button:focus-visible, .fin-seg button:focus-visible, .rad-seg button:focus-visible,
+.sol-seg button:focus-visible, .env-btn:focus-visible,
+#comp-env-orbit input:focus-visible, .rad-range input:focus-visible, .sol-tau:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+#comp-env-orbit input[type=range], .rad-range input, .sol-tau { accent-color: var(--foreground); }
+.env-ctl-label, .fin-ctl-label, .sol-ctl-k {
+  font: 600 11px/1.2 var(--font-sans);
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.env-tip, .fin-tip, .sol-tip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  background: var(--popover, var(--card));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font: 400 12px/1.5 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+.env-tip b, .fin-tip b, .sol-tip b { font-weight: 600; }
+.env-stats, .sol-stats, .rad-read {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.env-stat, .sol-stat, .rad-read div {
+  background: var(--tcs-wash);
+  border-radius: 6px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+/* ==========================================================================
+   Figure 1: core module dependency map
+   ========================================================================== */
+#comp-core-architecture { font-family: var(--font-sans); color: var(--foreground); max-width: 100%; }
+#comp-core-architecture .arch-svg { display: block; width: 100%; height: auto; }
+.arch-gk { font: 600 11px var(--font-sans); fill: var(--foreground); }
+.arch-gv { font: 10.5px var(--font-sans); fill: var(--muted-foreground); }
+.arch-group { fill: var(--tcs-wash); stroke: none; }
+.arch-bus-label { font: 10.5px var(--font-sans); fill: var(--muted-foreground); }
+.arch-node { cursor: pointer; outline: none; }
+.arch-node rect { fill: var(--card); stroke: var(--tcs-axis); stroke-width: 1; transition: stroke .15s, fill .15s; }
+.arch-node .arch-name { font: 600 12px var(--font-mono); fill: var(--foreground); }
+.arch-node .arch-name.arch-long { font-size: 11px; }
+.arch-node .arch-sub { font: 10.5px var(--font-sans); fill: var(--muted-foreground); }
+.arch-node.arch-dim rect { stroke-dasharray: 3 2; }
+.arch-node.arch-dim .arch-name { fill: var(--muted-foreground); }
+.arch-node:hover rect, .arch-node:focus-visible rect { stroke: var(--ring); stroke-width: 1.5; }
+.arch-node.is-up rect { stroke: var(--chart-2); stroke-width: 2; stroke-dasharray: none; }
+.arch-node.is-down rect { stroke: var(--chart-1); stroke-width: 2; stroke-dasharray: none; }
+.arch-node.is-sel rect { stroke: var(--foreground); stroke-width: 2; stroke-dasharray: none; fill: color-mix(in srgb, var(--foreground) 7%, var(--card)); }
+.arch-node.is-sel .arch-name { fill: var(--foreground); }
+.arch-edge { transition: opacity .15s; }
+.arch-edge path { fill: none; stroke: var(--muted-foreground); stroke-opacity: .55; stroke-width: 1.25; }
+.arch-edge.arch-dashed path { stroke-dasharray: 4 3; }
+.arch-elabel { font: 10px var(--font-mono); fill: var(--muted-foreground); paint-order: stroke; stroke: var(--background); stroke-width: 4px; stroke-linejoin: round; }
+.arch-edge.is-up path { stroke: var(--chart-2); stroke-opacity: 1; stroke-width: 2; }
+.arch-edge.is-down path { stroke: var(--chart-1); stroke-opacity: 1; stroke-width: 2; }
+.arch-edge.is-up .arch-elabel, .arch-edge.is-down .arch-elabel { fill: var(--foreground); }
+.arch-has-sel .arch-edge:not(.is-up):not(.is-down) { opacity: .28; }
+.arch-mk-base { fill: var(--muted-foreground); }
+.arch-mk-up { fill: var(--chart-2); }
+.arch-mk-down { fill: var(--chart-1); }
+.arch-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--muted-foreground); margin: 8px 0 0; }
+.arch-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.arch-sw { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--muted-foreground); }
+.arch-sw-up { border-top-color: var(--chart-2); }
+.arch-sw-down { border-top-color: var(--chart-1); }
+.arch-sw-dash { border-top-style: dashed; }
+.arch-detail { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); display: grid; gap: 10px; font-size: 13px; line-height: 1.45; }
+.arch-dhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.arch-dname { font: 600 14px var(--font-mono); color: var(--foreground); }
+.arch-dloc { font: 12px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.arch-badge { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/1 var(--font-sans); padding: 4px 9px 4px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--foreground); }
+.arch-badge::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tcs-ink-3); }
+.arch-badge[data-tone="success"]::before { background: var(--success); }
+.arch-badge[data-tone="warning"]::before { background: var(--warning); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.arch-badge[data-tone="info"]::before { background: transparent; border: 2px solid var(--tcs-ink-3); }
+.arch-badge[data-tone="muted"] { color: var(--muted-foreground); }
+.arch-badge[data-tone="muted"]::before { display: none; }
+.arch-row { display: grid; grid-template-columns: 84px 1fr; gap: 8px; align-items: start; }
+.arch-k { font: 600 12px/1.6 var(--font-sans); color: var(--muted-foreground); }
+.arch-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.arch-chip { font: 11.5px/1.5 var(--font-mono); background: var(--tcs-wash); border-radius: 4px; padding: 1px 6px; color: var(--foreground); }
+.arch-imp { font: 11.5px/1.6 var(--font-mono); color: var(--foreground); word-break: break-word; }
+.arch-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.arch-list li { display: flex; gap: 8px; align-items: baseline; }
+.arch-tag { position: relative; flex: 0 0 58px; padding-left: 14px; font: 600 10.5px/1.6 var(--font-sans); letter-spacing: .04em; color: var(--muted-foreground); }
+.arch-tag::before { content: ""; position: absolute; left: 0; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; border: 2px solid var(--tcs-ink-3); }
+.arch-tag[data-k="fixed"]::before { border: 0; background: var(--success); }
+.arch-tag[data-k="open"]::before { border: 0; border-radius: 0; background: var(--warning); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+@media (max-width: 480px) { .arch-row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* ==========================================================================
+   Figure 2: orbit geometry and per-face flux
+   ========================================================================== */
+#comp-env-orbit { font-family: var(--font-sans); color: var(--foreground); position: relative; }
+#comp-env-orbit .env-controls { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin: 0 0 16px; font-size: 12px; }
+#comp-env-orbit .env-ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#comp-env-orbit .env-ctl-val { font: 500 12px var(--font-sans); font-variant-numeric: tabular-nums; min-width: 40px; }
+#comp-env-orbit input[type=range] { width: 150px; }
+#comp-env-orbit svg { display: block; width: 100%; height: auto; overflow: visible; }
+#comp-env-orbit .env-stats { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+#comp-env-orbit .env-stat-k { font: 11.5px/1.35 var(--font-sans); color: var(--muted-foreground); }
+#comp-env-orbit .env-stat-v { font: 600 13.5px/1.35 var(--font-sans); font-variant-numeric: tabular-nums; margin-top: 2px; }
+#comp-env-orbit .env-tip { white-space: nowrap; display: none; }
+#comp-env-orbit .env-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+#comp-env-orbit .env-t { font: 11px var(--font-sans); fill: var(--muted-foreground); }
+#comp-env-orbit .env-t-fg { font: 500 11px var(--font-sans); fill: var(--foreground); }
+#comp-env-orbit .env-t-sm { font: 10px var(--font-sans); fill: var(--muted-foreground); }
+#comp-env-orbit .env-hd { font: 600 10.5px var(--font-sans); fill: var(--foreground); letter-spacing: 0.06em; }
+#comp-env-orbit .env-val { font: 600 12px var(--font-sans); fill: var(--foreground); font-variant-numeric: tabular-nums; }
+#comp-env-orbit .env-tick { font: 10px var(--font-sans); fill: var(--tcs-ink-3); font-variant-numeric: tabular-nums; }
+#comp-env-orbit .env-row-hit { fill: transparent; cursor: default; }
+#comp-env-orbit .env-row-hit:hover { fill: color-mix(in srgb, var(--foreground) 5%, transparent); }
+
+/* ==========================================================================
+   Figure 3: finish optical bands
+   ========================================================================== */
+#comp-finishes-chart { font-family: var(--font-sans); color: var(--foreground); position: relative; }
+#comp-finishes-chart .fin-controls { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin: 0 0 16px; }
+#comp-finishes-chart .fin-ctl { display: flex; align-items: center; gap: 8px; }
+#comp-finishes-chart svg { display: block; width: 100%; height: auto; }
+#comp-finishes-chart .fin-t { font: 11px var(--font-sans); fill: var(--muted-foreground); }
+#comp-finishes-chart .fin-sm { font: 10px var(--font-sans); fill: var(--tcs-ink-3); font-variant-numeric: tabular-nums; }
+#comp-finishes-chart .fin-hd { font: 600 10.5px var(--font-sans); fill: var(--foreground); letter-spacing: 0.06em; }
+#comp-finishes-chart .fin-name { font: 600 12px var(--font-sans); fill: var(--foreground); }
+#comp-finishes-chart .fin-val { font: 600 12px var(--font-sans); fill: var(--foreground); font-variant-numeric: tabular-nums; }
+#comp-finishes-chart .fin-badge { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.05em; }
+#comp-finishes-chart .fin-hit { fill: transparent; }
+#comp-finishes-chart .fin-hit:hover { fill: color-mix(in srgb, var(--foreground) 5%, transparent); }
+#comp-finishes-chart .fin-tip { display: none; max-width: 300px; white-space: normal; }
+#comp-finishes-chart .fin-tip .fin-tip-src { color: var(--muted-foreground); margin-top: 4px; }
+
+/* ==========================================================================
+   Figure 4: enclosure radiation pipeline and inspector
+   ========================================================================== */
+#comp-radiation-pipeline { font-family: var(--font-sans); color: var(--foreground); display: grid; gap: 20px; font-size: 13.5px; line-height: 1.45; }
+#comp-radiation-pipeline * { box-sizing: border-box; }
+.rad-card { min-width: 0; }
+.rad-card + .rad-card { border-top: 1px solid var(--border); padding-top: 14px; }
+.rad-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.rad-tx { font: 400 12px var(--font-sans); fill: var(--foreground); }
+.rad-tx-b { font: 600 12px var(--font-sans); fill: var(--foreground); }
+.rad-tx-s { font: 400 11px var(--font-sans); fill: var(--muted-foreground); }
+.rad-tx-sb { font: 600 11px var(--font-sans); fill: var(--foreground); }
+.rad-tx-m { font: 400 11px var(--font-mono); fill: var(--foreground); }
+.rad-tx-mm { font: 400 11px var(--font-mono); fill: var(--muted-foreground); }
+.rad-tx-n { font: 500 12px var(--font-sans); font-variant-numeric: tabular-nums; fill: var(--foreground); }
+.rad-tx-nb { font: 600 12px var(--font-sans); font-variant-numeric: tabular-nums; fill: var(--foreground); }
+.rad-ok { fill: var(--success); }
+.rad-bad { fill: var(--destructive); }
+.rad-warn { fill: var(--warning); }
+.rad-stage { cursor: pointer; outline: none; }
+.rad-stage-box { fill: var(--card); stroke: var(--tcs-axis); stroke-width: 1; transition: fill .15s, stroke .15s; }
+.rad-stage:hover .rad-stage-box { stroke: var(--ring); }
+.rad-stage:focus-visible .rad-stage-box { stroke: var(--ring); stroke-width: 2; }
+.rad-stage.is-active .rad-stage-box { fill: color-mix(in srgb, var(--foreground) 6%, var(--card)); stroke: var(--foreground); stroke-width: 2; }
+.rad-stage.is-in .rad-stage-box { stroke: var(--chart-2); stroke-width: 1.75; }
+.rad-num { fill: var(--muted); stroke: none; }
+.rad-stage.is-active .rad-num { fill: var(--foreground); }
+.rad-num-t { font: 600 11px var(--font-sans); fill: var(--muted-foreground); }
+.rad-stage.is-active .rad-num-t { fill: var(--card); }
+.rad-sep { stroke: var(--border); stroke-width: 1; }
+.rad-flow { stroke: var(--tcs-axis); stroke-width: 1.5; fill: none; }
+.rad-flow-h { fill: var(--tcs-axis); }
+.rad-flow.is-flow { stroke: var(--foreground); stroke-width: 2; }
+.rad-flow-h.is-flow { fill: var(--foreground); }
+.rad-chip { fill: var(--muted); stroke: none; }
+.rad-chip.is-out { fill: color-mix(in srgb, var(--chart-1) 18%, var(--card)); stroke: var(--chart-1); }
+.rad-chip.is-in { fill: color-mix(in srgb, var(--chart-2) 16%, var(--card)); stroke: var(--chart-2); }
+.rad-tick { stroke: var(--tcs-axis); stroke-width: 1; }
+.rad-detail { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 14px 0 0; font-size: 13px; }
+.rad-detail dt { color: var(--muted-foreground); font-weight: 600; font-size: 12px; line-height: 1.65; }
+.rad-detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.rad-detail code, .rad-read code { font-family: var(--font-mono); font-size: 12px; background: var(--tcs-wash); padding: 1px 4px; border-radius: 4px; }
+.rad-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.rad-tab { font: 500 13px var(--font-sans); color: var(--muted-foreground); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 10px; cursor: pointer; margin-bottom: -1px; }
+.rad-tab:hover { color: var(--foreground); }
+.rad-tab:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
+.rad-tab[aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--foreground); }
+.rad-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.rad-badge { display: inline-flex; align-items: center; gap: 6px; font: 600 11px/1 var(--font-sans); letter-spacing: .03em; color: var(--foreground); padding: 4px 9px 4px 8px; border-radius: 999px; border: 1px solid var(--border); }
+.rad-badge::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tcs-ink-3); }
+.rad-badge.is-ok::before { background: var(--success); }
+.rad-badge.is-warn::before { background: var(--warning); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.rad-badge.is-bad::before { background: var(--destructive); border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.rad-src { font: 400 11.5px var(--font-mono); color: var(--muted-foreground); }
+.rad-ctrls { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin-top: 12px; }
+.rad-range { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted-foreground); flex: 1 1 240px; min-width: 0; }
+.rad-range input { flex: 1; min-width: 80px; }
+.rad-range output { font: 500 12.5px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--foreground); min-width: 2.6em; text-align: right; }
+.rad-read { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.rad-read span { display: block; font-size: 11.5px; line-height: 1.35; color: var(--muted-foreground); }
+.rad-read b { font: 600 12.5px/1.5 var(--font-mono); }
+.rad-wall { stroke: var(--foreground); stroke-width: 3; stroke-linecap: square; fill: none; }
+.rad-wall-thin { stroke: var(--muted-foreground); stroke-width: 1.5; fill: none; }
+.rad-open { stroke: var(--muted-foreground); stroke-width: 1.25; stroke-dasharray: 4 4; fill: none; }
+.rad-fill { fill: color-mix(in srgb, var(--foreground) 4%, transparent); }
+.rad-ray { fill: none; stroke-width: 2; stroke-linecap: round; }
+.rad-ray-d { fill: none; stroke-width: 1.75; stroke-dasharray: 5 4; stroke-linecap: round; }
+.rad-c1 { stroke: var(--chart-1); } .rad-c2 { stroke: var(--chart-2); } .rad-c3 { stroke: var(--chart-3); } .rad-c4 { stroke: var(--chart-4); } .rad-c5 { stroke: var(--chart-5); } .rad-c6 { stroke: var(--chart-6); }
+.rad-cok { stroke: var(--success); } .rad-cbad { stroke: var(--destructive); } .rad-cwarn { stroke: var(--warning); } .rad-cmut { stroke: var(--muted-foreground); }
+.rad-f1 { fill: var(--chart-1); } .rad-f2 { fill: var(--chart-2); } .rad-f3 { fill: var(--chart-3); } .rad-f4 { fill: var(--chart-4); } .rad-f5 { fill: var(--chart-5); } .rad-f6 { fill: var(--chart-6); }
+.rad-fmut { fill: var(--tcs-ink-3); } .rad-fpri { fill: var(--foreground); } .rad-fok { fill: var(--success); } .rad-fbad { fill: var(--destructive); } .rad-fwarn { fill: var(--warning); }
+.rad-dot { stroke: var(--card); stroke-width: 2; }
+.rad-track { fill: var(--muted); }
+.rad-ref { stroke: var(--foreground); stroke-width: 1.5; }
+.rad-panel-bg { fill: var(--tcs-wash); stroke: none; }
+.rad-step { fill: var(--card); stroke: var(--tcs-axis); }
+.rad-step.is-bad { fill: color-mix(in srgb, var(--destructive) 9%, var(--card)); stroke: var(--destructive); }
+.rad-step.is-warn { fill: color-mix(in srgb, var(--warning) 12%, var(--card)); stroke: var(--warning); }
+.rad-step.is-ok { fill: color-mix(in srgb, var(--success) 10%, var(--card)); stroke: var(--success); }
+
+/* ==========================================================================
+   Figure 5: solver pipeline and cyclic convergence chart
+   ========================================================================== */
+#comp-solver-engine { font-family: var(--font-sans); color: var(--foreground); max-width: 100%; }
+#comp-solver-engine svg { display: block; width: 100%; height: auto; }
+.sol-box { fill: var(--card); stroke: var(--tcs-axis); stroke-width: 1; }
+.sol-box-ode { fill: var(--tcs-wash); stroke: none; }
+.sol-box-core { stroke: var(--foreground); stroke-width: 1.5; fill: color-mix(in srgb, var(--foreground) 5%, var(--card)); }
+.sol-box-step { fill: var(--card); }
+.sol-box-drv { fill: var(--muted); stroke: none; }
+.sol-title { font: 600 11px var(--font-mono); fill: var(--foreground); }
+.sol-eq { font: 12.5px var(--font-mono); fill: var(--foreground); }
+.sol-ln { font: 10px var(--font-mono); fill: var(--foreground); }
+.sol-note { font: 10px var(--font-sans); fill: var(--muted-foreground); }
+.sol-plus { font: 600 13px var(--font-sans); fill: var(--muted-foreground); }
+.sol-arrow { fill: none; stroke: var(--muted-foreground); stroke-width: 1.25; }
+.sol-mk { fill: var(--muted-foreground); }
+.sol-cell { fill: var(--muted); }
+.sol-cell-1 { fill: var(--chart-1); }
+.sol-cell-2 { fill: var(--chart-2); }
+.sol-cell-3 { fill: var(--chart-3); }
+.sol-widget { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+.sol-controls { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; }
+.sol-ctl { display: flex; align-items: center; gap: 8px; font-size: 12px; flex: 1 1 240px; min-width: 0; }
+.sol-tau { flex: 1 1 auto; min-width: 0; }
+.sol-tau-out { font: 500 12.5px var(--font-sans); font-variant-numeric: tabular-nums; min-width: 2.6em; text-align: right; color: var(--foreground); }
+.sol-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--muted-foreground); margin: 16px 0 6px; }
+.sol-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sol-sw { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--chart-1); }
+.sol-sw-d { border-top: 2px dashed var(--chart-2); }
+.sol-sw-t { border-top: 1px dashed var(--muted-foreground); }
+.sol-sw-n, .sol-sw-a { width: 8px; height: 8px; border-top: 0; border-radius: 50%; }
+.sol-sw-n { background: var(--warning); }
+.sol-sw-a { background: var(--success); }
+.sol-chart-wrap { position: relative; }
+.sol-grid { stroke: var(--tcs-grid); stroke-width: 1; }
+.sol-axis { font: 10.5px var(--font-sans); font-variant-numeric: tabular-nums; fill: var(--tcs-ink-3); }
+.sol-axis-t { font: 10.5px var(--font-sans); fill: var(--muted-foreground); }
+.sol-true { fill: none; stroke: var(--chart-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sol-drift { fill: none; stroke: var(--chart-2); stroke-width: 2; stroke-dasharray: 5 4; stroke-linejoin: round; }
+.sol-tol { stroke: var(--muted-foreground); stroke-width: 1; stroke-dasharray: 2 3; }
+.sol-stop-n, .sol-stop-a { stroke: var(--muted-foreground); stroke-opacity: .7; stroke-width: 1; }
+.sol-dot-n { fill: var(--warning); stroke: var(--card); stroke-width: 2; }
+.sol-dot-a { fill: var(--success); stroke: var(--card); stroke-width: 2; }
+.sol-dlabel { font: 500 10.5px var(--font-sans); fill: var(--foreground); paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+.sol-cross { stroke: var(--muted-foreground); stroke-width: 1; stroke-opacity: .6; }
+.sol-hit { fill: transparent; cursor: crosshair; }
+.sol-tip { top: 6px; white-space: nowrap; }
+.sol-tip i { display: inline-block; width: 10px; height: 0; border-top: 2px solid var(--chart-1); vertical-align: middle; margin-right: 6px; }
+.sol-tip i.sol-tip-d { border-top-style: dashed; border-top-color: var(--chart-2); }
+.sol-stats { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.sol-stat-k { font-size: 11.5px; line-height: 1.35; color: var(--muted-foreground); display: flex; align-items: center; gap: 6px; }
+.sol-stat-v { font: 600 16px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--foreground); margin-top: 2px; }
+.sol-stat-s { font: 11.5px/1.35 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--muted-foreground); margin-top: 1px; }
+.sol-pip { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.sol-pip-n { background: var(--warning); }
+.sol-pip-a { background: var(--success); }
+.sol-cap { font-size: 12px; color: var(--muted-foreground); margin-top: 10px; }
+</style>
+<script>
+// Standalone theme: activates only when the host injects no theme tokens on :root.
+(function () {
+  var root = document.documentElement;
+  if (!getComputedStyle(root).getPropertyValue('--foreground').trim()) root.classList.add('tcs-standalone');
+})();
+</script>
+</head>
+<body>
+<main class="tcs-doc">
+
+  <header class="tcs-hdr">
+    <div class="tcs-eyebrow">thermal_coating_study / tcs · Core Architecture Teardown</div>
+    <h1 class="tcs-title">Inside the Thermal Physics Core — What to Trust, What to Fix, and How to Rebuild It</h1>
+    <p class="tcs-lead">
+      The branch commit adds ~15.9k lines of standalone Python, most of which is study scripting, plot generation, and
+      payload-specific assumptions. Underneath that sprawl sits a <strong>six-module, 2,816-line lumped-parameter physics core</strong>
+      with zero imports from the rest of the repository. Its core math checks out against analytical solutions and Radau
+      reference runs—and all seven M1 review defects (S1–S7) were patched—but it still carries structural guard-rail gaps
+      you should know before adopting or rebuilding it.
+    </p>
+    <div class="tcs-kpis">
+      <div class="tcs-kpi">
+        <div class="tcs-kpi-v">6 / 12</div>
+        <div class="tcs-kpi-k">Core vs Total Modules</div>
+      </div>
+      <div class="tcs-kpi">
+        <div class="tcs-kpi-v">2,816</div>
+        <div class="tcs-kpi-k">Core LOC (18% of tcs)</div>
+      </div>
+      <div class="tcs-kpi">
+        <div class="tcs-kpi-v is-ok">127 / 127</div>
+        <div class="tcs-kpi-k">M1 Core Tests Pass</div>
+      </div>
+      <div class="tcs-kpi">
+        <div class="tcs-kpi-v is-ok">7 / 7</div>
+        <div class="tcs-kpi-k">S1–S7 Review Fixes In</div>
+      </div>
+    </div>
+    <nav class="tcs-nav" aria-label="Sections">
+      <a href="#sec-arch">01 Architecture</a>
+      <a href="#sec-env">02 Orbit &amp; Flux</a>
+      <a href="#sec-finishes">03 Finishes</a>
+      <a href="#sec-rad">04 Enclosure Radiation</a>
+      <a href="#sec-solve">05 Network &amp; Solver</a>
+      <a href="#sec-audit">06 Trust Audit &amp; Rebuild</a>
+    </nav>
+  </header>
+
+  <!-- SECTION 1: ARCHITECTURE -->
+  <section class="tcs-sec" id="sec-arch">
+    <div class="tcs-sec-head">
+      <span class="tcs-sec-num">01</span>
+      <h2>Where the Physics Core Stops and the Study Sprawl Begins</h2>
+      <span class="tcs-sec-files">tcs/types.py · finishes.py · env.py · radiation.py · network.py · solve.py</span>
+    </div>
+    <p class="tcs-p">
+      The package separates cleanly into three layers, even though everything sits flat in <code>thermal_coating_study/tcs/</code>.
+      <strong>Layer 0–2 (M1 Physics Core, 2,816 LOC)</strong> is pure physics and numerical methods: frozen SI dataclasses in
+      <code>types.py</code>, thermo-optical lookup tables in <code>finishes.py</code>, orbital environment fluxes in <code>env.py</code>,
+      Monte-Carlo view factors and Gebhart exchange in <code>radiation.py</code>, thermal-network assembly in <code>network.py</code>,
+      and steady/transient/cyclic implicit solvers in <code>solve.py</code>.
+    </p>
+    <p class="tcs-p">
+      Everything above that seam is application code: <strong>M2 Model Assembly</strong> (<code>payload.py</code> + <code>boundaries.py</code>,
+      2,820 LOC) turns CAD/geometry assumptions into a 19-node payload graph, and <strong>M3 Runners &amp; Plots</strong>
+      (<code>studies.py</code>, <code>design_search.py</code>, <code>duty_cycle.py</code>: 6,241 LOC; plus <code>plots.py</code>: 5,051 LOC) drives sweeps and matplotlib figures.
+      Notably, <code>payload.py</code> never imports <code>network</code> or <code>solve</code>—only <code>boundaries.py</code> crosses into the solver.
+      That narrow data seam (<code>Optical</code>, <code>FluxHistory</code>, <code>RadLink</code>, <code>Network</code>, <code>LoadSchedule</code>) is the
+      single cleanest design decision in the study.
+    </p>
+    <div class="tcs-fig">
+      <div class="tcs-fig-cap">
+        <span>Figure 1 · Core Module Dependency &amp; Dataflow Map</span>
+        <span class="tcs-fig-hint">Click any module to trace upstream inputs, downstream consumers, and invariants</span>
+      </div>
+      <div id="comp-core-architecture">
+  <svg class="arch-svg" viewBox="0 0 680 310" width="100%" role="img" aria-label="Core module dependency and dataflow map. Select a module to highlight its edges.">
+    <defs>
+      <marker id="arch-mk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="arch-mk-base"/></marker>
+      <marker id="arch-mk-up" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="arch-mk-up"/></marker>
+      <marker id="arch-mk-down" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="arch-mk-down"/></marker>
+    </defs>
+    <g class="arch-gutter">
+      <text class="arch-gk" x="8" y="24">L0</text><text class="arch-gv" x="8" y="37">contract</text>
+      <text class="arch-gk" x="8" y="106">L1</text><text class="arch-gv" x="8" y="119">primitives</text>
+      <text class="arch-gk" x="8" y="180">L2</text><text class="arch-gv" x="8" y="193">engine</text>
+      <text class="arch-gk" x="8" y="266">L3</text><text class="arch-gv" x="8" y="279">consumers</text>
+      <text class="arch-gv" x="8" y="292">M2 / M3</text>
+    </g>
+    <rect class="arch-group" x="104" y="242" width="568" height="62" rx="8"/>
+    <text class="arch-bus-label" x="456" y="31">frozen dataclasses &#183; SI &#183; sign rules</text>
+    <g class="arch-edges"></g>
+    <g class="arch-nodes"></g>
+  </svg>
+  <div class="arch-legend" aria-hidden="true">
+    <span><i class="arch-sw arch-sw-up"></i>upstream (feeds selected)</span>
+    <span><i class="arch-sw arch-sw-down"></i>downstream (consumes selected)</span>
+    <span><i class="arch-sw arch-sw-dash"></i>helper calls (flows, loads)</span>
+  </div>
+  <div class="arch-detail" aria-live="polite">
+    <div class="arch-dhead"><span class="arch-dname"></span><span class="arch-badge"></span><span class="arch-dloc"></span></div>
+    <div class="arch-row"><span class="arch-k">Public API</span><div class="arch-chips"></div></div>
+    <div class="arch-row"><span class="arch-k">Imports</span><div class="arch-imp"></div></div>
+    <div class="arch-row"><span class="arch-k">Invariants</span><ul class="arch-list"></ul></div>
+  </div>
+</div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: ORBIT & ENVIRONMENT -->
+  <section class="tcs-sec" id="sec-env">
+    <div class="tcs-sec-head">
+      <span class="tcs-sec-num">02</span>
+      <h2>Frames, Orbital Geometry &amp; Incident Fluxes</h2>
+      <span class="tcs-sec-files">tcs/types.py (488 LOC) · tcs/env.py (406 LOC)</span>
+    </div>
+    <p class="tcs-p">
+      <code>types.py</code> locks down two right-handed frames in SI units (kelvin internally, degrees only on <code>_deg</code> names):
+      the <strong>LVLH frame</strong> (<code>+x</code> velocity/ram, <code>+z</code> nadir, <code>+y = z × x = −(r × v)</code> starboard in <code>+XVV</code>)
+      and the <strong>payload body frame</strong> (<code>+x</code> stowed lens, <code>+y</code> starboard kickplate, <code>+z</code> open aperture, <code>−z</code> mounting plate).
+      Positive solar beta (<code>β &gt; 0</code>) places the Sun on the <code>r × v</code> side (<code>−y</code> LVLH), illuminating the port Jetson face while leaving starboard in shadow.
+    </p>
+    <div class="tcs-eq">
+      <span class="tcs-eq-label">Orbital Kinematics &amp; Per-Face Incident Flux (env.py)</span>
+      s(u) = (−cos β · sin u,  −sin β,  −cos β · cos u)     [u = 0 at orbit noon, P = 5565.9 s at 410 km]<br />
+      q_solar(t) = S · max(0, n̂ · s(t)) · 𝟙_sunlit(t)      [cylindrical umbra at R_E = 6378.14 km; β* = 69.98°]<br />
+      q_ir       = OLR · F_earth(n̂, h)                      [closed-form plate-to-sphere at R_s = R_E + 30 km]<br />
+      q_albedo(t)= S · (a + c(SZA_sub)) · Σ_i w_i · max(0, n_i · s(t))  [100×144 cap grid, rescaled to F_earth]
+    </div>
+    <p class="tcs-p">
+      Two choices in <code>env.py</code> are worth keeping verbatim: the exact piecewise plate-to-sphere Earth view factor
+      (<code>F = 0.8912</code> nadir, <code>0.2939</code> side, <code>0</code> zenith at 410 km) and the <strong>surface-cap albedo quadrature</strong>
+      with per-element terminator masking and weight rescaling to match closed-form <code>F_earth</code>. A naive sub-satellite albedo formula
+      errs by up to 66% on side faces, whereas this quadrature matches independent solid-angle integration to <code>4×10⁻⁷</code>.
+    </p>
+    <div class="tcs-fig">
+      <div class="tcs-fig-cap">
+        <span>Figure 2 · Interactive LVLH Frame, Eclipse Geometry &amp; Per-Face Flux Explorer</span>
+        <span class="tcs-fig-hint">Runs the exact env.py equations &amp; 100×144 albedo grid in-browser</span>
+      </div>
+      <div id="comp-env-orbit">
+  <div class="env-controls">
+    <label class="env-ctl"><span class="env-ctl-label">BETA</span>
+      <input type="range" class="env-beta" min="-75" max="75" step="1" value="0" aria-label="Solar beta angle in degrees">
+      <span class="env-ctl-val env-beta-val">+0&deg;</span></label>
+    <div class="env-ctl"><span class="env-ctl-label">ENV</span>
+      <div class="env-seg env-envseg" role="group" aria-label="Environment set">
+        <button type="button" data-env="COLD" aria-pressed="false">COLD</button><button type="button" data-env="NOMINAL" aria-pressed="true">NOMINAL</button><button type="button" data-env="HOT" aria-pressed="false">HOT</button>
+      </div></div>
+    <label class="env-ctl"><span class="env-ctl-label">u</span>
+      <input type="range" class="env-u" min="0" max="359" step="1" value="40" aria-label="Orbit angle from orbit noon in degrees">
+      <span class="env-ctl-val env-u-val">40&deg;</span>
+      <button type="button" class="env-btn env-play" aria-pressed="false">PLAY</button></label>
+    <div class="env-ctl"><span class="env-ctl-label">BARS</span>
+      <div class="env-seg env-modeseg" role="group" aria-label="Bar mode">
+        <button type="button" data-mode="avg" aria-pressed="true">ORBIT AVG</button><button type="button" data-mode="inst" aria-pressed="false">AT u</button>
+      </div>
+      <button type="button" class="env-btn env-sza" aria-pressed="true" title="TM-2001-211221 solar-zenith albedo correction">SZA CORR</button></div>
+  </div>
+  <svg class="env-svg" viewBox="0 0 680 280" role="img" aria-label="Orbit plane with Earth shadow and LVLH frame, and incident flux on six LVLH faces">
+    <defs>
+      <marker id="env-arw" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="context-stroke"></path></marker>
+      <clipPath id="env-clip-l"><rect x="0" y="0" width="340" height="280"></rect></clipPath>
+    </defs>
+    <g class="env-left" clip-path="url(#env-clip-l)"></g>
+    <g class="env-right" transform="translate(340,0)"></g>
+  </svg>
+  <div class="env-tip" role="status"></div>
+  <div class="env-stats" aria-live="polite"></div>
+</div>
+    </div>
+    <div class="tcs-callout is-warn">
+      <div class="tcs-callout-title">Subtle assumptions hidden inside env.py</div>
+      <ul class="tcs-list">
+        <li><strong>Sampled eclipse edges:</strong> Sunlit status is evaluated only at discrete timestamps, causing up to 1-step (~15 s at 360 steps) duration error and sawtooth jitter across β sweeps. Exact entry/exit knots or cell-averaged sunlit fractions eliminate this cleanly.</li>
+        <li><strong>Global sub-satellite SZA boost:</strong> One solar-zenith polynomial <code>c(SZA_sub)</code> is applied to the entire visible Earth cap and clamped to <code>+0.314</code> on the night side—pushing effective HOT albedo near the terminator to ~0.62 and skewing Sun-side vs anti-Sun faces by +5–13% / −5–8% at high β.</li>
+        <li><strong>Mixed radii &amp; envelope sets:</strong> Umbra uses solid Earth <code>R_E</code> while albedo/IR use top-of-atmosphere <code>R_E + 30 km</code>, and <code>ENV_HOT</code>/<code>ENV_COLD</code> stack unphysical independent 90-minute extremes rather than paired climate states.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- SECTION 3: FINISHES -->
+  <section class="tcs-sec" id="sec-finishes">
+    <div class="tcs-sec-head">
+      <span class="tcs-sec-num">03</span>
+      <h2>Thermo-Optical Finishes &amp; Uncertainty Corners</h2>
+      <span class="tcs-sec-files">tcs/finishes.py (278 LOC) · tcs/types.py</span>
+    </div>
+    <p class="tcs-p">
+      <code>finishes.py</code> stores 11 surface finishes in a read-only <code>MappingProxyType</code>, each carrying low/nominal/high
+      <code>Band</code> triplets for <code>NEW</code> (BOL) and <code>AGED</code> (6-month ISS external exposure) solar absorptance <code>α</code>,
+      a single infrared emittance band <code>ε</code>, plus two non-thermal flags (<code>specular</code> and <code>min_service_temp_k</code>).
+      The M1 review defect <strong>S7</strong> (where clear anodize used raw range midpoints <code>0.485 / 0.775</code> instead of reviewed nominals
+      <code>0.40 / 0.84</code>, shifting plate temperature by +23 K) is <strong>fixed</strong> in the committed code.
+    </p>
+    <p class="tcs-p">
+      The remaining cracks here are structural: <code>Corner</code> bundles optical uncertainty and bolted-joint conductance uncertainty into one
+      globally correlated switch (<code>CORNER_COLD</code> forces high conductance everywhere, which actually <em>warms</em> a node fed by a warmer mount),
+      <code>Finish</code> has no <code>emittance_aged</code> band (causing aged bare copper at the HOT corner to hit an unphysical <code>α/ε = 27.5</code>),
+      and sweep callers smuggle continuous values through stringly-typed keys like <code>"fixed:0.15:0.91"</code> formatted at <code>.6g</code>.
+    </p>
+    <div class="tcs-fig">
+      <div class="tcs-fig-cap">
+        <span>Figure 3 · Surface Finish Optical Bands (α, ε, α/ε) &amp; Constraint Flags</span>
+        <span class="tcs-fig-hint">Toggle BOL vs 6-month AGED state and COLD / NOMINAL / HOT corners</span>
+      </div>
+      <div id="comp-finishes-chart">
+  <div class="fin-controls">
+    <div class="fin-ctl"><span class="fin-ctl-label">STATE</span>
+      <div class="fin-seg" data-key="state" role="group" aria-label="Finish state">
+        <button type="button" data-v="NEW" aria-pressed="true">NEW (BOL)</button><button type="button" data-v="AGED" aria-pressed="false">AGED (6 mo)</button>
+      </div></div>
+    <div class="fin-ctl"><span class="fin-ctl-label">CORNER</span>
+      <div class="fin-seg" data-key="corner" role="group" aria-label="Uncertainty corner">
+        <button type="button" data-v="COLD" aria-pressed="false">COLD</button><button type="button" data-v="NOMINAL" aria-pressed="true">NOMINAL</button><button type="button" data-v="HOT" aria-pressed="false">HOT</button>
+      </div></div>
+    <div class="fin-ctl"><span class="fin-ctl-label">SORT</span>
+      <div class="fin-seg" data-key="sort" role="group" aria-label="Row order">
+        <button type="button" data-v="table" aria-pressed="true">TABLE</button><button type="button" data-v="ratio" aria-pressed="false">&alpha;/&epsilon;</button>
+      </div></div>
+  </div>
+  <svg class="fin-svg" viewBox="0 0 680 500" role="img" aria-label="Solar absorptance and infrared emittance bands of every surface finish"></svg>
+  <div class="fin-tip" role="status"></div>
+</div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: RADIATION -->
+  <section class="tcs-sec" id="sec-rad">
+    <div class="tcs-sec-head">
+      <span class="tcs-sec-num">04</span>
+      <h2>Enclosure Radiation: Monte-Carlo View Factors &amp; Gebhart Exchange</h2>
+      <span class="tcs-sec-files">tcs/radiation.py (490 LOC)</span>
+    </div>
+    <p class="tcs-p">
+      For internal cavities, <code>radiation.py</code> builds diffuse gray radiative couplings from scratch in five stages:
+      rectangular one-sided <code>Patch</code> primitives → vectorized cosine-weighted (Lambertian) Monte-Carlo ray casting in chunks of <code>2¹⁵</code>
+      rays → alternating reciprocity &amp; row-sum projection (<code>A_i F_ij = A_j F_ji</code>, <code>Σ_j F_ij = 1</code> to <code>10⁻⁹</code>) →
+      the dense Gebhart linear solve → symmetrized <code>RadLink</code> area factors grouped onto thermal nodes.
+    </p>
+    <div class="tcs-eq">
+      <span class="tcs-eq-label">Gebhart Absorption Matrix &amp; Radiative Coupling (radiation.py)</span>
+      [ I − F · diag(1 − ε) ] · B = F · diag(ε)    (B_ij: fraction leaving i absorbed at j)<br />
+      G_sym = ½ · ( diag(ε · A) · B + Bᵀ · diag(ε · A) ),   q_ab = σ · (Mᵀ G_sym M)_ab · (T_a⁴ − T_b⁴)
+    </div>
+    <p class="tcs-p">
+      The Monte-Carlo sampler and Gebhart solver agree with analytical radiosity solutions on a 3-4-5 duct to <code>10⁻¹²</code> and preserve exact
+      zero net flow at uniform temperature. Three of the four M1 geometry traps—<strong>S1</strong> (coincident back-to-back partition ties),
+      <strong>S2</strong> (back-side ray hits being credited to front faces), and <strong>S3</strong> (silent reciprocity non-convergence)—are now
+      <strong>fixed</strong>. However, <strong>S4</strong> is only half-fixed: leaks above <code>max_leak</code> now raise, yet <code>box_patches</code> still
+      always emits all six faces with no <code>omit_faces</code> option or wall cut-out helper. If a box sits flush on a cavity floor and an outer shell
+      catches the escaping contact-face rays, <code>leak_fraction</code> reads <code>0</code> and silently inflates the view factor.
+    </p>
+    <div class="tcs-fig">
+      <div class="tcs-fig-cap">
+        <span>Figure 4 · Enclosure Radiation Pipeline, Multi-Bounce Gebhart Simulator &amp; Trap Inspector</span>
+        <span class="tcs-fig-hint">Click pipeline stages above, or switch tabs below to explore Gebhart bounces and S1/S2/S4</span>
+      </div>
+      <div id="comp-radiation-pipeline">
+  <div class="rad-card">
+    <svg class="rad-svg" id="rad-pipe" viewBox="0 0 680 185" width="100%" role="group" aria-label="Five-stage enclosure radiation pipeline in tcs/radiation.py; select a stage to trace its data flow"></svg>
+    <dl class="rad-detail" id="rad-detail" aria-live="polite"></dl>
+  </div>
+  <div class="rad-card">
+    <div class="rad-tabs" role="tablist" aria-label="Geometry and physics inspector" id="rad-tabs"></div>
+    <div role="tabpanel" id="rad-panel" aria-labelledby="rad-tab-0">
+      <div class="rad-head" id="rad-head"></div>
+      <svg class="rad-svg" id="rad-insp" viewBox="0 0 680 210" width="100%" role="img" aria-label="Inspector diagram"></svg>
+      <div class="rad-ctrls" id="rad-ctrls"></div>
+      <div class="rad-read" id="rad-read"></div>
+    </div>
+  </div>
+</div>
+    </div>
+    <div class="tcs-two-col">
+      <div class="tcs-mini-card">
+        <div class="tcs-mini-title">
+          <span>Diffuse-Only Aperture Solar</span>
+          <span class="tcs-pill is-harden">Modeling Limit</span>
+        </div>
+        <div class="tcs-step-b">
+          <code>absorbed_fractions()</code> treats an aperture as a black Lambertian patch (<code>α = 1</code>) and reads its Gebhart row. That is
+          physically exact for diffuse Earth IR and albedo, but ignores collimated sunlight beams striking specific interior walls inside the cavity.
+        </div>
+      </div>
+      <div class="tcs-mini-card">
+        <div class="tcs-mini-title">
+          <span>Silent Validation Gaps in Gebhart</span>
+          <span class="tcs-pill is-harden">Guardrail Gap</span>
+        </div>
+        <div class="tcs-step-b">
+          <code>gebhart()</code> never checks that rows of <code>F</code> or <code>B</code> sum to 1, lets <code>NaN</code> slip past <code>0 ≤ ε ≤ 1</code>,
+          and surfaces raw <code>LinAlgError</code> when all <code>ε = 0</code>. Also, <code>_impose_reciprocity</code> weights both noisy estimates equally
+          rather than by inverse variance, without reporting how far <code>F</code> moved from raw MC counts.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: NETWORK & SOLVER -->
+  <section class="tcs-sec" id="sec-solve">
+    <div class="tcs-sec-head">
+      <span class="tcs-sec-num">05</span>
+      <h2>Lumped Network Compilation &amp; Implicit Solver Engine</h2>
+      <span class="tcs-sec-files">tcs/network.py (569 LOC) · tcs/solve.py (585 LOC)</span>
+    </div>
+    <p class="tcs-p">
+      <code>network.py</code> compiles node/link names once into flat index arrays (<code>CompiledNetwork</code>) and scatters both the nodal residual
+      and its exact analytical Jacobian into dense <code>N × N</code> matrices via <code>np.bincount</code>. Linear conductors support optional latching
+      <code>ThermalSwitch</code> behavior (for heat pipes) with a smooth power-limiting curve <code>Q = Q_lin · (1 + r⁸)⁻¹/⁸</code> (<code>r = |Q_lin| / q_max</code>)
+      that keeps the Jacobian continuous everywhere while capping transport at <code>q_max</code>.
+    </p>
+    <div class="tcs-eq">
+      <span class="tcs-eq-label">Governing Nodal Balance &amp; Implicit BDF-2 Linear System (network.py · solve.py)</span>
+      C_i · dT_i/dt = Q_i(t) − Σ_j G_ij(s) · φ(T_i − T_j) − Σ_j σ · A_ij · (T_i⁴ − T_j⁴)  =  R_i(T, t; s)<br />
+      F(T) = R(T) − (C / βh) · (T − a₁ T_n − a₂ T_n₋₁) = 0<br />
+      −∂F/∂T = diag(C / βh) + L_{G·φ′}(s) + 4σ · L_A · diag(T³)     [non-symmetric due to diag(T³)]
+    </div>
+    <p class="tcs-p">
+      <code>solve.py</code> builds three entry points over one shared <code>_newton</code> routine:
+      <code>solve_steady</code> (fixed switch state, reporting <code>self_consistent</code> rather than iterating switches; <code>solve_steady_branches</code>
+      enumerates all <code>2^K</code> cold-start combinations for <code>K ≤ 4</code>),
+      <code>solve_transient</code> (variable-step BDF-2 when <code>h / h_prev ≤ 2.0</code>, falling back to BDF-1 at breakpoints, switch flips, and up to
+      8 recursive step-halving levels), and <code>solve_cyclic</code> (orbit marching until a contraction-extrapolated periodic bound drops below <code>tol_k</code>).
+    </p>
+    <p class="tcs-p">
+      Both solver defects from the M1 review are <strong>fixed</strong>: <strong>S5</strong> added machine-epsilon scaling
+      <code>1e-6 W + 8ε(|J_ii||T_i| + |Q_i|)</code> plus a <code>|ΔT| &lt; 1e-10 K</code> step test so heavy nodes with sharp load steps no longer stall
+      at floating-point round-off, and <strong>S6</strong> replaced naive single-orbit drift stopping with <code>d_n / (1 − ρ̂) &lt; tol_k</code>
+      using the worst of the last two contraction ratios. One subtle trap remains: <code>TransientResult.cycle_error_k</code> still stores the
+      <em>raw</em> drift <code>d_n</code> rather than the extrapolated error bound, which invites callers to underestimate true periodic error by <code>τ / P</code>.
+    </p>
+    <div class="tcs-fig">
+      <div class="tcs-fig-cap">
+        <span>Figure 5 · Governing ODE, Shared Newton/BDF-2 Pipeline &amp; Cyclic Convergence Simulator</span>
+        <span class="tcs-fig-hint">Inspect the solver path above, then drag τ/P below to see why raw drift fools slow-time-constant orbits</span>
+      </div>
+      <div id="comp-solver-engine">
+  <svg class="sol-flow" viewBox="0 0 680 220" width="100%" role="img" aria-label="Solver architecture: nodal balance, implicit BDF step, damped Newton core with Jacobian block structure, and the four solver drivers.">
+    <defs>
+      <marker id="sol-mk" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="sol-mk"/></marker>
+    </defs>
+  </svg>
+
+  <div class="sol-widget">
+    <div class="sol-controls">
+      <label class="sol-ctl"><span class="sol-ctl-k">&#964;/P</span>
+        <input class="sol-tau" type="range" min="0.5" max="12" step="0.1" value="8" aria-label="Slowest time constant over orbit period, in orbits">
+        <output class="sol-tau-out">8.0</output></label>
+      <div class="sol-ctl" style="flex:0 1 auto"><span class="sol-ctl-k">tol_k</span>
+        <div class="sol-seg" role="group" aria-label="Target tolerance tol_k">
+          <button type="button" data-tol="0.1" aria-pressed="false">0.1 K</button>
+          <button type="button" data-tol="0.01" aria-pressed="true">0.01 K</button>
+          <button type="button" data-tol="0.001" aria-pressed="false">0.001 K</button>
+        </div></div>
+    </div>
+    <div class="sol-legend" aria-hidden="true">
+      <span><i class="sol-sw"></i>true error |T<sub>n</sub> &#8722; T<sub>&#8734;</sub>|</span>
+      <span><i class="sol-sw sol-sw-d"></i>single-orbit drift d<sub>n</sub> = |T<sub>n</sub>(P) &#8722; T<sub>n</sub>(0)|</span>
+      <span><i class="sol-sw sol-sw-t"></i>tol_k</span>
+      <span><i class="sol-sw sol-sw-n"></i>naive stop</span>
+      <span><i class="sol-sw sol-sw-a"></i>as-built stop</span>
+    </div>
+    <div class="sol-chart-wrap">
+      <svg class="sol-chart" viewBox="0 0 680 250" width="100%" role="img" aria-label="Cyclic convergence over orbits, log scale"></svg>
+      <div class="sol-tip" hidden></div>
+    </div>
+    <div class="sol-stats">
+      <div class="sol-stat"><div class="sol-stat-k">&#961; = e<sup>&#8722;P/&#964;</sup></div><div class="sol-stat-v" data-o="rho"></div><div class="sol-stat-s" data-o="rho-s"></div></div>
+      <div class="sol-stat"><div class="sol-stat-k">amplification &#961;/(1&#8722;&#961;)</div><div class="sol-stat-v" data-o="amp"></div><div class="sol-stat-s" data-o="amp-s"></div></div>
+      <div class="sol-stat"><div class="sol-stat-k"><span class="sol-pip sol-pip-n"></span>naive: d<sub>n</sub> &lt; tol</div><div class="sol-stat-v" data-o="nv"></div><div class="sol-stat-s" data-o="nv-s"></div></div>
+      <div class="sol-stat"><div class="sol-stat-k"><span class="sol-pip sol-pip-a"></span>as-built: d<sub>n</sub>/(1&#8722;&#961;&#770;) &lt; tol</div><div class="sol-stat-v" data-o="ab"></div><div class="sol-stat-s" data-o="ab-s"></div></div>
+      <div class="sol-stat"><div class="sol-stat-k">review: d<sub>n</sub>&#961;&#770;/(1&#8722;&#961;&#770;) &lt; tol</div><div class="sol-stat-v" data-o="rv"></div><div class="sol-stat-s" data-o="rv-s"></div></div>
+      <div class="sol-stat"><div class="sol-stat-k">extra orbits vs naive</div><div class="sol-stat-v" data-o="ex"></div><div class="sol-stat-s" data-o="ex-s"></div></div>
+    </div>
+    <div class="sol-cap">Single slow mode, start offset E<sub>0</sub> = 10 K; &#961;&#770; = max of last two drift ratios, as in _cycle_error_estimate.</div>
+  </div>
+</div>
+    </div>
+  </section>
+
+  <!-- SECTION 6: TRUST AUDIT & REBUILD BLUEPRINT -->
+  <section class="tcs-sec" id="sec-audit">
+    <div class="tcs-sec-head">
+      <span class="tcs-sec-num">06</span>
+      <h2>Trust Audit &amp; Blueprint for a Clean Core</h2>
+      <span class="tcs-sec-files">Keep · Harden · Replace</span>
+    </div>
+    <p class="tcs-p">
+      The core physics equations are not slop—they are clean, vectorized, and independently verified. What makes the codebase hard to trust
+      as a reusable foundation is <strong>missing defensive contracts, ad-hoc error semantics, and a few numerical shortcuts</strong> left over
+      from rushing to produce study tables. Here is the module-by-module verdict:
+    </p>
+    <div class="tcs-table-wrap">
+      <table class="tcs-table">
+        <thead>
+          <tr>
+            <th>Module</th>
+            <th>Verdict</th>
+            <th>Keep Verbatim</th>
+            <th>Open Gaps / Fragile Pieces</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>types.py</code><br /><span style="color:var(--muted-foreground)">488 LOC</span></td>
+            <td><span class="tcs-pill is-harden">Harden</span></td>
+            <td>SI units, LVLH/body frame definitions, frozen dataclasses, clean M1→M2 data seam.</td>
+            <td>Prose-only module contract (no <code>Protocol</code>s); zero <code>__post_init__</code> checks on <code>Band</code>/<code>Finish</code>/<code>EnvParams</code>; <code>Corner</code> couples optics and joints.</td>
+          </tr>
+          <tr>
+            <td><code>finishes.py</code><br /><span style="color:var(--muted-foreground)">278 LOC</span></td>
+            <td><span class="tcs-pill is-harden">Harden</span></td>
+            <td>Read-only finish catalog, reviewed clear-anodize nominal (S7 fixed), explicit specular &amp; adhesive flags.</td>
+            <td>Single <code>ε</code> band breaks aged bare metals (<code>α/ε = 27.5</code>); mixed nominal bases (midpoint vs reviewed); string-encoded <code>"fixed:a:e"</code> keys.</td>
+          </tr>
+          <tr>
+            <td><code>env.py</code><br /><span style="color:var(--muted-foreground)">406 LOC</span></td>
+            <td><span class="tcs-pill is-keep">Keep + Polish</span></td>
+            <td>LVLH Sun vector, closed-form eclipse &amp; plate-to-sphere Earth VF, 100×144 surface-cap albedo quadrature.</td>
+            <td>Discrete eclipse sampling jitter; global sub-satellite SZA clamped at night; hidden <code>R_E</code> vs <code>R_E+30 km</code> split; OCR-uncertain inline tables.</td>
+          </tr>
+          <tr>
+            <td><code>radiation.py</code><br /><span style="color:var(--muted-foreground)">490 LOC</span></td>
+            <td><span class="tcs-pill is-harden">Harden</span></td>
+            <td>Seeded cosine-weighted MC ray caster, S1/S2/S3 fixes, Gebhart linear solve, symmetrized <code>RadLink</code> grouping.</td>
+            <td><code>box_patches</code> lacks <code>omit_faces</code>/cut-out (S4 root cause); <code>max_leak=0.01</code> default too loose; no overlap pre-pass; <code>gebhart</code> skips row-sum/NaN/singular checks; diffuse-only solar cavity.</td>
+          </tr>
+          <tr>
+            <td><code>network.py</code><br /><span style="color:var(--muted-foreground)">569 LOC</span></td>
+            <td><span class="tcs-pill is-keep">Keep + Polish</span></td>
+            <td><code>CompiledNetwork</code> flat indexing, <code>bincount</code> analytical Jacobian, smooth <code>(1+r⁸)⁻¹/⁸</code> power limit, strict hysteresis.</td>
+            <td><code>validate()</code> lets <code>NaN</code> switch thresholds, zero-hysteresis <code>t_off == t_on</code>, and duplicate link names pass; public flow helpers recompile every call.</td>
+          </tr>
+          <tr>
+            <td><code>solve.py</code><br /><span style="color:var(--muted-foreground)">585 LOC</span></td>
+            <td><span class="tcs-pill is-rethink">Redesign Core</span></td>
+            <td>Analytical Jacobian assembly, S5 round-off-scaled residual test, S6 contraction-factor concept, breakpoint grid landing.</td>
+            <td>No Newton line search (per-node <code>T/2</code> clamp bends step direction); switches only flip at step ends (no event location); <code>2^K</code> cold-start branches; <code>cycle_error_k</code> reports raw drift; orbit marching is slow at high <code>τ/P</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Blueprint: 6 Rules for Rebuilding a Trustworthy Thermal Core</h3>
+    <div class="tcs-steps">
+      <div class="tcs-step">
+        <div class="tcs-step-n">01 · Enforce Contracts in Types</div>
+        <div class="tcs-step-h">Validate invariants at construction, not only in tests</div>
+        <div class="tcs-step-b">
+          Put <code>__post_init__</code> range/finiteness checks on <code>Band</code>, <code>Finish</code>, <code>EnvParams</code>, and <code>ThermalSwitch</code>.
+          Split optical and conduction uncertainty out of <code>Corner</code>, add <code>emittance_aged</code>, replace <code>"fixed:a:e"</code> with a typed
+          <code>FixedFinish</code>, and define formal <code>Protocol</code> boundaries matching repo conventions.
+        </div>
+      </div>
+      <div class="tcs-step">
+        <div class="tcs-step-n">02 · Make Environment Parameters Explicit</div>
+        <div class="tcs-step-h">Exact eclipse knots &amp; parameterized atmosphere</div>
+        <div class="tcs-step-b">
+          Insert analytical eclipse entry/exit timestamps into <code>FluxHistory</code> (or cell-average sunlit fractions) so β sweeps are smooth.
+          Expose <code>r_source_m</code> and SZA model choice as explicit config fields, move tabulated climate pairs to a cited data file, and shrink the
+          albedo grid to 50×72 (identical to 0.01 W/m² and ~10× faster).
+        </div>
+      </div>
+      <div class="tcs-step">
+        <div class="tcs-step-n">03 · Guard Enclosure Geometry Up Front</div>
+        <div class="tcs-step-h">Pre-pass validation + separate leak accounting</div>
+        <div class="tcs-step-b">
+          Run a pre-pass before ray casting to reject overlapping coplanar patches and check closed-enclosure net area-normal ≈ 0. Add
+          <code>box_patches(..., omit_faces=...)</code> + footprint cut-out helpers, track <code>miss</code> / <code>back_hit</code> / <code>coplanar</code>
+          leaks separately (failing on any unexpected back-hit), and report <code>max|F_final − F_raw|</code> against Monte-Carlo σ.
+        </div>
+      </div>
+      <div class="tcs-step">
+        <div class="tcs-step-n">04 · Globalize Newton &amp; Locate Switch Events</div>
+        <div class="tcs-step-h">Backtracking line search + zero-crossing roots</div>
+        <div class="tcs-step-b">
+          Replace the ad-hoc 30 K cap + per-component <code>T/2</code> clamp with a merit-function Armijo backtracking line search preserving Newton
+          direction and positivity. For latching switches, interpolate threshold crossings inside a step instead of flipping blindly at step ends.
+        </div>
+      </div>
+      <div class="tcs-step">
+        <div class="tcs-step-n">05 · Shoot Periodic Orbits Instead of Marching</div>
+        <div class="tcs-step-h">Borrow Poincaré-map shooting from iss_thermal_extremes</div>
+        <div class="tcs-step-b">
+          The sibling prototype in <code>packages/analysis/.../iss_thermal_extremes/model.py</code> solves <code>T₀ = Φ(T₀)</code> directly via Newton/secant
+          shooting on the one-orbit map <code>Φ</code>. For cold-case orbits with <code>τ/P ≥ 8</code>, shooting converges in ~5–8 orbit evaluations
+          instead of marching 50–80 orbits—and reports true periodic residual directly.
+        </div>
+      </div>
+      <div class="tcs-step">
+        <div class="tcs-step-n">06 · Promote Core Into packages/analysis</div>
+        <div class="tcs-step-h">Keep payload assumptions &amp; studies out of the core</div>
+        <div class="tcs-step-b">
+          House the rebuilt 6-module core under <code>packages/analysis/src/analysis/lib/thermal/</code> so it runs under the repository's
+          <code>ruff</code>, <code>mypy --strict</code>, and <code>pytest</code> gates automatically, while keeping every payload geometry and
+          study sweep in its own thin study folder that imports the core cleanly.
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+<script>
+
+(function () {
+  var root = document.getElementById("comp-core-architecture");
+  if (!root) return;
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = root.querySelector(".arch-svg");
+  var gEdges = svg.querySelector(".arch-edges");
+  var gNodes = svg.querySelector(".arch-nodes");
+
+  var NODES = [
+    { id: "types", x: 334, y: 10, w: 112, name: "types.py", sub: "contract \u00b7 488 LOC", loc: "488 LOC",
+      api: ["Node", "ThermalSwitch", "Conductor", "RadLink", "Network", "LoadSchedule", "SteadyResult", "TransientResult", "SwitchSense", "Finish", "Optical", "FluxHistory", "Patch", "ViewFactors", "c_to_k", "k_to_c", "T_SPACE_K"],
+      imports: "numpy only (no tcs imports)",
+      inv: [["ok", "Data only: no physics, no I/O; frozen dataclasses"],
+            ["ok", "SI units; kelvin inside the model, deg C only in reports"],
+            ["ok", "Flow + from node_a to node_b; load + into node"]],
+      badge: ["Contract", "info"] },
+    { id: "finishes", x: 112, y: 92, w: 112, name: "finishes.py", sub: "278 LOC", loc: "278 LOC",
+      api: ["get_finish", "optical", "fixed_finish_name", "FINISHES"],
+      imports: ".types",
+      inv: [["ok", "lo / nom / hi band per property; Corner picks one level each"],
+            ["ok", "Aged never below new; HOT = high alpha, low eps"],
+            ["fixed", "S7 clear-anodize nominal: regression test passes"],
+            ["open", "N4: one emittance band, so copper tarnish cannot raise eps"]],
+      badge: ["Verified \u00b7 S7 fixed", "success"] },
+    { id: "radiation", x: 248, y: 92, w: 112, name: "radiation.py", sub: "490 LOC", loc: "490 LOC",
+      api: ["view_factors", "gebhart", "radiation_links", "absorbed_fractions", "rect_patch", "box_patches", "box_patches_split", "parallel_rect_view_factor", "perpendicular_rect_view_factor"],
+      imports: ".types",
+      inv: [["ok", "Monte Carlo view factors + reciprocity -> Gebhart -> RadLink area factors"],
+            ["fixed", "S1-S4 (coincident / back-side hits, silent reciprocity, leak): tests pass"],
+            ["open", "N8: link names rad:<a>:<b> repeat across enclosures"],
+            ["open", "N11: opening flux treated as diffuse (crude for direct Sun)"]],
+      badge: ["Tests pass \u00b7 source not re-audited", "info"] },
+    { id: "env", x: 384, y: 92, w: 112, name: "env.py", sub: "406 LOC", loc: "406 LOC",
+      api: ["face_fluxes", "orbit_period_s", "eclipse_fraction", "earth_view_factor", "attitude_matrix", "axis_aligned_rotations", "random_rotations", "ENV_SETS"],
+      imports: ".types",
+      inv: [["ok", "LVLH: +x ram, +z nadir; beta > 0 puts the Sun on -y"],
+            ["ok", "Fluxes are incident and unblocked; alpha, eps, area applied by caller"],
+            ["ok", "Eclipse edge error <= one sample; use >= 360 samples / orbit"],
+            ["open", "N13: private _sun_lvlh truncates integer arrays"]],
+      badge: ["Verified", "success"] },
+    { id: "network", x: 520, y: 92, w: 112, name: "network.py", sub: "569 LOC", loc: "569 LOC",
+      api: ["compile_network", "validate", "residual_jacobian", "link_conductances", "conductance_matrix", "conductor_flows", "radiation_flows", "node_residual", "update_switches", "loads_at_times", "schedule_at", "steady_loads", "breakpoints", "n_switches", "initial_switch_states"],
+      imports: ".types (SIGMA_W_PER_M2_K4, FloatArray, LoadSchedule, Network, SwitchSense)",
+      inv: [["ok", "R = Q - sum(out flows); boundary rows NOT zeroed in residual_jacobian"],
+            ["ok", "Analytic J incl. soft-limit factor (1 + r^8)^(-9/8); FD match 4e-10"],
+            ["ok", "Hysteresis: OFF->ON if sensed > t_on; ON->OFF if sensed < t_off (strict)"],
+            ["ok", "validate: finite G, A >= 0; every diffusion node reaches a boundary"],
+            ["open", "Duplicate conductor / link names accepted (N8 remainder)"],
+            ["open", "NaN t_on / t_off pass validate; t_off == t_on (zero band) allowed"]],
+      badge: ["Verified \u00b7 2 open notes", "success"] },
+    { id: "solve", x: 520, y: 166, w: 112, name: "solve.py", sub: "585 LOC", loc: "585 LOC",
+      api: ["solve_steady", "solve_steady_branches", "solve_transient", "solve_cyclic"],
+      imports: ".network (9 names incl. residual_jacobian, update_switches_c), .types",
+      inv: [["ok", "Switch states frozen inside every Newton solve"],
+            ["ok", "BE on first step / after switch change / in splits; BDF2 if h/h_prev <= 2"],
+            ["fixed", "S5: |F| < 1e-6 W + 8 eps scale, or step < 1e-10 K (L58-59, 137-151)"],
+            ["fixed", "S6: stop on d_n / (1 - rho) < tol_k (L541, L555-585)"],
+            ["open", "No residual line search; switch events at step ends only (N6)"],
+            ["open", "cycle_error_k reports raw drift d_n, not the error estimate"]],
+      badge: ["S5 + S6 fixed", "success"] },
+    { id: "payload", x: 124, y: 254, w: 112, name: "payload.py", sub: "M2 \u00b7 1424 LOC", loc: "1424 LOC", dim: true,
+      api: ["build_payload", "conductor_table", "node_capacitances", "cavity_view_factors", "compute_cavity_view_factors", "power_by_node", "eps_loss_w", "DesignConfig", "PayloadModel"],
+      imports: ".finishes, .radiation, .types (no network / solve)",
+      inv: [["ok", "Emits Node / Conductor / RadLink lists; calls no solver"],
+            ["ok", "Closed cavity of inward walls; openings are black patches"],
+            ["open", "No leak_fraction assert found by the M1 review"]],
+      badge: ["M2 \u00b7 outside M1 review", "muted"] },
+    { id: "boundaries", x: 336, y: 254, w: 112, name: "boundaries.py", sub: "M2 \u00b7 1396 LOC", loc: "1396 LOC", dim: true,
+      api: ["build_case", "solve_case_steady", "solve_case_steady_branches", "summarize", "heat_flows", "energy_check", "facility_heat", "cached_face_fluxes"],
+      imports: ".env, .finishes, .network, .payload, .radiation, .solve, .types",
+      inv: [["ok", "CaseModel = Network + LoadSchedule + steady_loads_w"],
+            ["ok", "Multistable: returns the branch whose states equal initial_on"],
+            ["ok", "No consistent branch -> RuntimeError (use a transient)"]],
+      badge: ["M2 \u00b7 outside M1 review", "muted"] },
+    { id: "studies", x: 510, y: 254, w: 148, name: "studies/search/duty", long: true, sub: "M3 \u00b7 6241 LOC", loc: "3319 + 1025 + 1897 LOC", dim: true,
+      api: ["solve_spec", "run_specs", "attitude_survey", "cooldown_study", "design_search", "run_duty", "duty_study"],
+      imports: "studies: .boundaries .env .finishes .payload .solve; design_search: .finishes .payload .studies .types; duty_cycle: .boundaries .env .network .payload .solve .studies",
+      inv: [["ok", "Calls solve_cyclic / solve_transient directly"],
+            ["ok", "Full: dt 30 s, tol_k 0.02 K, 150 / 400 orbits; quick: 60 s, 0.1 K, 40 / 60"],
+            ["ok", "Solver RuntimeError -> converged=False row"]],
+      badge: ["M3 \u00b7 outside M1 review", "muted"] }
+  ];
+
+  var EDGES = [
+    { f: "types", t: "finishes", d: "M390 44V68H168V90" },
+    { f: "types", t: "radiation", d: "M390 44V68H304V90" },
+    { f: "types", t: "env", d: "M390 44V68H440V90" },
+    { f: "types", t: "network", d: "M390 44V68H576V90" },
+    { f: "types", t: "solve", d: "M390 44V68H660V183H634" },
+    { f: "finishes", t: "payload", d: "M168 126L176 252", l: "Finish / Optical", lx: 171, ly: 186 },
+    { f: "radiation", t: "payload", d: "M304 126L220 252", l: "Patch \u2192 ViewFactors \u2192 RadLink", lx: 288, ly: 153 },
+    { f: "env", t: "boundaries", d: "M440 126L384 252", l: "FluxHistory", lx: 409, ly: 199 },
+    { f: "network", t: "solve", d: "M576 126V164", l: "Network", lx: 584, ly: 149, a: "start" },
+    { f: "network", t: "boundaries", d: "M552 126L420 252", dashed: true,
+      tip: "conductor_flows, radiation_flows, loads_at_times, steady_loads, n_switches, initial_switch_states" },
+    { f: "solve", t: "boundaries", d: "M528 200L436 252", l: "SteadyResult", lx: 496, ly: 221 },
+    { f: "solve", t: "studies", d: "M600 200V252", l: "TransientResult", lx: 600, ly: 232 },
+    { f: "payload", t: "boundaries", d: "M236 271H334", l: "PayloadModel", lx: 285, ly: 266 },
+    { f: "boundaries", t: "studies", d: "M448 271H508", l: "CaseModel", lx: 478, ly: 266 }
+  ];
+
+  function el(tag, attrs, parent) {
+    var n = document.createElementNS(NS, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+
+  var edgeEls = EDGES.map(function (e) {
+    var g = el("g", { "class": "arch-edge" + (e.dashed ? " arch-dashed" : "") }, gEdges);
+    var p = el("path", { d: e.d, "marker-end": "url(#arch-mk)" }, g);
+    if (e.tip) { var tt = el("title", {}, g); tt.textContent = e.tip; }
+    if (e.l) {
+      var t = el("text", { "class": "arch-elabel", x: e.lx, y: e.ly, "text-anchor": e.a || "middle" }, g);
+      t.textContent = e.l;
+    }
+    return { g: g, p: p, e: e };
+  });
+
+  var nodeEls = {};
+  NODES.forEach(function (n) {
+    var g = el("g", { "class": "arch-node" + (n.dim ? " arch-dim" : ""), tabindex: "0", role: "button",
+      "aria-label": n.name + ", " + n.loc, "aria-pressed": "false" }, gNodes);
+    el("rect", { x: n.x, y: n.y, width: n.w, height: 34, rx: 6 }, g);
+    var t1 = el("text", { "class": "arch-name" + (n.long ? " arch-long" : ""), x: n.x + n.w / 2, y: n.y + 15, "text-anchor": "middle" }, g);
+    t1.textContent = n.name;
+    var t2 = el("text", { "class": "arch-sub", x: n.x + n.w / 2, y: n.y + 28, "text-anchor": "middle" }, g);
+    t2.textContent = n.sub;
+    g.addEventListener("click", function () { select(n.id); });
+    g.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(n.id); }
+    });
+    nodeEls[n.id] = g;
+  });
+
+  var dName = root.querySelector(".arch-dname");
+  var dBadge = root.querySelector(".arch-badge");
+  var dLoc = root.querySelector(".arch-dloc");
+  var dChips = root.querySelector(".arch-chips");
+  var dImp = root.querySelector(".arch-imp");
+  var dList = root.querySelector(".arch-list");
+
+  function renderDetail(n) {
+    dName.textContent = n.name;
+    dBadge.textContent = n.badge[0];
+    dBadge.setAttribute("data-tone", n.badge[1]);
+    dLoc.textContent = n.loc;
+    dChips.textContent = "";
+    n.api.forEach(function (a) {
+      var c = document.createElement("span");
+      c.className = "arch-chip";
+      c.textContent = a;
+      dChips.appendChild(c);
+    });
+    dImp.textContent = n.imports;
+    dList.textContent = "";
+    n.inv.forEach(function (it) {
+      var li = document.createElement("li");
+      var tag = document.createElement("span");
+      tag.className = "arch-tag";
+      tag.setAttribute("data-k", it[0]);
+      tag.textContent = it[0] === "ok" ? "OK" : it[0].toUpperCase();
+      var tx = document.createElement("span");
+      tx.textContent = it[1];
+      li.appendChild(tag);
+      li.appendChild(tx);
+      dList.appendChild(li);
+    });
+  }
+
+  function select(id) {
+    svg.classList.add("arch-has-sel");
+    var up = {}, down = {};
+    edgeEls.forEach(function (x) {
+      var isUp = x.e.t === id, isDown = x.e.f === id;
+      x.g.classList.toggle("is-up", isUp);
+      x.g.classList.toggle("is-down", isDown);
+      x.p.setAttribute("marker-end", isUp ? "url(#arch-mk-up)" : isDown ? "url(#arch-mk-down)" : "url(#arch-mk)");
+      if (isUp) up[x.e.f] = true;
+      if (isDown) down[x.e.t] = true;
+      if (isUp || isDown) gEdges.appendChild(x.g);
+    });
+    NODES.forEach(function (n) {
+      var g = nodeEls[n.id];
+      g.classList.toggle("is-sel", n.id === id);
+      g.classList.toggle("is-up", !!up[n.id]);
+      g.classList.toggle("is-down", !!down[n.id]);
+      g.setAttribute("aria-pressed", n.id === id ? "true" : "false");
+      if (n.id === id) renderDetail(n);
+    });
+  }
+
+  select("solve");
+})();
+
+(function () {
+  var root = document.getElementById('comp-env-orbit');
+  if (!root) return;
+  var NS = 'http://www.w3.org/2000/svg';
+  // ---- physics: constants and equations of tcs/env.py ----
+  var R_E = 6378.14e3, MU = 3.986004418e14, R_S = R_E + 30.0e3, ALT = 410.0e3, N_STEPS = 360;
+  var N_PHI = 100, N_PSI = 144;
+  var SZA_C = [1.3798e-3, -2.1793e-5, 6.0372e-8, 4.9115e-9];
+  var ENVS = { COLD: { S: 1322, a: 0.16, olr: 200 }, NOMINAL: { S: 1367, a: 0.22, olr: 234 }, HOT: { S: 1414, a: 0.31, olr: 274 } };
+  var FACES = [
+    { n: [1, 0, 0], k: '+x', d: 'ram' }, { n: [-1, 0, 0], k: '-x', d: 'wake' },
+    { n: [0, 1, 0], k: '+y', d: 'stbd' }, { n: [0, -1, 0], k: '-y', d: 'port' },
+    { n: [0, 0, 1], k: '+z', d: 'nadir' }, { n: [0, 0, -1], k: '-z', d: 'zenith' }
+  ];
+  var NF = FACES.length;
+  function orbitPeriod(h) { var r = R_E + h; return 2 * Math.PI * Math.sqrt(r * r * r / MU); }
+  function eclipseFraction(bDeg, h) {
+    var r = R_E + h, cb = Math.cos(bDeg * Math.PI / 180);
+    if (cb <= 0) return 0;
+    var arg = Math.sqrt(h * (h + 2 * R_E)) / (r * cb);
+    return arg >= 1 ? 0 : Math.acos(arg) / Math.PI;
+  }
+  function earthViewFactor(n, h) {
+    var g = Math.acos(Math.max(-1, Math.min(1, n[2] / Math.hypot(n[0], n[1], n[2]))));
+    var H = (R_E + h) / R_S, rho = Math.asin(1 / H);
+    if (g <= Math.PI / 2 - rho) return Math.cos(g) / (H * H);
+    if (g >= Math.PI / 2 + rho) return 0;
+    var x = Math.sqrt(H * H - 1), sg = Math.sin(g), cg = Math.cos(g);
+    var t1 = 0.5 - Math.asin(Math.min(1, x / (H * sg))) / Math.PI;
+    var ac = Math.max(-1, Math.min(1, -x * cg / sg));
+    var root = Math.sqrt(Math.max(0, 1 - H * H * cg * cg));
+    return Math.max(0, t1 + (cg * Math.acos(ac) - x * root) / (Math.PI * H * H));
+  }
+  function szaCorr(zDeg) {
+    var z = Math.min(90, Math.max(0, zDeg));
+    return SZA_C[0] * z + SZA_C[1] * z * z + SZA_C[2] * z * z * z + SZA_C[3] * z * z * z * z;
+  }
+  var VF = FACES.map(function (f) { return earthViewFactor(f.n, ALT); });
+  var CAP = (function buildCap() {
+    var rs = R_E + ALT, phiMax = Math.acos(R_S / rs), N = N_PHI * N_PSI;
+    var np = new Float64Array(N * 3), w = new Float64Array(N * NF), wsum = new Float64Array(NF), k = 0;
+    for (var i = 0; i < N_PHI; i++) {
+      var p = (i + 0.5) * phiMax / N_PHI;
+      for (var j = 0; j < N_PSI; j++, k++) {
+        var q = (j + 0.5) * 2 * Math.PI / N_PSI;
+        var nx = Math.sin(p) * Math.cos(q), ny = Math.sin(p) * Math.sin(q), nz = -Math.cos(p);
+        np[3 * k] = nx; np[3 * k + 1] = ny; np[3 * k + 2] = nz;
+        var dx = R_S * nx, dy = R_S * ny, dz = R_S * nz + rs, dist = Math.hypot(dx, dy, dz);
+        dx /= dist; dy /= dist; dz /= dist;
+        var dA = R_S * R_S * Math.sin(p) * (phiMax / N_PHI) * (2 * Math.PI / N_PSI);
+        var base = Math.max(0, -(nx * dx + ny * dy + nz * dz)) * dA / (Math.PI * dist * dist);
+        for (var f = 0; f < NF; f++) {
+          var c = FACES[f].n[0] * dx + FACES[f].n[1] * dy + FACES[f].n[2] * dz;
+          var wf = c > 0 ? base * c : 0; w[k * NF + f] = wf; wsum[f] += wf;
+        }
+      }
+    }
+    for (var f2 = 0; f2 < NF; f2++) {
+      var s = wsum[f2] > 0 ? VF[f2] / wsum[f2] : 0;
+      for (var m = 0; m < N; m++) w[m * NF + f2] *= s;
+    }
+    return { np: np, w: w, N: N };
+  })();
+  var cache = {};
+  function history(bDeg) {
+    if (cache[bDeg]) return cache[bDeg];
+    var b = bDeg * Math.PI / 180, cb = Math.cos(b), sb = Math.sin(b), r = R_E + ALT;
+    var sol = new Float64Array(N_STEPS * NF), alb = new Float64Array(N_STEPS * NF);
+    var lit = new Uint8Array(N_STEPS), sza = new Float64Array(N_STEPS), np = CAP.np, w = CAP.w;
+    for (var t = 0; t < N_STEPS; t++) {
+      var u = 2 * Math.PI * t / N_STEPS;
+      var sx = -cb * Math.sin(u), sy = -sb, sz = -cb * Math.cos(u);
+      var cs = cb * Math.cos(u), perp = r * Math.sqrt(Math.max(0, 1 - cs * cs));
+      var L = !(cs < 0 && perp < R_E); lit[t] = L ? 1 : 0;
+      sza[t] = Math.acos(Math.max(-1, Math.min(1, cs))) * 180 / Math.PI;
+      for (var f = 0; f < NF; f++) {
+        var d = FACES[f].n[0] * sx + FACES[f].n[1] * sy + FACES[f].n[2] * sz;
+        sol[t * NF + f] = L && d > 0 ? d : 0;
+      }
+      var a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0;
+      for (var k = 0; k < CAP.N; k++) {
+        var lam = np[3 * k] * sx + np[3 * k + 1] * sy + np[3 * k + 2] * sz;
+        if (lam <= 0) continue;
+        var o = k * NF;
+        a0 += lam * w[o]; a1 += lam * w[o + 1]; a2 += lam * w[o + 2];
+        a3 += lam * w[o + 3]; a4 += lam * w[o + 4]; a5 += lam * w[o + 5];
+      }
+      var acc = [a0, a1, a2, a3, a4, a5];
+      for (var f3 = 0; f3 < NF; f3++) alb[t * NF + f3] = acc[f3];
+    }
+    cache[bDeg] = { sol: sol, alb: alb, lit: lit, sza: sza };
+    return cache[bDeg];
+  }
+  function fluxes(h, env, sza, mode, tIdx) {
+    var out = [], t0 = mode === 'inst' ? tIdx : 0, t1 = mode === 'inst' ? tIdx + 1 : N_STEPS, n = t1 - t0;
+    for (var f = 0; f < NF; f++) {
+      var S = 0, A = 0;
+      for (var t = t0; t < t1; t++) {
+        S += env.S * h.sol[t * NF + f];
+        A += env.S * (env.a + (sza ? szaCorr(h.sza[t]) : 0)) * h.alb[t * NF + f];
+      }
+      out.push({ s: S / n, a: A / n, ir: env.olr * VF[f] });
+    }
+    return out;
+  }
+
+  // ---- state and DOM ----
+  var st = { beta: 0, env: 'NOMINAL', u: 40, mode: 'avg', sza: true, play: false, narrow: false };
+  var svg = root.querySelector('.env-svg'), gL = root.querySelector('.env-left'), gR = root.querySelector('.env-right');
+  var tip = root.querySelector('.env-tip'), stats = root.querySelector('.env-stats');
+  function el(tag, attrs, parent, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function fmt(v, d) { return v.toFixed(d); }
+  function sgn(v) { return (v > 0 ? '+' : v < 0 ? '\u2212' : '+') + Math.abs(v); }
+
+  // ---- left panel: orbit plane seen from +h (orbit normal toward the viewer) ----
+  var CX = 186, CY = 146, RE_PX = 86, RO_PX = RE_PX * (R_E + ALT) / R_E;
+  function drawLeft() {
+    while (gL.firstChild) gL.removeChild(gL.firstChild);
+    var b = st.beta * Math.PI / 180, cb = Math.cos(b), sb = Math.abs(Math.sin(b));
+    var f = eclipseFraction(st.beta, ALT), u = st.u * Math.PI / 180;
+    el('text', { x: 8, y: 16, 'class': 'env-hd' }, gL, 'ORBIT PLANE  \u00b7  VIEW FROM +h');
+    el('text', { x: 8, y: 30, 'class': 'env-t-sm' }, gL, 'to scale, h = 410 km; +y LVLH points into page');
+    // cylindrical umbra cut by the orbit plane: X^2 sin^2(beta) + Y^2 < R^2, X >= 0 (anti-Sun)
+    var xMax = 340 - CX + 4, pts = [];
+    for (var i = 0; i <= 80; i++) {
+      var Y = -RE_PX + 2 * RE_PX * i / 80, root2 = Math.sqrt(Math.max(0, RE_PX * RE_PX - Y * Y));
+      var X = sb < 1e-9 ? xMax : Math.min(xMax, root2 / sb);
+      pts.push((CX + X).toFixed(2) + ',' + (CY + Y).toFixed(2));
+    }
+    pts.push(CX + ',' + (CY + RE_PX), CX + ',' + (CY - RE_PX));
+    el('polygon', { points: pts.join(' '), fill: 'var(--muted-foreground)', 'fill-opacity': 0.16, stroke: 'var(--muted-foreground)', 'stroke-opacity': 0.45, 'stroke-dasharray': '3 3' }, gL);
+    el('text', { x: 334, y: CY - 8, 'text-anchor': 'end', 'class': 'env-t-sm' }, gL, 'umbra');
+    el('text', { x: 334, y: CY + 5, 'text-anchor': 'end', 'class': 'env-t-sm' }, gL, 'cyl. R\u2091');
+    // Earth: day and night halves
+    el('circle', { cx: CX, cy: CY, r: RE_PX, fill: 'color-mix(in srgb, var(--chart-2) 18%, var(--card))', stroke: 'var(--chart-2)', 'stroke-opacity': 0.5 }, gL);
+    el('path', { d: 'M' + CX + ',' + (CY - RE_PX) + ' A' + RE_PX + ',' + RE_PX + ' 0 0 1 ' + CX + ',' + (CY + RE_PX) + ' Z', fill: 'var(--foreground)', 'fill-opacity': 0.14 }, gL);
+    el('text', { x: CX - 40, y: CY + 4, 'text-anchor': 'middle', 'class': 'env-t' }, gL, 'day');
+    el('text', { x: CX + 40, y: CY + 4, 'text-anchor': 'middle', 'class': 'env-t' }, gL, 'night');
+    // orbit ring, sunlit and eclipse arcs. Screen position at u: (CX - r cos u, CY + r sin u)
+    function P(ang, r) { return [CX - r * Math.cos(ang), CY + r * Math.sin(ang)]; }
+    el('circle', { cx: CX, cy: CY, r: RO_PX, fill: 'none', stroke: 'var(--chart-1)', 'stroke-width': 2 }, gL);
+    if (f > 0) {
+      var a0 = Math.PI - Math.PI * f, a1 = Math.PI + Math.PI * f, p0 = P(a0, RO_PX), p1 = P(a1, RO_PX);
+      el('path', { d: 'M' + p0[0] + ',' + p0[1] + ' A' + RO_PX + ',' + RO_PX + ' 0 ' + (f > 0.5 ? 1 : 0) + ' 0 ' + p1[0] + ',' + p1[1], fill: 'none', stroke: 'var(--foreground)', 'stroke-width': 4 }, gL);
+      [a0, a1].forEach(function (a) { var q0 = P(a, RO_PX - 6), q1 = P(a, RO_PX + 10); el('line', { x1: q0[0], y1: q0[1], x2: q1[0], y2: q1[1], stroke: 'var(--foreground)', 'stroke-width': 1 }, gL); });
+      el('text', { x: 334, y: CY + RE_PX + 16, 'text-anchor': 'end', 'class': 'env-t-fg' }, gL, 'eclipse ' + fmt(f * orbitPeriod(ALT) / 60, 1) + ' min');
+    } else {
+      el('text', { x: 334, y: CY + RE_PX + 16, 'text-anchor': 'end', 'class': 'env-t-fg' }, gL, 'full sun (|\u03b2| > 69.98\u00b0)');
+    }
+    // noon / midnight ticks and direction of motion
+    el('text', { x: CX - RO_PX - 4, y: CY - 6, 'text-anchor': 'end', 'class': 'env-t-sm' }, gL, 'noon u=0');
+    var pm = P(Math.PI * 0.5, RO_PX + 12);
+    el('text', { x: pm[0], y: pm[1] + 8, 'text-anchor': 'middle', 'class': 'env-t-sm' }, gL, 'u=90\u00b0 \u2192');
+    // Sun glyph and projected rays
+    var sy0 = CY;
+    el('circle', { cx: 22, cy: sy0, r: 9, fill: 'var(--chart-1)' }, gL);
+    for (var rr = 0; rr < 8; rr++) {
+      var ang = rr * Math.PI / 4;
+      el('line', { x1: 22 + 12 * Math.cos(ang), y1: sy0 + 12 * Math.sin(ang), x2: 22 + 16 * Math.cos(ang), y2: sy0 + 16 * Math.sin(ang), stroke: 'var(--chart-1)', 'stroke-width': 1.5 }, gL);
+    }
+    el('text', { x: 8, y: sy0 + 32, 'class': 'env-t-sm' }, gL, 'Sun (proj.)');
+    el('text', { x: 8, y: sy0 + 44, 'class': 'env-t-sm' }, gL, 'cos\u03b2 ' + fmt(cb, 2));
+    // edge-on inset: beta elevation of the Sun above the orbit plane
+    var ix = 40, iy = 248;
+    el('line', { x1: ix - 32, y1: iy, x2: ix + 34, y2: iy, stroke: 'var(--muted-foreground)', 'stroke-width': 1.5 }, gL);
+    el('line', { x1: ix, y1: iy, x2: ix, y2: iy - 30, stroke: 'var(--muted-foreground)', 'stroke-width': 1, 'marker-end': 'url(#env-arw)' }, gL);
+    el('text', { x: ix + 4, y: iy - 24, 'class': 'env-t-sm' }, gL, '+h = \u2212y');
+    var bl = 30;
+    el('line', { x1: ix, y1: iy, x2: ix - bl * Math.cos(b), y2: iy - bl * Math.sin(b), stroke: 'var(--chart-1)', 'stroke-width': 2, 'marker-end': 'url(#env-arw)' }, gL);
+    el('text', { x: ix - 32, y: iy + 14, 'class': 'env-t-sm' }, gL, 'edge-on: \u03b2 ' + sgn(st.beta) + '\u00b0');
+    // spacecraft and LVLH triad
+    var sc = P(u, RO_PX), lit = history(st.beta).lit[st.u % 360] === 1;
+    var ram = [Math.sin(u), Math.cos(u)], nad = [Math.cos(u), -Math.sin(u)], L = 30;
+    function arrow(vec, len, col, w, dash) {
+      var a = { x1: sc[0], y1: sc[1], x2: sc[0] + vec[0] * len, y2: sc[1] + vec[1] * len, stroke: col, 'stroke-width': w, 'marker-end': 'url(#env-arw)' };
+      if (dash) a['stroke-dasharray'] = '3 2';
+      return el('line', a, gL);
+    }
+    arrow(ram, L, 'var(--foreground)', 1.5);
+    arrow(nad, L, 'var(--foreground)', 1.5);
+    el('text', { x: sc[0] + ram[0] * (L + 9), y: sc[1] + ram[1] * (L + 9) + 4, 'text-anchor': 'middle', 'class': 'env-t-fg' }, gL, '+x');
+    el('text', { x: sc[0] + nad[0] * (L + 9), y: sc[1] + nad[1] * (L + 9) + 4, 'text-anchor': 'middle', 'class': 'env-t-fg' }, gL, '+z');
+    var sunLen = 34 * cb;
+    if (sunLen > 2) {
+      arrow([-1, 0], sunLen, 'var(--chart-1)', 2, !lit);
+    }
+    el('rect', { x: sc[0] - 5, y: sc[1] - 5, width: 10, height: 10, rx: 2, fill: lit ? 'var(--card)' : 'var(--muted)', stroke: 'var(--foreground)', 'stroke-width': 1.5 }, gL);
+    // +y into page (cross in circle), drawn beside the body
+    var yd = Math.cos(u) < Math.sin(u) ? [-nad[0], -nad[1]] : [-ram[0], -ram[1]];
+    var yx = sc[0] + yd[0] * 15, yy = sc[1] + yd[1] * 15;
+    el('circle', { cx: yx, cy: yy, r: 5, fill: 'var(--card)', stroke: 'var(--foreground)', 'stroke-width': 1 }, gL);
+    el('path', { d: 'M' + (yx - 3) + ',' + (yy - 3) + ' L' + (yx + 3) + ',' + (yy + 3) + ' M' + (yx + 3) + ',' + (yy - 3) + ' L' + (yx - 3) + ',' + (yy + 3), stroke: 'var(--foreground)', 'stroke-width': 1 }, gL);
+    el('text', { x: yx + (yx < sc[0] ? -8 : 8), y: yy + 4, 'text-anchor': yx < sc[0] ? 'end' : 'start', 'class': 'env-t-fg' }, gL, '+y');
+    // legend chip
+    el('text', { x: 8, y: 46, 'class': 'env-t-sm' }, gL, 'sun vector (LVLH): (\u2212c\u03b2 sin u, \u2212s\u03b2, \u2212c\u03b2 cos u)');
+  }
+
+  // ---- right panel: stacked incident flux per face ----
+  var SER = [{ k: 's', n: 'Solar', c: 'var(--chart-1)' }, { k: 'a', n: 'Albedo', c: 'var(--chart-2)' }, { k: 'ir', n: 'Earth IR', c: 'var(--chart-3)' }];
+  var XMAX = 1600, BX = 92, BW = 186, ROW0 = 62, RH = 31, BH = 14;
+  function drawRight() {
+    while (gR.firstChild) gR.removeChild(gR.firstChild);
+    var env = ENVS[st.env], h = history(st.beta), data = fluxes(h, env, st.sza, st.mode, st.u % 360);
+    el('text', { x: 8, y: 16, 'class': 'env-hd' }, gR, (st.mode === 'avg' ? 'ORBIT-AVG' : 'AT u = ' + st.u + '\u00b0') + ' INCIDENT FLUX, W/m\u00b2');
+    var lx = 8;
+    SER.forEach(function (s) {
+      el('rect', { x: lx, y: 26, width: 10, height: 10, rx: 2, fill: s.c }, gR);
+      el('text', { x: lx + 14, y: 35, 'class': 'env-t' }, gR, s.n);
+      lx += 14 + s.n.length * 7 + 16;
+    });
+    el('text', { x: 332, y: 35, 'text-anchor': 'end', 'class': 'env-t-sm' }, gR, st.env + (st.sza ? ' \u00b7 SZA on' : ' \u00b7 SZA off'));
+    [0, 400, 800, 1200, 1600].forEach(function (v) {
+      var x = BX + BW * v / XMAX;
+      el('line', { x1: x, y1: ROW0 - 8, x2: x, y2: ROW0 + RH * NF - 10, stroke: v === 0 ? 'var(--tcs-axis)' : 'var(--tcs-grid)', 'stroke-width': 1 }, gR);
+      el('text', { x: x, y: ROW0 + RH * NF + 4, 'text-anchor': 'middle', 'class': 'env-tick' }, gR, String(v));
+    });
+    data.forEach(function (d, i) {
+      var y = ROW0 + i * RH, x = BX, tot = d.s + d.a + d.ir;
+      el('text', { x: 8, y: y + 8, 'class': 'env-t-fg' }, gR, FACES[i].k + ' ' + FACES[i].d);
+      el('text', { x: 8, y: y + 20, 'class': 'env-t-sm' }, gR, 'F\u2091 ' + fmt(VF[i], 3));
+      var segs = SER.map(function (s) { return { s: s, v: d[s.k] }; }).filter(function (o) { return o.v > 0.05; });
+      segs.forEach(function (o, j) {
+        var wpx = BW * o.v / XMAX, last = j === segs.length - 1, wd = last ? wpx : Math.max(0.5, wpx - 2);
+        // square at the baseline, 4px rounded data-end on the last segment only
+        var wv = Math.max(0.5, wd), r = last ? Math.min(4, wv) : 0;
+        el('path', { d: 'M' + x + ',' + y + 'h' + (wv - r) + 'a' + r + ',' + r + ' 0 0 1 ' + r + ',' + r + 'v' + (BH - 2 * r) +
+          'a' + r + ',' + r + ' 0 0 1 ' + (-r) + ',' + r + 'h' + (r - wv) + 'z', fill: o.s.c }, gR);
+        x += wpx;
+      });
+      if (!segs.length) el('line', { x1: BX, y1: y, x2: BX, y2: y + BH, stroke: 'var(--muted-foreground)', 'stroke-width': 1 }, gR);
+      el('text', { x: 332, y: y + 11, 'text-anchor': 'end', 'class': 'env-val' }, gR, fmt(tot, 0));
+      var hit = el('rect', { x: 0, y: y - 8, width: 340, height: RH - 1, 'class': 'env-row-hit' }, gR);
+      hit.addEventListener('mousemove', function (ev) { showTip(ev, i, d); });
+      hit.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
+    });
+    el('text', { x: 8, y: ROW0 + RH * NF + 18, 'class': 'env-t-sm' }, gR, 'incident on an unblocked face; \u00d7 \u03b1 or \u03b5 \u00d7 area');
+  }
+  function showTip(ev, i, d) {
+    var row = function (s, v) { return '<div><i style="background:' + s.c + '"></i>' + s.n + ' ' + fmt(v, 1) + '</div>'; };
+    tip.innerHTML = '<div><b>' + FACES[i].k + ' ' + FACES[i].d + '</b> \u00b7 F\u2091 ' + fmt(VF[i], 4) + '</div>' +
+      row(SER[0], d.s) + row(SER[1], d.a) + row(SER[2], d.ir) + '<div>total ' + fmt(d.s + d.a + d.ir, 1) + ' W/m\u00b2</div>';
+    tip.style.display = 'block';
+    var rb = root.getBoundingClientRect(), x = ev.clientX - rb.left + 12, y = ev.clientY - rb.top + 12;
+    var tw = tip.offsetWidth;
+    if (x + tw > rb.width) x = Math.max(0, ev.clientX - rb.left - tw - 12);
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  }
+
+  function drawStats() {
+    var P = orbitPeriod(ALT), f = eclipseFraction(st.beta, ALT), h = history(st.beta);
+    var litN = 0; for (var t = 0; t < N_STEPS; t++) litN += h.lit[t];
+    var crit = Math.asin(R_E / (R_E + ALT)) * 180 / Math.PI;
+    var ui = st.u % 360, lit = h.lit[ui] === 1;
+    var items = [
+      ['Period', fmt(P / 60, 2) + ' min'],
+      ['Eclipse', fmt(f * P / 60, 2) + ' min'],
+      ['Eclipse f', fmt(f, 4)],
+      ['Sunlit f', fmt(1 - f, 4)],
+      ['Sampled f', fmt(1 - litN / N_STEPS, 4)],
+      ['Critical \u03b2', '\u00b1' + fmt(crit, 2) + '\u00b0'],
+      ['u ' + st.u + '\u00b0 SZA ' + fmt(h.sza[ui], 0) + '\u00b0', lit ? 'SUNLIT' : 'ECLIPSE']
+    ];
+    stats.innerHTML = items.map(function (it) { return '<div class="env-stat"><div class="env-stat-k">' + it[0] + '</div><div class="env-stat-v">' + it[1] + '</div></div>'; }).join('');
+  }
+
+  var pending = false;
+  function render() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(function () { pending = false; drawLeft(); drawRight(); drawStats(); });
+  }
+  function layout() {
+    var narrow = root.clientWidth < 560;
+    if (narrow === st.narrow) return;
+    st.narrow = narrow;
+    svg.setAttribute('viewBox', narrow ? '0 0 340 566' : '0 0 680 280');
+    gR.setAttribute('transform', narrow ? 'translate(0,290)' : 'translate(340,0)');
+  }
+
+  // ---- controls ----
+  var betaIn = root.querySelector('.env-beta'), uIn = root.querySelector('.env-u');
+  betaIn.addEventListener('input', function () { st.beta = +betaIn.value; root.querySelector('.env-beta-val').textContent = sgn(st.beta) + '\u00b0'; render(); });
+  uIn.addEventListener('input', function () { st.u = +uIn.value; root.querySelector('.env-u-val').textContent = st.u + '\u00b0'; render(); });
+  function seg(sel, attr, key) {
+    var btns = root.querySelectorAll(sel + ' button');
+    btns.forEach(function (bt) {
+      bt.addEventListener('click', function () {
+        st[key] = bt.getAttribute(attr);
+        btns.forEach(function (o) { o.setAttribute('aria-pressed', String(o === bt)); });
+        render();
+      });
+    });
+  }
+  seg('.env-envseg', 'data-env', 'env');
+  seg('.env-modeseg', 'data-mode', 'mode');
+  var szaBtn = root.querySelector('.env-sza');
+  szaBtn.addEventListener('click', function () { st.sza = !st.sza; szaBtn.setAttribute('aria-pressed', String(st.sza)); render(); });
+  var playBtn = root.querySelector('.env-play'), raf = 0, last = 0;
+  function tick(ts) {
+    if (!st.play) return;
+    if (ts - last > 33) { last = ts; st.u = (st.u + 2) % 360; uIn.value = st.u; root.querySelector('.env-u-val').textContent = st.u + '\u00b0'; render(); }
+    raf = requestAnimationFrame(tick);
+  }
+  playBtn.addEventListener('click', function () {
+    st.play = !st.play;
+    playBtn.setAttribute('aria-pressed', String(st.play));
+    playBtn.textContent = st.play ? 'PAUSE' : 'PLAY';
+    if (st.play) raf = requestAnimationFrame(tick); else cancelAnimationFrame(raf);
+  });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(function () { layout(); }).observe(root);
+  layout();
+  render();
+})();
+
+(function () {
+  var root = document.getElementById('comp-finishes-chart');
+  if (!root) return;
+  var NS = 'http://www.w3.org/2000/svg';
+  // Exact FINISHES table of tcs/finishes.py: [lo, nom, hi]. Adhesive minimum is -40 C = 233.15 K.
+  var FIN = [
+    { k: 'az93', n: 'AZ-93 white', an: [0.13, 0.15, 0.17], aa: [0.14, 0.16, 0.18], e: [0.87, 0.91, 0.93], spec: false, tmin: null, src: 'INPUTS.md 8A.1; coatings review 1.2, 1.4, 2' },
+    { k: 'silver_teflon_10mil', n: 'Ag-Teflon 10 mil', an: [0.07, 0.09, 0.10], aa: [0.08, 0.10, 0.11], e: [0.80, 0.85, 0.88], spec: true, tmin: 233.15, src: 'INPUTS.md 8A.1; coatings review 1.2, 1.4, 5' },
+    { k: 'silver_teflon_5mil', n: 'Ag-Teflon 5 mil', an: [0.07, 0.08, 0.09], aa: [0.07, 0.09, 0.10], e: [0.74, 0.78, 0.81], spec: true, tmin: 233.15, src: 'INPUTS.md 8A.1; coatings review 1.2, 1.4, 5' },
+    { k: 'clear_anodize', n: 'Clear anodize', an: [0.27, 0.40, 0.70], aa: [0.28, 0.435, 0.76], e: [0.67, 0.84, 0.88], spec: false, tmin: null, rev: true, src: 'INPUTS.md 8A.1; coatings review 1.2, 1.3 item 1, 2 (nominal 0.40 / 0.84)' },
+    { k: 'black_anodize', n: 'Black anodize', an: [0.70, 0.70, 0.90], aa: [0.70, 0.70, 0.90], e: [0.82, 0.855, 0.89], spec: false, tmin: null, src: 'INPUTS.md 8A.1; coatings review 1.3 item 2' },
+    { k: 'polished_al', n: 'Polished Al', an: [0.14, 0.14, 0.16], aa: [0.14, 0.14, 0.16], e: [0.03, 0.03, 0.04], spec: true, tmin: null, src: 'INPUTS.md 8A.1; coatings review 1.2, 1.4' },
+    { k: 'chromate', n: 'Chromate conv.', an: [0.24, 0.37, 0.50], aa: [0.25, 0.41, 0.57], e: [0.04, 0.09, 0.14], spec: false, tmin: null, src: 'INPUTS.md 8A.1; coatings review 1.2' },
+    { k: 'vda_tape', n: 'VDA tape', an: [0.08, 0.14, 0.20], aa: [0.08, 0.14, 0.20], e: [0.02, 0.03, 0.04], spec: true, tmin: null, src: 'INPUTS.md 8A.1' },
+    { k: 'electroless_nickel', n: 'Electroless Ni', an: [0.39, 0.405, 0.42], aa: [0.39, 0.405, 0.42], e: [0.07, 0.08, 0.09], spec: false, tmin: null, src: 'INPUTS.md 8A.1; coatings review 1.2' },
+    { k: 'bare_copper', n: 'Bare copper', an: [0.30, 0.31, 0.32], aa: [0.30, 0.43, 0.55], e: [0.02, 0.03, 0.04], spec: false, tmin: null, src: 'INPUTS.md 8A.1' },
+    { k: 'black_paint', n: 'Black paint Z306', an: [0.95, 0.95, 0.96], aa: [0.95, 0.95, 0.96], e: [0.90, 0.90, 0.91], spec: false, tmin: null, src: 'INPUTS.md 8.3 (Aeroglaze Z306); coatings review 1.2' }
+  ];
+  // Corner -> band index: COLD = alpha lo, eps hi; HOT = alpha hi, eps lo (tcs.types CORNER_*).
+  var CORNER = { COLD: { a: 0, e: 2 }, NOMINAL: { a: 1, e: 1 }, HOT: { a: 2, e: 0 } };
+  var st = { state: 'NEW', corner: 'NOMINAL', sort: 'table', narrow: false };
+  var svg = root.querySelector('.fin-svg'), tip = root.querySelector('.fin-tip');
+
+  function el(tag, attrs, parent, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function same(a, b) { return a[0] === b[0] && a[1] === b[1] && a[2] === b[2]; }
+  function f2(v) { return v.toFixed(v * 1000 % 10 ? 3 : 2); }
+  function pick(f) {
+    var c = CORNER[st.corner], band = st.state === 'NEW' ? f.an : f.aa;
+    return { a: band[c.a], e: f.e[c.e], band: band };
+  }
+  function badges(f) {
+    var out = [];
+    if (f.spec) out.push({ t: 'SPECULAR', fill: 'var(--muted)', ink: 'var(--foreground)', line: 'none' });
+    if (f.tmin != null) out.push({ t: 'ADHESIVE MIN \u221240\u00b0C', fill: 'color-mix(in srgb, var(--warning) 24%, var(--card))', ink: 'var(--foreground)', line: 'color-mix(in srgb, var(--warning) 70%, var(--card))' });
+    if (f.rev) out.push({ t: 'REVIEWED NOM', fill: 'none', ink: 'var(--muted-foreground)', line: 'var(--tcs-axis)' });
+    if (same(f.an, f.aa)) out.push({ t: 'AGED = NEW', fill: 'none', ink: 'var(--muted-foreground)', line: 'var(--tcs-axis)' });
+    return out;
+  }
+  function drawBadges(g, f, x, y, maxX) {
+    badges(f).forEach(function (b) {
+      var w = b.t.length * 5.6 + 8;
+      if (x + w > maxX) return;
+      el('rect', { x: x, y: y - 9, width: w, height: 12, rx: 3, fill: b.fill, stroke: b.line, 'stroke-width': 0.8 }, g);
+      el('text', { x: x + 4, y: y, 'class': 'fin-badge', fill: b.ink }, g, b.t);
+      x += w + 4;
+    });
+  }
+  // One band: lo-hi range bar, nominal tick, selected-corner dot, optional ghost of the NEW band.
+  function drawBand(g, x0, w, yc, band, sel, color, ghost) {
+    var X = function (v) { return x0 + w * v; };
+    if (ghost && !same(ghost, band)) {
+      el('rect', { x: X(ghost[0]) - 3, y: yc - 6, width: Math.max(6, X(ghost[2]) - X(ghost[0]) + 6), height: 12, rx: 6, fill: 'none', stroke: color, 'stroke-opacity': 0.55, 'stroke-dasharray': '2 2' }, g);
+    }
+    el('rect', { x: X(band[0]) - 3, y: yc - 4, width: Math.max(6, X(band[2]) - X(band[0]) + 6), height: 8, rx: 4, fill: 'color-mix(in srgb, ' + color + ' 38%, var(--card))' }, g);
+    el('line', { x1: X(band[1]), y1: yc - 7, x2: X(band[1]), y2: yc + 7, stroke: color, 'stroke-width': 2 }, g);
+    el('circle', { cx: X(sel), cy: yc, r: 4.5, fill: 'var(--foreground)', stroke: 'var(--card)', 'stroke-width': 2 }, g);
+  }
+  function axis(g, x0, w, yTop, yBot, labels) {
+    [0, 0.25, 0.5, 0.75, 1].forEach(function (v) {
+      var x = x0 + w * v;
+      el('line', { x1: x, y1: yTop, x2: x, y2: yBot, stroke: v === 0 ? 'var(--tcs-axis)' : 'var(--tcs-grid)', 'stroke-width': 1 }, g);
+      if (labels) el('text', { x: x, y: yTop - 4, 'text-anchor': 'middle', 'class': 'fin-sm' }, g, v === 0 ? '0' : v === 1 ? '1' : String(v).replace(/^0/, ''));
+    });
+  }
+  function rows() {
+    var list = FIN.slice();
+    if (st.sort === 'ratio') list.sort(function (p, q) { var a = pick(p), b = pick(q); return b.a / b.e - a.a / a.e; });
+    return list;
+  }
+  function legend(g, y, narrow) {
+    var x = 8;
+    var items = [['band', 'lo\u2013hi band'], ['tick', 'nominal'], ['dot', st.corner + ' corner'], ['ghost', 'NEW band (AGED view)']];
+    items.forEach(function (it) {
+      if (narrow && x > 230) { x = 8; y += 16; }
+      // shape key only: drawn in neutral ink because the same marks appear in both the alpha and epsilon panels
+      if (it[0] === 'band') el('rect', { x: x, y: y - 8, width: 18, height: 8, rx: 4, fill: 'color-mix(in srgb, var(--muted-foreground) 38%, var(--card))' }, g);
+      if (it[0] === 'tick') el('line', { x1: x + 9, y1: y - 10, x2: x + 9, y2: y + 1, stroke: 'var(--muted-foreground)', 'stroke-width': 2 }, g);
+      if (it[0] === 'dot') el('circle', { cx: x + 9, cy: y - 4, r: 4.5, fill: 'var(--foreground)', stroke: 'var(--card)', 'stroke-width': 2 }, g);
+      if (it[0] === 'ghost') el('rect', { x: x, y: y - 10, width: 18, height: 12, rx: 6, fill: 'none', stroke: 'var(--muted-foreground)', 'stroke-opacity': 0.7, 'stroke-dasharray': '2 2' }, g);
+      el('text', { x: x + 24, y: y, 'class': 'fin-t' }, g, it[1]);
+      x += 24 + it[1].length * 6.6 + 14;
+    });
+    return y;
+  }
+  function hover(g, f, x, y, w, h) {
+    var hit = el('rect', { x: x, y: y, width: w, height: h, 'class': 'fin-hit' }, g);
+    hit.addEventListener('mousemove', function (ev) { showTip(ev, f); });
+    hit.addEventListener('mouseleave', function () { tip.style.display = 'none'; });
+  }
+  function showTip(ev, f) {
+    var p = pick(f), t = function (b) { return b.map(f2).join(' / '); };
+    tip.innerHTML = '<div><b>' + f.n + '</b> \u00b7 ' + f.k + '</div>' +
+      '<div>\u03b1 NEW  ' + t(f.an) + '</div><div>\u03b1 AGED ' + t(f.aa) + '</div><div>\u03b5      ' + t(f.e) + '</div>' +
+      '<div>' + st.state + ' ' + st.corner + ': \u03b1 ' + f2(p.a) + ', \u03b5 ' + f2(p.e) + ', \u03b1/\u03b5 ' + (p.a / p.e).toFixed(2) + '</div>' +
+      (f.tmin != null ? '<div>min service ' + f.tmin.toFixed(2) + ' K</div>' : '') +
+      '<div class="fin-tip-src">' + f.src + '</div>';
+    tip.style.display = 'block';
+    var rb = root.getBoundingClientRect(), x = ev.clientX - rb.left + 12, tw = tip.offsetWidth;
+    if (x + tw > rb.width) x = Math.max(0, ev.clientX - rb.left - tw - 12);
+    tip.style.left = x + 'px'; tip.style.top = (ev.clientY - rb.top + 12) + 'px';
+  }
+
+  function drawWide() {
+    var g = el('g', {}, null), AX = 168, EX = 392, W = 200, Y0 = 52, RH = 36, list = rows();
+    var stateLbl = st.state === 'NEW' ? 'NEW (BOL)' : 'AGED (6 mo)';
+    el('text', { x: AX, y: 16, 'class': 'fin-hd' }, g, 'SOLAR ABSORPTANCE \u03b1 \u00b7 ' + stateLbl);
+    el('text', { x: EX, y: 16, 'class': 'fin-hd' }, g, 'IR EMITTANCE \u03b5');
+    el('text', { x: 676, y: 16, 'text-anchor': 'end', 'class': 'fin-hd' }, g, '\u03b1/\u03b5');
+    el('text', { x: 8, y: 16, 'class': 'fin-hd' }, g, 'FINISH');
+    var yEnd = Y0 + RH * list.length - 6;
+    axis(g, AX, W, 40, yEnd, true);
+    axis(g, EX, W, 40, yEnd, true);
+    list.forEach(function (f, i) {
+      var y = Y0 + i * RH, p = pick(f);
+      el('text', { x: 8, y: y + 8, 'class': 'fin-name' }, g, f.n);
+      drawBadges(g, f, 8, y + 23, AX - 6);
+      drawBand(g, AX, W, y + 10, p.band, p.a, 'var(--chart-1)', st.state === 'AGED' ? f.an : null);
+      drawBand(g, EX, W, y + 10, f.e, p.e, 'var(--chart-2)', null);
+      el('text', { x: 676, y: y + 14, 'text-anchor': 'end', 'class': 'fin-val' }, g, (p.a / p.e).toFixed(2));
+      el('text', { x: 676, y: y + 26, 'text-anchor': 'end', 'class': 'fin-sm' }, g, f2(p.a) + '/' + f2(p.e));
+      hover(g, f, 0, y - 6, 680, RH);
+    });
+    var yl = legend(g, yEnd + 26, false);
+    return { g: g, h: yl + 10, w: 680 };
+  }
+  function drawNarrow() {
+    var g = el('g', {}, null), X0 = 22, W = 250, Y0 = 50, RH = 54, list = rows();
+    el('text', { x: 8, y: 14, 'class': 'fin-hd' }, g, '\u03b1 ' + (st.state === 'NEW' ? 'NEW' : 'AGED') + ' \u00b7 \u03b5 \u00b7 ' + st.corner);
+    el('text', { x: 332, y: 14, 'text-anchor': 'end', 'class': 'fin-hd' }, g, '\u03b1/\u03b5');
+    var yEnd = Y0 + RH * list.length - 8;
+    axis(g, X0, W, 36, yEnd, true);
+    list.forEach(function (f, i) {
+      var y = Y0 + i * RH, p = pick(f);
+      el('text', { x: 8, y: y + 2, 'class': 'fin-name' }, g, f.n);
+      drawBadges(g, f, 8 + f.n.length * 6.9 + 6, y + 2, 290);
+      el('text', { x: 8, y: y + 19, 'class': 'fin-sm' }, g, '\u03b1');
+      el('text', { x: 8, y: y + 35, 'class': 'fin-sm' }, g, '\u03b5');
+      drawBand(g, X0, W, y + 16, p.band, p.a, 'var(--chart-1)', st.state === 'AGED' ? f.an : null);
+      drawBand(g, X0, W, y + 32, f.e, p.e, 'var(--chart-2)', null);
+      el('text', { x: 332, y: y + 28, 'text-anchor': 'end', 'class': 'fin-val' }, g, (p.a / p.e).toFixed(2));
+      hover(g, f, 0, y - 10, 340, RH);
+    });
+    var yl = legend(g, yEnd + 26, true);
+    return { g: g, h: yl + 10, w: 340 };
+  }
+  function render() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var out = st.narrow ? drawNarrow() : drawWide();
+    svg.appendChild(out.g);
+    svg.setAttribute('viewBox', '0 0 ' + out.w + ' ' + Math.ceil(out.h));
+  }
+  root.querySelectorAll('.fin-seg').forEach(function (sg) {
+    var key = sg.getAttribute('data-key'), btns = sg.querySelectorAll('button');
+    btns.forEach(function (bt) {
+      bt.addEventListener('click', function () {
+        st[key] = bt.getAttribute('data-v');
+        btns.forEach(function (o) { o.setAttribute('aria-pressed', String(o === bt)); });
+        render();
+      });
+    });
+  });
+  function layout() {
+    var narrow = root.clientWidth < 520;
+    if (narrow !== st.narrow) { st.narrow = narrow; render(); }
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layout).observe(root);
+  st.narrow = root.clientWidth < 520;
+  render();
+})();
+
+(function () {
+  "use strict";
+  var root = document.getElementById("comp-radiation-pipeline");
+  if (!root) { return; }
+
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  /* Status text stays in ink: a leading shaped mark (dot, triangle, diamond) carries the state colour. */
+  function statusMark(cx, cy, k) {
+    if (k === "ok") { return '<circle cx="' + cx + '" cy="' + cy + '" r="4" class="rad-ok"/>'; }
+    var pts = k === "warn"
+      ? [[cx, cy - 4.5], [cx + 4.5, cy + 3.5], [cx - 4.5, cy + 3.5]]
+      : [[cx, cy - 4.5], [cx + 4.5, cy], [cx, cy + 4.5], [cx - 4.5, cy]];
+    return '<polygon class="rad-' + k + '" points="' + pts.map(function (p) { return p.join(","); }).join(" ") + '"/>';
+  }
+  function tx(x, y, cls, s, anchor) {
+    var m = / rad-(ok|bad|warn)$/.exec(cls), mark = "";
+    if (m) {
+      cls = cls.slice(0, m.index);
+      if (!anchor || anchor === "start") { mark = statusMark(x + 4, y - 4, m[1]); x += 13; }
+    }
+    return mark + '<text x="' + x + '" y="' + y + '" class="' + cls + '"' +
+      (anchor ? ' text-anchor="' + anchor + '"' : "") + ">" + esc(s) + "</text>";
+  }
+  /* Horizontal bar: square at the baseline, 4px rounded data-end. */
+  function bar(x, y, w, h, cls) {
+    var r = Math.min(4, w, h / 2);
+    return '<path class="' + cls + '" d="M' + x + "," + y + "h" + (w - r) + "a" + r + "," + r + " 0 0 1 " + r + "," + r +
+      "v" + (h - 2 * r) + "a" + r + "," + r + " 0 0 1 " + (-r) + "," + r + "h" + (r - w) + 'z"/>';
+  }
+  function ln(x1, y1, x2, y2, cls) {
+    return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" class="' + cls + '"/>';
+  }
+  function rc(x, y, w, h, cls, r) {
+    return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (r || 0) +
+      '" class="' + cls + '"/>';
+  }
+  function head(x1, y1, x2, y2, cls, size) {
+    var a = Math.atan2(y2 - y1, x2 - x1), s = size || 7;
+    var p1 = [x2 - s * Math.cos(a - 0.45), y2 - s * Math.sin(a - 0.45)];
+    var p2 = [x2 - s * Math.cos(a + 0.45), y2 - s * Math.sin(a + 0.45)];
+    return '<polygon class="' + cls + '" points="' + x2 + "," + y2 + " " + p1.join(",") + " " +
+      p2.join(",") + '"/>';
+  }
+  function arrow(x1, y1, x2, y2, stroke, fill, dashed, op) {
+    var o = op === undefined ? 1 : op;
+    return '<g opacity="' + o.toFixed(3) + '">' +
+      '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" class="' +
+      (dashed ? "rad-ray-d " : "rad-ray ") + stroke + '"/>' + head(x1, y1, x2, y2, fill, 8) + "</g>";
+  }
+  function f3(v) { return v.toFixed(3); }
+
+  /* ------------------------------------------------------------ pipeline */
+  var STAGES = [
+    { title: "Patch mesh", mono: ["rect_patch", "box_patches", "A = |u x v|"],
+      io: ["o, u, v (3,)", "K patches"], chip: "K patches",
+      d: [["Input", "origin, edge_u, edge_v <code>(3,)</code> each; box center, size <code>(3,)</code>"],
+          ["Output", "<code>K</code> Patch records; area <code>A_k = |u x v|</code>; unit normal <code>(u x v)/A_k</code>, emitting side"],
+          ["Rules", "edges non-zero and perpendicular to rel. <code>1e-9</code>; box faces point outward, order -x,+x,-y,+y,-z,+z; always all six faces"],
+          ["Guard", "<code>ValueError</code> on zero, non-perpendicular or non-finite edges, size &le; 0. No overlap check"],
+          ["Source", "<code>radiation.py:69-150</code>"]] },
+    { title: "MC ray trace", mono: ["cos-weighted", "sin \u03b8 = \u221ar", "chunk 2^15 rays"],
+      io: ["K patches, N", "C (S, S+1)"], chip: "C (S, S+1)",
+      d: [["Input", "K patches, <code>N</code> rays per surface, seed"],
+          ["Output", "count matrix <code>C (S, S+1)</code>, last column = miss + back-side; <code>leak_fraction</code>"],
+          ["Rules", "rays split over patches by area (largest remainder); start uniform on patch; cosine-weighted direction; first hit with <code>t &gt; t_min = 1e-9 x max diag</code>; edge slack <code>1e-12</code>; back-side hit gets <code>+t_min</code> then ends ray as <code>-2</code>"],
+          ["Guard", "worst-surface leak &gt; <code>max_leak</code> (default <code>0.01</code>) raises; surface with zero hits raises"],
+          ["Source", "<code>radiation.py:153-213, 249-345</code>"]] },
+    { title: "Reciprocity", mono: ["AiFij = AjFji", "sum_j Fij = 1", "tol 1e-9"],
+      io: ["C/hits (S, S)", "F (S, S)"], chip: "F (S, S)",
+      d: [["Input", "<code>F_raw = C[:, :S] / hits</code> <code>(S, S)</code>, areas <code>(S,)</code>"],
+          ["Output", "<code>F (S, S)</code> with <code>A_i F_ij = A_j F_ji</code> and unit rows"],
+          ["Rules", "repeat: <code>F = (AF + (AF)^T) / (2 A_i)</code>, then row-normalize; stop when reciprocity error (rel. to <code>max(A_i, A_j)</code>) and row error are both &le; <code>1e-9</code>"],
+          ["Guard", "no convergence in <code>10000</code> rounds raises <code>ValueError</code> with both residuals"],
+          ["Source", "<code>radiation.py:216-246, 346</code>"]] },
+    { title: "Gebhart solve", mono: ["(I-F(1-e))B", "    = F diag(e)", "linalg.solve"],
+      io: ["F (S, S), e (S,)", "B (S, S)"], chip: "B (S, S)",
+      d: [["Input", "<code>F (S, S)</code>, emittance or absorptance <code>e (S,)</code>"],
+          ["Output", "<code>B (S, S)</code>; <code>B_ij</code> = fraction of energy leaving i absorbed at j"],
+          ["Rules", "one dense solve of <code>(I - F diag(1 - e)) B = F diag(e)</code>; rows sum to 1 only if rows of F do"],
+          ["Guard", "shape and <code>0 &le; e &le; 1</code> only; F not checked; NaN e passes; all-zero e in a closed enclosure gives <code>LinAlgError</code>"],
+          ["Source", "<code>radiation.py:350-372</code>"]] },
+    { title: "Links + cavity", mono: ["G = e A B", "R = \u03c3(G+G\u1d40)/2", "absorbed_frac"],
+      io: ["B, e, A, nodes", "links, (S,)"], chip: "links | (S,)",
+      d: [["Input", "<code>B</code>, <code>e (S,)</code>, <code>A (S,)</code>, node per surface; opening name"],
+          ["Output", "<code>N(N-1)/2</code> RadLink area factors, m<sup>2</sup>; absorbed fractions <code>(S,)</code> summing to 1"],
+          ["Rules", "<code>G_ij = e_i A_i B_ij</code>; <code>sym = (G + G^T)/2</code>; node sum <code>M^T sym M</code>; same-node terms dropped; zero links kept (no pruning); <code>sigma</code> applied by the network. Cavity flux = Gebhart row of the opening"],
+          ["Guard", "length checks only; opening <code>e = 1</code> not enforced (payload passes <code>Optical(1, 1)</code>)"],
+          ["Source", "<code>radiation.py:375-432</code>; <code>payload.py:1162, 1271-1272, 1381-1384</code>"]] }
+  ];
+  var BX = 6, BW = 124, STEP = 136, BY = 8, BH = 128;
+  var pipe = root.querySelector("#rad-pipe");
+  var detail = root.querySelector("#rad-detail");
+
+  function buildPipe() {
+    var h = "";
+    for (var i = 0; i < 4; i++) {
+      var x1 = BX + i * STEP + BW + 1, x2 = BX + (i + 1) * STEP - 2;
+      h += '<line x1="' + x1 + '" y1="72" x2="' + (x2 - 2) + '" y2="72" class="rad-flow" data-f="' + i + '"/>';
+      h += '<g class="rad-flow-h" data-f="' + i + '">' + head(x1, 72, x2, 72, "", 7) + "</g>";
+    }
+    STAGES.forEach(function (s, i) {
+      var x = BX + i * STEP;
+      h += '<g class="rad-stage" data-s="' + i + '" tabindex="0" role="button" aria-pressed="false" aria-label="Stage ' +
+        (i + 1) + ": " + esc(s.title) + '">';
+      h += rc(x, BY, BW, BH, "rad-stage-box", 8);
+      h += '<circle cx="' + (x + 15) + '" cy="' + (BY + 16) + '" r="8.5" class="rad-num"/>';
+      h += tx(x + 15, BY + 20, "rad-num-t", String(i + 1), "middle");
+      h += tx(x + 29, BY + 20, "rad-tx-b", s.title);
+      s.mono.forEach(function (m, k) { h += tx(x + 8, BY + 40 + k * 16, "rad-tx-m", m); });
+      h += ln(x + 8, BY + 84, x + BW - 8, BY + 84, "rad-sep");
+      h += '<text x="' + (x + 8) + '" y="' + (BY + 101) + '" class="rad-tx-s"><tspan class="rad-tx-sb">in </tspan>' +
+        esc(s.io[0]) + "</text>";
+      h += '<text x="' + (x + 8) + '" y="' + (BY + 118) + '" class="rad-tx-s"><tspan class="rad-tx-sb">out </tspan>' +
+        esc(s.io[1]) + "</text>";
+      h += "</g>";
+      h += ln(x + BW / 2, BY + BH, x + BW / 2, 148, "rad-tick");
+      h += '<rect x="' + (x + 10) + '" y="148" width="' + (BW - 20) + '" height="22" rx="11" class="rad-chip" data-c="' + i + '"/>';
+      h += tx(x + BW / 2, 163, "rad-tx-m", s.chip, "middle");
+    });
+    pipe.innerHTML = h;
+  }
+
+  function selectStage(i) {
+    var gs = pipe.querySelectorAll(".rad-stage");
+    for (var k = 0; k < gs.length; k++) {
+      gs[k].classList.toggle("is-active", k === i);
+      gs[k].classList.toggle("is-in", k === i - 1);
+      gs[k].setAttribute("aria-pressed", k === i ? "true" : "false");
+    }
+    var fl = pipe.querySelectorAll("[data-f]");
+    for (k = 0; k < fl.length; k++) {
+      var f = +fl[k].getAttribute("data-f");
+      fl[k].classList.toggle("is-flow", f === i - 1 || f === i);
+    }
+    var ch = pipe.querySelectorAll(".rad-chip");
+    for (k = 0; k < ch.length; k++) {
+      ch[k].classList.toggle("is-out", k === i);
+      ch[k].classList.toggle("is-in", k === i - 1);
+    }
+    var d = "";
+    STAGES[i].d.forEach(function (row) { d += "<dt>" + row[0] + "</dt><dd>" + row[1] + "</dd>"; });
+    detail.innerHTML = d;
+  }
+
+  buildPipe();
+  pipe.addEventListener("click", function (e) {
+    var g = e.target.closest ? e.target.closest(".rad-stage") : null;
+    if (g) { selectStage(+g.getAttribute("data-s")); }
+  });
+  pipe.addEventListener("keydown", function (e) {
+    var g = e.target.closest ? e.target.closest(".rad-stage") : null;
+    if (!g) { return; }
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectStage(+g.getAttribute("data-s")); }
+  });
+  selectStage(1);
+
+  /* ------------------------------------------------------------ inspector */
+  var state = { tab: 0, eps: 0.30, r: 0.25, dir: "L", order: "lr", leak: "def", mode: "naive" };
+  var TABS = ["Gebhart multi-bounce", "Thin partition tie (S1)", "Back-side ray hit (S2)", "Coplanar ray leak (S4)"];
+  var tabsEl = root.querySelector("#rad-tabs");
+  var headEl = root.querySelector("#rad-head");
+  var insp = root.querySelector("#rad-insp");
+  var ctrls = root.querySelector("#rad-ctrls");
+  var read = root.querySelector("#rad-read");
+  var panel = root.querySelector("#rad-panel");
+
+  TABS.forEach(function (name, i) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "rad-tab"; b.id = "rad-tab-" + i;
+    b.setAttribute("role", "tab"); b.setAttribute("aria-controls", "rad-panel");
+    b.textContent = name;
+    b.addEventListener("click", function () { state.tab = i; renderTab(true); });
+    b.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        state.tab = (state.tab + (e.key === "ArrowRight" ? 1 : 3)) % 4;
+        renderTab(true);
+        tabsEl.children[state.tab].focus();
+      }
+    });
+    tabsEl.appendChild(b);
+  });
+
+  function badge(cls, label) { return '<span class="rad-badge ' + cls + '">' + label + "</span>"; }
+  function seg(key, opts) {
+    var h = '<div class="rad-seg" role="group">';
+    opts.forEach(function (o) {
+      h += '<button type="button" data-k="' + key + '" data-v="' + o[0] + '" aria-pressed="' +
+        (state[key] === o[0] ? "true" : "false") + '">' + o[1] + "</button>";
+    });
+    return h + "</div>";
+  }
+  function cells(rows) {
+    return rows.map(function (r) { return "<div><span>" + r[0] + "</span><b>" + r[1] + "</b></div>"; }).join("");
+  }
+
+  /* Tab 1: two-surface cavity (wall w, black opening o). */
+  function gebhart2(e, r) {
+    var q = (1 - e) * (1 - r), den = 1 - q;
+    return { q: q, alpha: e / den, d: e, b1: e * q, b2: e * q * q, b3: e * q * q * q / den,
+      esc: (1 - e) * r / den, Bww: e * (1 - r) / den, Bwo: r / den };
+  }
+  function drawCavity() {
+    var g = gebhart2(state.eps, state.r);
+    var xc = 140, top = 50, bot = 160, D = bot - top;
+    var W = Math.min(220 * state.r / (1 - state.r), 230);
+    var xl = xc - W / 2, xr = xc + W / 2;
+    var h = "";
+    h += rc(xl, top, W, D, "rad-fill");
+    h += '<polyline class="rad-wall" points="' + (xl - 22) + "," + top + " " + xl + "," + top + " " + xl + "," + bot +
+      " " + xr + "," + bot + " " + xr + "," + top + " " + (xr + 22) + "," + top + '"/>';
+    h += ln(xl, top, xr, top, "rad-open");
+    h += tx(8, 14, "rad-tx-s", "dashed = opening o (e = 1)", "start");
+    h += tx(xl - 8, bot - 10, "rad-tx-s", "wall w", "end");
+    h += tx(xl - 8, bot + 4, "rad-tx-mm", "e = " + state.eps.toFixed(2), "end");
+    var P1 = [xc - 0.2 * W, bot], E1 = [xc + 0.1 * W, top];
+    var P0 = [E1[0] + (E1[0] - P1[0]) * (top - 14) / D, 14];
+    var P2 = [xr, bot - 0.45 * D], P3 = [xl, bot - 0.8 * D];
+    var E2 = [xc + 0.3 * W, top];
+    var k4 = 14 / (P3[1] - top);
+    var P4 = [E2[0] + (E2[0] - P3[0]) * k4, top - 14];
+    var w1 = 1 - state.eps, w2 = w1 * w1, w3 = w2 * w1;
+    h += arrow(P0[0], P0[1], P1[0], P1[1], "rad-c1", "rad-f1", false, 1);
+    h += arrow(P1[0], P1[1], P2[0], P2[1], "rad-c2", "rad-f2", false, Math.max(w1, 0.12));
+    h += arrow(P2[0], P2[1], P3[0], P3[1], "rad-c3", "rad-f3", false, Math.max(w2, 0.12));
+    h += arrow(P3[0], P3[1], P4[0], P4[1], "rad-cmut", "rad-fmut", true, Math.max(w3, 0.12));
+    h += '<circle cx="' + P1[0] + '" cy="' + P1[1] + '" r="' + (3.5 + 5 * g.d) + '" class="rad-f1 rad-dot"/>';
+    h += '<circle cx="' + P2[0] + '" cy="' + P2[1] + '" r="' + (3.5 + 5 * g.d * w1) + '" class="rad-f2 rad-dot"/>';
+    h += '<circle cx="' + P3[0] + '" cy="' + P3[1] + '" r="' + (3.5 + 5 * g.d * w2) + '" class="rad-f3 rad-dot"/>';
+    h += tx(18, 186, "rad-tx-mm", "F_ow = 1  F_wo = r  F_ww = 1 - r", "start");
+    h += tx(18, 202, "rad-tx-mm", "q = (1 - e)(1 - r) = " + f3(g.q), "start");
+    var rows = [
+      ["Direct (e)", g.d, "rad-f1"],
+      ["1st reflection", g.b1, "rad-f2"],
+      ["2nd reflection", g.b2, "rad-f3"],
+      ["3rd and later", g.b3, "rad-f4"],
+      ["Escapes (B_oo)", g.esc, "rad-fmut"]
+    ];
+    var bx = 392, bw = 236;
+    h += tx(bx, 20, "rad-tx-s", "fraction of flux entering o, absorbed per bounce", "start");
+    rows.forEach(function (rw, i) {
+      var y = 30 + i * 24;
+      h += tx(bx - 10, y + 11, "rad-tx", rw[0], "end");
+      h += bar(bx, y, bw, 14, "rad-track");
+      h += bar(bx, y, Math.max(bw * rw[1], 0.5), 14, rw[2]);
+      h += tx(bx + bw + 8, y + 11, "rad-tx-n", f3(rw[1]), "start");
+    });
+    var ya = 30 + 5 * 24 + 12;
+    h += ln(bx - 140, ya - 8, bx + bw + 44, ya - 8, "rad-sep");
+    h += tx(bx - 10, ya + 11, "rad-tx-b", "alpha_eff = B_ow", "end");
+    h += bar(bx, ya, bw, 14, "rad-track");
+    /* alpha_eff is the sum of the absorbed bounces: stack them, 2px surface gap between parts */
+    var sx = bx;
+    rows.slice(0, 4).forEach(function (rw, i) {
+      var w = bw * rw[1];
+      if (i < 3) { h += rc(sx, ya, Math.max(w - 2, 0.5), 14, rw[2]); } else { h += bar(sx, ya, Math.max(w, 0.5), 14, rw[2]); }
+      sx += w;
+    });
+    h += ln(bx + bw * state.eps - 1, ya - 4, bx + bw * state.eps - 1, ya + 18, "rad-ref");
+    h += tx(bx + bw + 8, ya + 11, "rad-tx-nb", f3(g.alpha), "start");
+    h += tx(bx + bw * state.eps, ya + 31, "rad-tx-s", "flat plate e", "middle");
+    insp.innerHTML = h;
+    insp.setAttribute("aria-label", "Two-surface cavity: wall emittance " + state.eps.toFixed(2) +
+      ", opening to wall area ratio " + state.r.toFixed(2) + ", effective absorptance " + f3(g.alpha));
+    var recip = state.eps * g.Bwo / state.r - g.alpha;
+    read.innerHTML = cells([
+      ["alpha_eff = e / (1 - q)", f3(g.alpha)],
+      ["B_wo (wall to opening)", f3(g.Bwo)],
+      ["B_ww (wall self)", f3(g.Bww)],
+      ["B_oo (escape)", f3(g.esc)],
+      ["eA_wB_wo - A_oB_ow, /A_o", recip.toExponential(1)],
+      ["gain over flat plate", "x" + (g.alpha / state.eps).toFixed(2)]
+    ]);
+  }
+
+  /* Shared 2 x 1 enclosure cross-section used by S1 and S2. */
+  function encl() {
+    var h = rc(40, 30, 280, 140, "rad-fill");
+    h += rc(40, 30, 280, 140, "rad-wall-thin");
+    h += tx(48, 24, "rad-tx-s", "w:-x (inward)", "start");
+    h += tx(312, 24, "rad-tx-s", "w:+x (inward)", "end");
+    h += tx(180, 188, "rad-tx-mm", "closed box 2 x 1 x 1 m, partition at x = 0", "middle");
+    return h;
+  }
+  function normalArrow(x, y, dx, cls, fcls, label, lx) {
+    return ln(x, y, x + dx, y, "rad-ray " + cls) + head(x, y, x + dx, y, fcls, 7) +
+      tx(lx, y - 8, "rad-tx-s", label, "middle");
+  }
+
+  function drawS1() {
+    var h = encl();
+    h += ln(177.5, 30, 177.5, 170, "rad-ray rad-c1");
+    h += ln(182.5, 30, 182.5, 170, "rad-ray rad-c2");
+    h += normalArrow(177, 52, -26, "rad-c1", "rad-f1", "part_l", 156);
+    h += normalArrow(183, 52, 26, "rad-c2", "rad-f2", "part_r", 204);
+    var fromL = state.dir === "L";
+    var sx = fromL ? 40 : 320, hx = fromL ? 177.5 : 182.5;
+    h += arrow(sx, 140, hx, 96, fromL ? "rad-c1" : "rad-c2", fromL ? "rad-f1" : "rad-f2", false, 1);
+    h += '<circle cx="' + hx + '" cy="96" r="4.5" class="rad-fok"/>';
+    h += tx(fromL ? 110 : 250, 160, "rad-tx-s", "same t for both", "middle");
+    var px = 352;
+    h += rc(px - 8, 30, 336, 150, "rad-panel-bg", 6);
+    var cols = [px, px + 70, px + 140, px + 226];
+    ["patch", "d . n", "t_key", "verdict"].forEach(function (c, i) { h += tx(cols[i], 50, "rad-tx-sb", c, "start"); });
+    var rowsP = state.order === "lr" ? ["part_l", "part_r"] : ["part_r", "part_l"];
+    rowsP.forEach(function (p, i) {
+      var y = 72 + i * 20;
+      var faces = (p === "part_l") === fromL;
+      h += tx(cols[0], y, "rad-tx-m", p + " [" + i + "]", "start");
+      h += tx(cols[1], y, "rad-tx-m", faces ? "< 0 front" : "> 0 back", "start");
+      h += tx(cols[2], y, "rad-tx-m", faces ? "t" : "t + t_min", "start");
+      h += tx(cols[3], y, faces ? "rad-tx-sb rad-ok" : "rad-tx-s", faces ? "wins argmin" : "loses tie", "start");
+    });
+    h += ln(px, 104, px + 320, 104, "rad-sep");
+    var win = fromL ? "part_l" : "part_r", wall = fromL ? "w:-x" : "w:+x";
+    h += tx(px, 122, "rad-tx", "hit -> " + win + " (front), any patch order", "start");
+    var pre = state.order === "lr" ? "F(-x->l) 0.1415  F(+x->l) 0.0623" : "F(+x->r) 0.1415  F(-x->r) 0.0623";
+    h += tx(px, 146, "rad-tx-s", "pre-fix (" + (state.order === "lr" ? "l,r" : "r,l") + ")", "start");
+    h += tx(px + 80, 146, "rad-tx-m rad-bad", pre, "start");
+    h += tx(px, 166, "rad-tx-s", "now (" + wall + ")", "start");
+    h += tx(px + 80, 166, "rad-tx-m rad-ok", "F(own side) 0.1998  F(cross) 0", "start");
+    insp.innerHTML = h;
+    insp.setAttribute("aria-label", "Two coincident back-to-back partition patches; ray from " + wall +
+      " strikes " + win + " on its front side and wins the tie");
+    read.innerHTML = cells([
+      ["back-hit penalty", "t + t_min"],
+      ["t_min", "1e-9 x max diag"],
+      ["exact F (unit cube face)", "0.19982"],
+      ["regression tests", "2 (order lr, rl)"]
+    ]);
+  }
+
+  function drawS2() {
+    var h = encl();
+    h += ln(182.5, 30, 182.5, 170, "rad-ray rad-c2");
+    h += normalArrow(183, 52, 26, "rad-c2", "rad-f2", "part_r (one-sided)", 214);
+    h += arrow(40, 150, 181, 110, "rad-cbad", "rad-fbad", false, 1);
+    h += ln(176, 104, 188, 116, "rad-ray rad-cbad") + ln(188, 104, 176, 116, "rad-ray rad-cbad");
+    h += tx(110, 146, "rad-tx-s", "back side", "middle");
+    h += arrow(320, 150, 184, 86, "rad-cok", "rad-fok", true, 1);
+    h += tx(262, 104, "rad-tx-s", "front: tallied", "middle");
+    var def = state.leak === "def";
+    var steps = [
+      ["_cast: nearest hit is a back side -> -2", "l.206-212", ""],
+      ["miss column S; back_hits[w:-x] += 1", "l.329-331", ""],
+      ["leak(w:-x) = 0.200 (= F_par 1,1,1)", "l.336-338", ""],
+      def ? ["0.200 > max_leak 0.01 -> ValueError", "l.339-345", "is-bad"]
+          : ["0.5 accepted: F(-x->part_r) = 0", "l.346", "is-warn"]
+    ];
+    var px = 344;
+    steps.forEach(function (s, i) {
+      var y = 26 + i * 34;
+      h += rc(px, y, 330, 26, "rad-step " + s[2], 5);
+      h += tx(px + 10, y + 17, s[2] === "is-bad" ? "rad-tx-sb rad-bad" : (s[2] ? "rad-tx-sb rad-warn" : "rad-tx"), s[0], "start");
+      h += tx(px + 322, y + 17, "rad-tx-mm", s[1], "end");
+      if (i < 3) { h += ln(px + 20, y + 26, px + 20, y + 34, "rad-sep"); }
+    });
+    h += tx(px, 172, "rad-tx-s", "pre-fix: credited to part_r, reciprocity averaged ->", "start");
+    h += tx(px, 188, "rad-tx-m rad-bad", "F(-x->part_r) = 0.0694 (neither 0 nor 0.1998)", "start");
+    insp.innerHTML = h;
+    insp.setAttribute("aria-label", "One-sided patch struck from behind; ray counted as leak; " +
+      (def ? "default max_leak raises ValueError" : "max_leak 0.5 accepts with zero view factor"));
+    read.innerHTML = cells([
+      ["leak fraction", "0.200"],
+      ["max_leak", def ? "0.01 (default)" : "0.5 (opt-in)"],
+      ["result", def ? "ValueError" : "F = 0, rows renorm."],
+      ["residual trap", "silent < max_leak"]
+    ]);
+  }
+
+  function drawS4() {
+    var m = state.mode;
+    var x0 = 50, x1 = 218, y0 = 12, yf = 180;
+    var bl = 100.4, br = 167.6, bt = 129.6, mid = 134;
+    var h = rc(x0, y0, x1 - x0, yf - y0, "rad-fill");
+    h += ln(x0, y0, x1, y0, "rad-wall-thin") + ln(x0, y0, x0, yf, "rad-wall-thin") + ln(x1, y0, x1, yf, "rad-wall-thin");
+    if (m === "cut") {
+      h += ln(x0, yf, bl, yf, "rad-wall-thin") + ln(br, yf, x1, yf, "rad-wall-thin");
+      h += ln(bl, yf + 4, br, yf + 4, "rad-open");
+      h += tx(mid, yf + 16, "rad-tx-s", "cut out", "middle");
+    } else {
+      h += ln(x0, yf, x1, yf, "rad-wall-thin");
+    }
+    h += tx(x0, yf + 13, "rad-tx-s", "floor w:-z", "start");
+    h += '<rect x="' + bl + '" y="' + bt + '" width="' + (br - bl) + '" height="' + (yf - bt) +
+      '" class="rad-step" rx="1"/>';
+    h += tx(mid, bt + 22, "rad-tx-sb", "box", "middle");
+    h += tx(mid, bt + 38, "rad-tx-mm", "0.4 x 0.3", "middle");
+    if (m === "cut") {
+      h += ln(bl, yf, br, yf, "rad-open");
+    } else {
+      h += ln(bl, yf, br, yf, "rad-ray rad-c4");
+      h += tx(bl - 4, yf - 5, "rad-tx-s", "box:-z", "end");
+    }
+    if (m === "naive") {
+      h += arrow(mid, yf, mid - 14, 206, "rad-cbad", "rad-fbad", false, 1);
+      h += tx(mid + 4, 204, "rad-tx-s rad-bad", "escapes (t = 0 rejected)", "start");
+    } else if (m === "mask") {
+      h += ln(28, 204, 240, 204, "rad-wall");
+      h += tx(160, 199, "rad-tx-s", "outer shell", "start");
+      h += arrow(mid, yf, mid - 10, 202, "rad-cwarn", "rad-fwarn", false, 1);
+      h += '<circle cx="' + (mid - 10) + '" cy="204" r="4" class="rad-fwarn"/>';
+    } else {
+      h += arrow(mid, bt, mid + 26, 60, "rad-cok", "rad-fok", false, 1);
+    }
+    var px = 268;
+    var L = {
+      naive: [["box:-z coplanar with floor: hit at t = 0 <= t_min is rejected", "rad-tx"],
+              ["leak(box) = 0.16 / 0.80 = 0.200", "rad-tx-m"],
+              ["A_box = 0.80 m^2 (exposed 0.64)", "rad-tx-m"],
+              ["if accepted: box-walls 0.665 vs 0.535 m^2 (+24 %)", "rad-tx-m"],
+              ["default max_leak 0.01 -> ValueError (l.336-345)", "rad-tx-sb rad-bad"]],
+      mask: [["contact-face rays reach the outer shell front: tallied", "rad-tx"],
+             ["leak = 0 -> no guard fires", "rad-tx-m"],
+             ["A_box = 0.80 m^2, spurious box-to-shell coupling", "rad-tx-m"],
+             ["box_patches always emits 6 faces (l.95-150)", "rad-tx-m"],
+             ["OPEN: silent wrong answer, caller must cut faces", "rad-tx-sb rad-warn"]],
+      cut: [["box:-z left out; floor tiled f1..f4 around footprint", "rad-tx"],
+            ["leak = 0.000", "rad-tx-m"],
+            ["A_box = 0.64 m^2, A_floor = 0.84 m^2", "rad-tx-m"],
+            ["test_review_m1.py:414 (regression)", "rad-tx-m"],
+            ["Correct model; payload box floats free (not exposed)", "rad-tx-sb rad-ok"]]
+    }[m];
+    h += rc(px - 8, 20, 420, 160, "rad-panel-bg", 6);
+    L.forEach(function (row, i) { h += tx(px, 46 + i * 28, row[1], row[0], "start"); });
+    insp.innerHTML = h;
+    insp.setAttribute("aria-label", "Box resting flush on a cavity floor, mode " + m);
+    read.innerHTML = cells([
+      ["max_leak default", "0.01"],
+      ["payload VF_MAX_LEAK", "1e-3"],
+      ["this case", m === "naive" ? "raises" : (m === "mask" ? "silent" : "leak 0")],
+      ["face omission API", "none (manual)"]
+    ]);
+  }
+
+  var HEADS = [
+    function () { return badge("is-ok", "VERIFIED") + '<span class="rad-src">gebhart(): radiation.py:350-372; absorbed_fractions(): 415-432</span>'; },
+    function () { return badge("is-ok", "S1 FIXED") + '<span class="rad-src">radiation.py:206-208 (back hit +t_min before argmin)</span>'; },
+    function () { return badge("is-ok", "S2 FIXED") + '<span class="rad-src">radiation.py:206-212, 329-345 (back hit = miss, leak-gated)</span>'; },
+    function () { return badge("is-ok", "S4 FIXED (guard)") + badge("is-warn", "ROOT CAUSE OPEN") + '<span class="rad-src">radiation.py:336-345</span>'; }
+  ];
+  var CTRLS = [
+    function () {
+      return '<label class="rad-range">wall e<input type="range" min="0.05" max="0.95" step="0.01" data-r="eps" value="' +
+        state.eps + '" aria-label="Wall emittance"><output>' + state.eps.toFixed(2) + "</output></label>" +
+        '<label class="rad-range">A_o / A_w<input type="range" min="0.10" max="0.45" step="0.01" data-r="r" value="' +
+        state.r + '" aria-label="Opening to wall area ratio"><output>' + state.r.toFixed(2) + "</output></label>";
+    },
+    function () {
+      return seg("dir", [["L", "Ray from w:-x"], ["R", "Ray from w:+x"]]) +
+        seg("order", [["lr", "Order l, r"], ["rl", "Order r, l"]]);
+    },
+    function () { return seg("leak", [["def", "max_leak 0.01 (default)"], ["open", "max_leak 0.5"]]); },
+    function () { return seg("mode", [["naive", "Naive 6 faces"], ["mask", "Outer shell"], ["cut", "Cut-out"]]); }
+  ];
+  var DRAW = [drawCavity, drawS1, drawS2, drawS4];
+
+  function renderTab(rebuildCtrls) {
+    for (var i = 0; i < tabsEl.children.length; i++) {
+      var on = i === state.tab;
+      tabsEl.children[i].setAttribute("aria-selected", on ? "true" : "false");
+      tabsEl.children[i].tabIndex = on ? 0 : -1;
+    }
+    panel.setAttribute("aria-labelledby", "rad-tab-" + state.tab);
+    headEl.innerHTML = HEADS[state.tab]();
+    if (rebuildCtrls) { ctrls.innerHTML = CTRLS[state.tab](); }
+    DRAW[state.tab]();
+  }
+
+  ctrls.addEventListener("input", function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute("data-r");
+    if (!k) { return; }
+    state[k] = parseFloat(e.target.value);
+    var out = e.target.parentNode.querySelector("output");
+    if (out) { out.textContent = state[k].toFixed(2); }
+    DRAW[state.tab]();
+  });
+  ctrls.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("button[data-k]") : null;
+    if (!b) { return; }
+    state[b.getAttribute("data-k")] = b.getAttribute("data-v");
+    var sib = b.parentNode.querySelectorAll("button");
+    for (var i = 0; i < sib.length; i++) { sib[i].setAttribute("aria-pressed", sib[i] === b ? "true" : "false"); }
+    DRAW[state.tab]();
+  });
+
+  renderTab(true);
+})();
+
+(function () {
+  var root = document.getElementById("comp-solver-engine");
+  if (!root) return;
+  var NS = "http://www.w3.org/2000/svg";
+
+  function el(tag, attrs, parent) {
+    var n = document.createElementNS(NS, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+
+  /* Rich text: _{..} subscript, ^{..} superscript, via relative dy shifts. */
+  function rich(parent, x, y, str, cls, anchor) {
+    var t = el("text", { x: x, y: y, "class": cls }, parent);
+    if (anchor) t.setAttribute("text-anchor", anchor);
+    var re = /([_^])\{([^}]*)\}/g, last = 0, cur = 0, m;
+    function run(txt, off, small) {
+      if (!txt) return;
+      var s = el("tspan", {}, t);
+      if (off !== cur) { s.setAttribute("dy", String(off - cur)); cur = off; }
+      if (small) s.setAttribute("font-size", "0.72em");
+      s.textContent = txt;
+    }
+    while ((m = re.exec(str)) !== null) {
+      run(str.slice(last, m.index), 0, false);
+      run(m[2], m[1] === "_" ? 3 : -4, true);
+      last = re.lastIndex;
+    }
+    run(str.slice(last), 0, false);
+    return t;
+  }
+
+  /* ---------- Top flowchart ---------- */
+  var flow = root.querySelector(".sol-flow");
+  function box(x, y, w, h, cls) { return el("rect", { x: x, y: y, width: w, height: h, rx: 6, "class": "sol-box " + cls }, flow); }
+  function arrow(d) { return el("path", { d: d, "class": "sol-arrow", "marker-end": "url(#sol-mk)" }, flow); }
+
+  box(10, 6, 660, 52, "sol-box-ode");
+  rich(flow, 20, 20, "nodal balance \u00b7 diffusion nodes i (boundary T prescribed)", "sol-title");
+  rich(flow, 340, 37, "C_{i} dT_{i}/dt = Q_{i}(t) \u2212 \u03a3_{j} G_{ij}(s) \u03c6(T_{i}\u2212T_{j}) \u2212 \u03a3_{j} \u03c3A_{ij}(T_{i}^{4}\u2212T_{j}^{4}) \u2261 R_{i}(T,t;s)", "sol-eq", "middle");
+  rich(flow, 340, 52, "\u03c6(q) = q(1+(|q|/q_{max})^{8})^{\u22121/8} on ON switches only \u00b7 s = switch states, frozen inside every solve", "sol-note", "middle");
+
+  arrow("M290 58V74");
+  arrow("M545 58V74");
+  rich(flow, 298, 70, "R(T), \u2202R/\u2202T from network.residual_jacobian", "sol-note");
+
+  /* Jacobian block glyph */
+  box(10, 76, 150, 78, "");
+  rich(flow, 20, 90, "\u2212\u2202F/\u2202T blocks", "sol-title");
+  var cell = 6, n = 6;
+  var PAT = [
+    function (i, j) { return i === j ? 1 : 0; },
+    function (i, j) {
+      var e = [[0, 1], [1, 2], [2, 5], [3, 4], [0, 4]];
+      if (i === j) return 2;
+      for (var k = 0; k < e.length; k++) if ((e[k][0] === i && e[k][1] === j) || (e[k][0] === j && e[k][1] === i)) return 2;
+      return 0;
+    },
+    function (i, j) {
+      var e = [[0, 3], [1, 5], [2, 4], [4, 1]];
+      if (i === j) return 3;
+      for (var k = 0; k < e.length; k++) if ((e[k][0] === i && e[k][1] === j) || (e[k][0] === j && e[k][1] === i)) return 3;
+      return 0;
+    }
+  ];
+  var MX = [18, 66, 114];
+  for (var b = 0; b < 3; b++) {
+    for (var i = 0; i < n; i++) for (var j = 0; j < n; j++) {
+      var v = PAT[b](i, j);
+      var op = b === 2 && v && i !== j ? (0.45 + 0.1 * j) : 1;
+      el("rect", { x: MX[b] + j * cell + 0.5, y: 97 + i * cell + 0.5, width: cell - 1, height: cell - 1, rx: 1,
+        "class": v ? "sol-cell-" + v : "sol-cell", "fill-opacity": v ? op : 0.5 }, flow);
+    }
+  }
+  rich(flow, 60, 120, "+", "sol-plus", "middle");
+  rich(flow, 108, 120, "+", "sol-plus", "middle");
+  rich(flow, 36, 146, "C/\u03b2h\u00b7I", "sol-note", "middle");
+  rich(flow, 84, 146, "L_{G}(s)\u03c6\u2032", "sol-note", "middle");
+  rich(flow, 132, 146, "4\u03c3L_{A}T^{3}", "sol-note", "middle");
+
+  /* Newton core */
+  box(180, 76, 220, 78, "sol-box-core");
+  rich(flow, 190, 90, "_newton \u00b7 damped Newton", "sol-title");
+  rich(flow, 190, 105, "J\u0394 = \u2212F   (lstsq if J singular)", "sol-ln");
+  rich(flow, 190, 118, "|\u0394|_{\u221e} \u2264 30 K;  T \u2190 max(T+\u0394, T/2)", "sol-ln");
+  rich(flow, 190, 131, "stop |F_{i}| < 1e-6 W + 8\u03b5\u00b7scale_{i}", "sol-ln");
+  rich(flow, 190, 144, "or |\u0394| < 1e-10 K (step mode only)", "sol-ln");
+
+  /* Implicit step */
+  box(420, 76, 250, 78, "sol-box-step");
+  rich(flow, 430, 90, "_try_step \u00b7 variable-step BDF2", "sol-title");
+  rich(flow, 430, 105, "F(T) = R(T) \u2212 (C/\u03b2h)(T \u2212 T^{*})", "sol-ln");
+  rich(flow, 430, 118, "T^{*} = a_{1}T_{n} + a_{2}T_{n\u22121},  w = h/h_{n\u22121}", "sol-ln");
+  rich(flow, 430, 131, "a_{1}=(1+w)^{2}/(1+2w), a_{2}=\u2212w^{2}/(1+2w)", "sol-ln");
+  rich(flow, 430, 144, "\u03b2=(1+w)/(1+2w); BE: a_{1}=1, a_{2}=0, \u03b2=1", "sol-ln");
+
+  arrow("M160 115H178");
+  arrow("M420 115H402");
+
+  /* Drivers */
+  var DRV = [
+    { x: 10, w: 150, t: "solve_steady_branches", a: "all 2^{K} states, K \u2264 4", b: "keep converged \u2227 consistent" },
+    { x: 180, w: 150, t: "solve_steady", a: "C/\u03b2h = 0 \u00b7 \u2264 400 iterations", b: "linearized, clipped start" },
+    { x: 350, w: 155, t: "solve_transient", a: "BE \u2192 BDF2 (w \u2264 2)", b: "fail: 2 BE halves, \u2264 8 deep" },
+    { x: 520, w: 150, t: "solve_cyclic", a: "history + switches carried", b: "stop d_{n}/(1\u2212\u03c1) < tol_{k}" }
+  ];
+  DRV.forEach(function (d) {
+    box(d.x, 168, d.w, 48, "sol-box-drv");
+    rich(flow, d.x + 8, 182, d.t, "sol-title");
+    rich(flow, d.x + 8, 196, d.a, "sol-note");
+    rich(flow, d.x + 8, 209, d.b, "sol-note");
+  });
+  arrow("M160 192H178");
+  arrow("M520 192H507");
+  arrow("M255 168V156");
+  arrow("M450 168V156");
+
+  /* ---------- Cyclic convergence widget ---------- */
+  var E0 = 10;
+  var chart = root.querySelector(".sol-chart");
+  var tip = root.querySelector(".sol-tip");
+  var tauIn = root.querySelector(".sol-tau");
+  var tauOut = root.querySelector(".sol-tau-out");
+  var segBtns = root.querySelectorAll(".sol-seg button");
+  var X0 = 58, X1 = 664, Y0 = 14, Y1 = 206;
+  var state = { tau: 8, tol: 0.01 };
+  var cur = null;
+
+  function out(key) { return root.querySelector('[data-o="' + key + '"]'); }
+
+  function fmt(v) {
+    if (!isFinite(v)) return "\u221e";
+    var a = Math.abs(v);
+    if (a >= 100) return v.toFixed(0);
+    if (a >= 1) return v.toFixed(2);
+    if (a >= 0.001) return v.toPrecision(2);
+    return v.toExponential(1);
+  }
+
+  /* Port of tcs.solve._cycle_error_estimate (start-of-period form). */
+  function estimate(drifts, review) {
+    var last = drifts[drifts.length - 1];
+    if (last < 1e-12) return 0;
+    if (drifts.length < 2) return Infinity;
+    var rho = 0;
+    for (var i = Math.max(1, drifts.length - 2); i < drifts.length; i++) {
+      var r = drifts[i - 1] > 0 ? drifts[i] / drifts[i - 1] : Infinity;
+      if (r > rho) rho = r;
+    }
+    if (!(rho < 1)) return Infinity;
+    return review ? last * rho / (1 - rho) : last / (1 - rho);
+  }
+
+  function model(tau, tol) {
+    var rho = Math.exp(-1 / tau);
+    var E = [E0], d = [NaN], drifts = [];
+    var nNaive = 0, nAs = 0, nRev = 0, n = 0;
+    while (n < 2000 && (!nNaive || !nAs || !nRev)) {
+      n += 1;
+      E.push(E0 * Math.pow(rho, n));
+      var dn = E0 * Math.pow(rho, n - 1) * (1 - rho);
+      d.push(dn);
+      drifts.push(dn);
+      if (!nNaive && dn < tol) nNaive = n;
+      if (!nAs && estimate(drifts, false) < tol) nAs = n;
+      if (!nRev && estimate(drifts, true) < tol) nRev = n;
+    }
+    var N = Math.max(10, Math.ceil(Math.max(nAs, nRev) * 1.12) + 1);
+    while (E.length <= N) {
+      var k = E.length;
+      E.push(E0 * Math.pow(rho, k));
+      d.push(E0 * Math.pow(rho, k - 1) * (1 - rho));
+    }
+    return { rho: rho, E: E, d: d, N: N, nNaive: nNaive, nAs: nAs, nRev: nRev };
+  }
+
+  function draw() {
+    var m = model(state.tau, state.tol);
+    cur = m;
+    chart.textContent = "";
+    var dMin = Math.floor(Math.log10(state.tol)) - 1;
+    var lMin = dMin, lMax = Math.log10(20);
+    function xs(n) { return X0 + (X1 - X0) * n / m.N; }
+    function ys(v) {
+      var l = Math.log10(Math.max(v, Math.pow(10, lMin)));
+      return Y1 - (Y1 - Y0) * (l - lMin) / (lMax - lMin);
+    }
+    for (var p = dMin; p <= 1; p++) {
+      var yy = ys(Math.pow(10, p));
+      el("line", { x1: X0, x2: X1, y1: yy, y2: yy, "class": "sol-grid" }, chart);
+      el("text", { x: X0 - 6, y: yy + 3.5, "text-anchor": "end", "class": "sol-axis" }, chart).textContent = "1e" + p;
+    }
+    var step = m.N <= 20 ? 2 : m.N <= 50 ? 5 : m.N <= 120 ? 10 : 20;
+    for (var t = 0; t <= m.N; t += step) {
+      el("text", { x: xs(t), y: Y1 + 15, "text-anchor": "middle", "class": "sol-axis" }, chart).textContent = String(t);
+    }
+    el("line", { x1: X0, x2: X1, y1: Y1, y2: Y1, "class": "sol-grid" }, chart);
+    el("text", { x: (X0 + X1) / 2, y: Y1 + 34, "text-anchor": "middle", "class": "sol-axis-t" }, chart).textContent = "orbit n";
+    el("text", { x: 12, y: (Y0 + Y1) / 2, "text-anchor": "middle", "class": "sol-axis-t",
+      transform: "rotate(-90 12 " + (Y0 + Y1) / 2 + ")" }, chart).textContent = "K (log)";
+
+    var floor = Math.pow(10, lMin);
+    function path(arr, from) {
+      var s = "", started = false;
+      for (var i = from; i <= m.N; i++) {
+        if (arr[i] < floor) { if (started) { s += "L" + xs(i).toFixed(1) + " " + ys(arr[i]).toFixed(1); } break; }
+        s += (started ? "L" : "M") + xs(i).toFixed(1) + " " + ys(arr[i]).toFixed(1);
+        started = true;
+      }
+      return s;
+    }
+    var yt = ys(state.tol);
+    el("line", { x1: X0, x2: X1, y1: yt, y2: yt, "class": "sol-tol" }, chart);
+    el("text", { x: X1 - 2, y: yt - 5, "text-anchor": "end", "class": "sol-dlabel" }, chart).textContent = "tol_k = " + state.tol + " K";
+
+    el("path", { d: path(m.d, 1), "class": "sol-drift" }, chart);
+    el("path", { d: path(m.E, 0), "class": "sol-true" }, chart);
+
+    var lab = Math.max(1, Math.round(m.N * 0.1));
+    var eAbove = m.E[lab] > m.d[lab];
+    el("text", { x: xs(lab) + 4, y: ys(m.E[lab]) + (eAbove ? -8 : 15), "class": "sol-dlabel" }, chart).textContent = "true error";
+    el("text", { x: xs(lab) + 4, y: ys(m.d[lab]) + (eAbove ? 15 : -8), "class": "sol-dlabel" }, chart).textContent = "drift";
+
+    function stopMark(nStop, cls, dotCls, text, dy) {
+      var x = xs(nStop);
+      el("line", { x1: x, x2: x, y1: Y0, y2: Y1, "class": cls }, chart);
+      el("circle", { cx: x, cy: ys(m.E[nStop]), r: 4.5, "class": dotCls }, chart);
+      var right = x < (X0 + X1) / 2;
+      el("text", { x: x + (right ? 5 : -5), y: Y0 + 10 + dy, "text-anchor": right ? "start" : "end", "class": "sol-dlabel" }, chart)
+        .textContent = text + " n=" + nStop;
+    }
+    stopMark(m.nNaive, "sol-stop-n", "sol-dot-n", "naive", 0);
+    stopMark(m.nAs, "sol-stop-a", "sol-dot-a", "as-built", 14);
+
+    var cross = el("line", { x1: 0, x2: 0, y1: Y0, y2: Y1, "class": "sol-cross", visibility: "hidden" }, chart);
+    var hit = el("rect", { x: X0, y: Y0, width: X1 - X0, height: Y1 - Y0, "class": "sol-hit" }, chart);
+    function move(ev) {
+      var r = chart.getBoundingClientRect();
+      var vx = (ev.clientX - r.left) / r.width * 680;
+      var nn = Math.round((vx - X0) / (X1 - X0) * m.N);
+      nn = Math.max(0, Math.min(m.N, nn));
+      var x = xs(nn);
+      cross.setAttribute("x1", x); cross.setAttribute("x2", x);
+      cross.setAttribute("visibility", "visible");
+      var est = nn >= 1 ? estimate(m.d.slice(1, nn + 1), false) : Infinity;
+      tip.innerHTML = "<b>orbit " + nn + "</b><br><i></i>true " + fmt(m.E[nn]) + " K<br>" +
+        "<i class=\"sol-tip-d\"></i>drift " + (nn >= 1 ? fmt(m.d[nn]) + " K" : "\u2013") + "<br>" +
+        "est d/(1\u2212\u03c1\u0302) " + fmt(est) + " K";
+      tip.hidden = false;
+      var px = x / 680 * r.width;
+      var w = tip.offsetWidth;
+      var left = px + 12;
+      if (left + w > r.width) left = px - 12 - w;
+      tip.style.left = Math.max(0, left) + "px";
+    }
+    function leave() { cross.setAttribute("visibility", "hidden"); tip.hidden = true; }
+    hit.addEventListener("pointermove", move);
+    hit.addEventListener("pointerdown", move);
+    hit.addEventListener("pointerleave", leave);
+
+    var amp = m.rho / (1 - m.rho);
+    out("rho").textContent = m.rho.toFixed(4);
+    out("rho-s").textContent = "P/\u03c4 = " + (1 / state.tau).toFixed(3);
+    out("amp").textContent = "\u00d7" + amp.toFixed(2);
+    out("amp-s").textContent = "\u2248 \u03c4/P \u2212 \u00bd = " + (state.tau - 0.5).toFixed(2);
+    var eN = m.E[m.nNaive], eA = m.E[m.nAs], eR = m.E[m.nRev];
+    out("nv").textContent = "orbit " + m.nNaive;
+    out("nv-s").textContent = "true " + fmt(eN) + " K = " + (eN / state.tol).toFixed(2) + "\u00d7tol";
+    out("ab").textContent = "orbit " + m.nAs;
+    out("ab-s").textContent = "true " + fmt(eA) + " K = " + (eA / state.tol).toFixed(2) + "\u00d7tol";
+    out("rv").textContent = "orbit " + m.nRev;
+    out("rv-s").textContent = "true " + fmt(eR) + " K = " + (eR / state.tol).toFixed(2) + "\u00d7tol";
+    out("ex").textContent = "+" + (m.nAs - m.nNaive);
+    out("ex-s").textContent = "\u2248 \u03c4/P\u00b7ln(1/(1\u2212\u03c1)) = " + (state.tau * Math.log(1 / (1 - m.rho))).toFixed(1);
+  }
+
+  tauIn.addEventListener("input", function () {
+    state.tau = parseFloat(tauIn.value);
+    tauOut.textContent = state.tau.toFixed(1);
+    draw();
+  });
+  Array.prototype.forEach.call(segBtns, function (btn) {
+    btn.addEventListener("click", function () {
+      state.tol = parseFloat(btn.getAttribute("data-tol"));
+      Array.prototype.forEach.call(segBtns, function (o) { o.setAttribute("aria-pressed", o === btn ? "true" : "false"); });
+      draw();
+    });
+  });
+  draw();
+})();
+</script>
+</body>
+</html>

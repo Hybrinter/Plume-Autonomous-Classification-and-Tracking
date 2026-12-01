@@ -1,5 +1,0 @@
-design,corner,beta_deg,jetson_w,lens_start_c,motor_start_c,vis_camera_start_c,hours_lens_m20,hours_motor_m20,hours_vis_camera_m5,lens_end_c,motor_end_c,vis_camera_end_c,duration_h
-BASELINE,NOMINAL,-60,25,-28.9617,-31.6126,-29.6017,1.30503,1.00782,2.68788,10.0384,11.778,11.34,24
-BASELINE,COLD,-60,25,-31.075,-32.7823,-31.3415,1.21477,0.980676,2.59376,10.6474,12.1824,11.2376,24
-BEST,NOMINAL,-60,25,-29.656,-32.8971,-31.0497,1.37718,1.06591,2.86393,-0.0382822,5.76676,3.05838,24
-BEST,COLD,-60,25,-31.7806,-34.0473,-32.2562,1.25196,1.04093,2.83245,1.27693,5.50292,2.57351,24

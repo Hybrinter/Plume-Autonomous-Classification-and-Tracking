@@ -1,8 +1,0 @@
-finish_set,tray,point,env,beta_deg,attitude,steady_lens_c,cyclic_lens_min_c,cyclic_lens_max_c,cyclic_lens_mean_c,swing_k,payload_swing_k,converged,orbits
-BASELINE,adiabatic,coldest,COLD,75,rnd088,-72.5559,-72.7831,-72.1572,-72.5989,0.345716,1.98145,true,2
-BASELINE,adiabatic,median,COLD,75,aa13,-47.851,-49.1131,-44.9863,-47.8435,4.12675,4.12675,true,12
-BASELINE,adiabatic,warmest,HOT,-75,rnd040,36.8615,35.4048,38.0494,36.6898,2.64461,2.72706,true,4
-BASELINE,adiabatic,coldest_attitude_beta0,COLD,0,rnd088,-36.3463,-42.2399,-28.9459,-36.3661,13.294,13.294,true,10
-BASELINE,tray,coldest,COLD,0,aa17,-74.9801,-75.8208,-73.2366,-74.9768,1.65112,7.76381,true,7
-BASELINE,tray,median,COLD,75,rnd042,-45.6648,-46.0158,-44.8414,-45.7547,0.802449,4.7302,true,8
-BASELINE,tray,warmest,HOT,-75,rnd177,38.539,35.396,38.9961,36.6239,2.43889,2.43889,true,4

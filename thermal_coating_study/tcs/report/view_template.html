@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thermal view</title>
+<style>
+:root { --ink:#1d2430; --mute:#5c6675; --line:#d5dae1; --bg:#ffffff; --soft:#f3f5f8; --acc:#0b62c4;
+  --cond:#2b3a4f; --rad:#c0671a; --err:#b3261e; --warn:#9a6700; --info:#3b5b8a; }
+* { box-sizing:border-box; }
+body { margin:0; font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; color:var(--ink); background:var(--bg); }
+header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); padding:8px 14px; display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; }
+header h1 { font-size:15px; margin:0 8px 0 0; }
+header label { color:var(--mute); }
+select { font:inherit; padding:2px 4px; }
+.tabs button, .subtabs button { font:inherit; border:1px solid var(--line); background:var(--soft); padding:4px 12px; cursor:pointer; border-radius:4px; }
+.tabs button.on, .subtabs button.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+#flowbar { padding:4px 14px; background:#fff4e5; border-bottom:1px solid #f0d9b5; }
+main { display:flex; align-items:flex-start; }
+#content { flex:1; min-width:0; padding:10px 14px; }
+#panel { width:390px; flex:none; border-left:1px solid var(--line); padding:10px 14px; position:sticky; top:52px; max-height:calc(100vh - 52px); overflow:auto; background:var(--soft); }
+#panel[hidden] { display:none; }
+#panel h2 { font-size:15px; margin:0 0 4px 0; padding-right:24px; }
+#panel h3 { font-size:13px; margin:12px 0 4px 0; }
+#panel .close { position:absolute; right:12px; top:8px; border:0; background:none; font-size:18px; cursor:pointer; }
+.page { display:none; }
+.page.on { display:block; }
+.note { color:var(--mute); margin:4px 0; }
+.scroll { overflow:auto; border:1px solid var(--line); background:#fff; }
+table.data { border-collapse:collapse; font-size:12px; }
+table.data th, table.data td { border-bottom:1px solid var(--line); padding:2px 8px; text-align:left; white-space:nowrap; }
+table.data td.n, table.data th.n { text-align:right; font-variant-numeric:tabular-nums; }
+table.data th { background:var(--soft); position:sticky; top:0; cursor:pointer; user-select:none; }
+table.data th.s1::after { content:" ^"; } table.data th.s-1::after { content:" v"; }
+table.data tr.click:hover td { background:#e8f0fb; cursor:pointer; }
+table.data td.wrap { white-space:normal; min-width:260px; }
+.ref { color:var(--acc); cursor:pointer; text-decoration:underline dotted; }
+.sev-ERROR { color:var(--err); font-weight:600; } .sev-WARN { color:var(--warn); font-weight:600; } .sev-INFO { color:var(--info); }
+.controls { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:center; margin:0 0 6px 0; }
+svg text { font-family:inherit; }
+.gnode rect.box { stroke:#3a4656; stroke-width:1; cursor:pointer; }
+.gnode.sel rect.box { stroke:var(--acc); stroke-width:3; }
+.gnode text { pointer-events:none; }
+.link { cursor:pointer; }
+.link .hit { stroke:transparent; fill:none; stroke-width:10; }
+.link.cond .vis { stroke:var(--cond); fill:none; }
+.link.rad .vis { stroke:var(--rad); fill:none; stroke-dasharray:6 4; }
+.link:hover .vis, .link.sel .vis { stroke:var(--acc); }
+svg.dim .link:not(.on) { opacity:0.1; }
+svg.dim .lab:not(.on) { opacity:0.1; }
+.lab { font-size:10px; paint-order:stroke; stroke:#fff; stroke-width:3px; pointer-events:none; }
+.lab.cond { fill:var(--cond); } .lab.rad { fill:var(--rad); } .lab.flow { fill:#7a1f00; font-weight:600; }
+.badge text { font-size:8px; font-weight:700; fill:#fff; pointer-events:none; }
+.views { display:grid; grid-template-columns:repeat(2, minmax(300px, 1fr)); gap:10px; }
+.view { border:1px solid var(--line); background:#fff; }
+.view .vt { padding:2px 8px; background:var(--soft); border-bottom:1px solid var(--line); }
+.view svg { display:block; width:100%; height:auto; }
+.face { stroke:#222; stroke-width:0.6; cursor:pointer; }
+.face.back { fill-opacity:0.28; stroke-opacity:0.5; }
+.hlo { fill:none; stroke:#000; stroke-width:2.5; pointer-events:none; }
+.hlo.hid { stroke-dasharray:4 3; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 14px; margin:8px 0; }
+.chip { display:inline-block; width:12px; height:12px; border:1px solid #333; vertical-align:-2px; margin-right:4px; }
+#status { min-height:18px; color:var(--mute); }
+dl.kv { display:grid; grid-template-columns:max-content 1fr; gap:1px 10px; margin:4px 0; }
+dl.kv dt { color:var(--mute); } dl.kv dd { margin:0; }
+#panel table.data { width:100%; }
+#panel table.data th { position:static; cursor:default; }
+#panel table.data td, #panel table.data th { white-space:normal; padding:2px 4px; }
+#panel .scroll { overflow:visible; }
+.refpt { margin:6px 0; padding:4px 6px; background:#fff; border:1px solid var(--line); }
+.tag { font-size:10px; padding:0 4px; border-radius:3px; background:#e4e8ee; color:#334; margin-left:4px; }
+</style>
+</head>
+<body>
+<svg id="defs" width="0" height="0" style="position:absolute">
+  <defs>
+    <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="7" height="7" fill="#eceff3"></rect><line x1="0" y1="0" x2="0" y2="7" stroke="#8792a2" stroke-width="2"></line>
+    </pattern>
+    <pattern id="hatchF" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+      <line x1="0" y1="0" x2="0" y2="5" stroke="#000" stroke-width="1.2" stroke-opacity="0.75"></line>
+    </pattern>
+  </defs>
+</svg>
+<header>
+  <h1 id="title">Thermal view</h1>
+  <label>Environment <select id="sel-env"></select></label>
+  <label>Pose <select id="sel-pose"></select></label>
+  <label>Coating <select id="sel-coating"></select></label>
+  <label>Coating life <select id="sel-life"></select></label>
+  <span class="tabs" id="tabs">
+    <button data-tab="graph">Graph</button> <button data-tab="geometry">Geometry</button>
+    <button data-tab="tables">Tables</button> <button data-tab="validation">Validation</button>
+  </span>
+</header>
+<div id="flowbar" hidden></div>
+<main>
+  <div id="content">
+    <section class="page" id="page-graph"></section>
+    <section class="page" id="page-geometry"></section>
+    <section class="page" id="page-tables"></section>
+    <section class="page" id="page-validation"></section>
+  </div>
+  <aside id="panel" hidden><button class="close" id="panel-close" title="Close">x</button><div id="panel-body"></div></aside>
+</main>
+<script id="view-data" type="application/json">/*__VIEW_DATA__*/</script>
+<script>
+'use strict';
+const D = JSON.parse(document.getElementById('view-data').textContent);
+const FL = D.flows || null;
+const GM = (D.meta && D.meta.graph) || null;
+const NS = document.getElementById('defs').namespaceURI;
+const S = { env: null, pose: null, coating: null, life: null, tab: 'graph', table: 'nodes',
+  minLog: -2, fit: true, sel: null, sort: {} };
+const CW = 104, CH = 78, BW = 100, BH = 42, MG = 30;
+const LIMIT_KEYS = ['cold_survival_c', 'cold_operating_c', 'hot_operating_c', 'hot_survival_c', 'max_rate_c_per_min'];
+const $ = (id) => document.getElementById(id);
+
+function setA(e, a) {
+  if (!a) return;
+  for (const k of Object.keys(a)) {
+    const v = a[k];
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'text') e.textContent = v;
+    else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+}
+function add(e, kids) {
+  if (kids === null || kids === undefined) return;
+  for (const k of (Array.isArray(kids) ? kids : [kids])) {
+    if (k === null || k === undefined || k === false) continue;
+    e.appendChild(typeof k === 'object' ? k : document.createTextNode(String(k)));
+  }
+}
+function h(tag, a, kids) { const e = document.createElement(tag); setA(e, a); add(e, kids); return e; }
+function s(tag, a, kids) { const e = document.createElementNS(NS, tag); setA(e, a); add(e, kids); return e; }
+function num(v, p) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v !== 'number') return String(v);
+  if (v === 0) return '0';
+  const a = Math.abs(v);
+  if (a >= 1e5 || a < 1e-3) return v.toExponential((p || 3) - 1);
+  return String(Number(v.toPrecision(p || 3)));
+}
+function uniq(xs) { return xs.filter((x, i) => xs.indexOf(x) === i); }
+function ref(t, id, text) { return h('span', { class: 'ref', onclick: () => select({ t: t, id: id }) }, text || id); }
+function tagOf(p) { return p && p.tag ? h('span', { class: 'tag', title: [p.src, p.note].filter(Boolean).join('; ') }, p.tag) : null; }
+function kv(pairs) {
+  const dl = h('dl', { class: 'kv' });
+  for (const [k, v] of pairs) if (v !== null && v !== undefined && v !== '') add(dl, [h('dt', null, k), h('dd', null, v)]);
+  return dl;
+}
+
+/* ---------- data access ---------- */
+function scene() { return D.scenes.find((x) => x.environment === S.env && x.pose === S.pose) || null; }
+function R() { const sc = scene(); return sc ? sc.resolved : null; }
+function envMeta() { return (D.meta.environments || {})[S.env] || null; }
+function nodeMeta(n) {
+  if (n.origin === 'payload') return GM ? GM.nodes[n.id] || null : null;
+  const em = envMeta(); return em ? em.nodes[n.id] || null : null;
+}
+function condMeta(id) {
+  if (GM && GM.conductors[id]) return GM.conductors[id];
+  const em = envMeta(); return em && em.conductors[id] ? em.conductors[id] : null;
+}
+function surfMeta(id) {
+  if (GM && GM.surfaces[id]) return GM.surfaces[id];
+  const em = envMeta(); return em && em.surfaces[id] ? em.surfaces[id] : null;
+}
+function finishMeta(id) {
+  const em = envMeta();
+  if (em && em.finishes[id]) return em.finishes[id];
+  return GM && GM.finishes[id] ? GM.finishes[id] : null;
+}
+function coatingRec() { return D.coatings.find((c) => c.id === S.coating) || null; }
+function flowSet() { return FL && FL.coatings[S.coating] ? FL.coatings[S.coating] : null; }
+function flowRow(kind, id) { const f = flowSet(); return f ? f.rows.find((r) => r[0] === kind && r[1] === id) || null : null; }
+function nodeLoads(id) {
+  const f = flowSet(); const out = { p: 0, q: 0, any: false };
+  if (!f) return out;
+  for (const r of f.rows) {
+    if (r[3] !== null || r[2] !== id) continue;
+    if (r[0] === 'power') { out.p += r[4]; out.any = true; }
+    else if (r[0] === 'env_solar' || r[0] === 'env_albedo' || r[0] === 'env_earth_ir') { out.q += r[4]; out.any = true; }
+  }
+  return out;
+}
+function allNodes(r) {
+  const nodes = r.nodes.slice(); const ids = new Set(nodes.map((n) => n.id));
+  for (const l of r.conductors.concat(r.radiation)) for (const e of [l.a, l.b]) if (!ids.has(e)) {
+    ids.add(e);
+    nodes.push({ id: e, kind: 'boundary', origin: 'environment', virtual: true, label: e === 'space' ? 'Space (black sink)' : e, power_w: {}, limits: {}, area_m2: 0 });
+  }
+  return nodes;
+}
+function nodeColor(r) {
+  const out = {}; let i = 0;
+  for (const n of allNodes(r)) {
+    if (n.origin === 'payload') { out[n.id] = 'hsl(' + Math.round((i * 137.5) % 360) + ',58%,' + (i % 2 ? 42 : 56) + '%)'; i += 1; }
+    else out[n.id] = 'hsl(210,8%,' + (62 + 9 * (Object.keys(out).length % 3)) + '%)';
+  }
+  return out;
+}
+const GROUP_TINT = ['#e3eefc', '#fde9d9', '#e2f4e6', '#f3e3f6', '#fff6cc', '#e0f3f5'];
+function groupTint(g) {
+  const gs = GM ? uniq(Object.values(GM.nodes).map((m) => m.group).filter(Boolean)) : [];
+  const i = gs.indexOf(g); return i < 0 ? '#f1f3f6' : GROUP_TINT[i % GROUP_TINT.length];
+}
+
+/* ---------- selectors, tabs, panel ---------- */
+function fillSelect(el, values, labels, value) {
+  el.textContent = '';
+  values.forEach((v, i) => add(el, h('option', { value: v, selected: v === value ? 'selected' : null }, labels ? labels[i] : v)));
+  el.value = value === null ? '' : value; el.disabled = values.length < 2;
+}
+function initState() {
+  S.env = FL ? FL.environment : (D.scenes.length ? D.scenes[0].environment : null);
+  S.pose = FL ? FL.pose : null;
+  const coats = D.coatings.map((c) => c.id).filter((c) => !FL || FL.coatings[c]);
+  S.coating = coats.length ? coats[0] : (FL ? Object.keys(FL.coatings)[0] : null);
+  S.life = FL ? FL.life : D.lives[0];
+  if (!D.scenes.length) S.tab = 'validation';
+}
+function syncSelectors() {
+  const envs = FL ? [FL.environment] : uniq(D.scenes.map((x) => x.environment));
+  const poses = D.scenes.filter((x) => x.environment === S.env).map((x) => x.pose);
+  if (poses.indexOf(S.pose) < 0) S.pose = poses.length ? poses[0] : null;
+  let coats = D.coatings.map((c) => c.id);
+  if (FL) coats = Object.keys(FL.coatings);
+  const labels = coats.map((c) => { const r = D.coatings.find((x) => x.id === c); return r && r.label ? r.label : c; });
+  fillSelect($('sel-env'), envs, null, S.env);
+  fillSelect($('sel-pose'), FL ? [FL.pose] : poses, null, S.pose);
+  fillSelect($('sel-coating'), coats, labels, S.coating);
+  fillSelect($('sel-life'), FL ? [FL.life] : D.lives, null, S.life);
+}
+function render() {
+  syncSelectors();
+  for (const b of document.querySelectorAll('#tabs button')) b.className = b.dataset.tab === S.tab ? 'on' : '';
+  for (const p of document.querySelectorAll('.page')) p.className = 'page' + (p.id === 'page-' + S.tab ? ' on' : '');
+  const pg = $('page-' + S.tab); pg.textContent = '';
+  if (S.tab === 'validation') drawValidation(pg);
+  else if (!R()) add(pg, h('p', { class: 'note' }, 'No resolved graph in this page: the inputs had ERROR findings, so nothing was traced. See the Validation tab.'));
+  else if (S.tab === 'graph') drawGraph(pg);
+  else if (S.tab === 'geometry') drawGeometry(pg);
+  else drawTables(pg);
+  drawPanel();
+}
+function select(sel) { S.sel = sel; render(); }
+function drawPanel() {
+  const body = $('panel-body'); body.textContent = '';
+  const r = R(); const sel = S.sel;
+  if (!sel || !r) { $('panel').hidden = true; return; }
+  let ok = false;
+  if (sel.t === 'node') ok = panelNode(body, r, sel.id);
+  else if (sel.t === 'cond') ok = panelCond(body, r, sel.id);
+  else if (sel.t === 'rad') ok = panelRad(body, r, sel.id);
+  else if (sel.t === 'surf') ok = panelSurf(body, r, sel.id);
+  if (!ok) add(body, h('p', { class: 'note' }, sel.id + ' is not in this environment and pose.'));
+  $('panel').hidden = false;
+}
+
+/* ---------- graph tab ---------- */
+function layout(r) {
+  const nodes = allNodes(r); const pos = {}; const spare = [];
+  let maxX = 0, maxY = -1;
+  for (const n of nodes) {
+    const m = nodeMeta(n); const xy = m && m.view_xy ? m.view_xy : null;
+    if (xy) { pos[n.id] = xy; maxX = Math.max(maxX, xy[0]); maxY = Math.max(maxY, xy[1]); } else spare.push(n);
+  }
+  const per = maxY < 0 ? Math.max(4, Math.ceil(Math.sqrt(spare.length * 2))) : maxX + 1;
+  const start = maxY < 0 ? 0 : maxY + 1;
+  spare.forEach((n, i) => { pos[n.id] = [maxY < 0 ? i % per : maxX - (i % per), start + Math.floor(i / per)]; });
+  let cols = 0, rows = 0;
+  for (const k of Object.keys(pos)) { cols = Math.max(cols, pos[k][0] + 1); rows = Math.max(rows, pos[k][1] + 1); }
+  return { nodes: nodes, pos: pos, spare: spare.filter((n) => !n.virtual).map((n) => n.id), cols: cols, rows: rows };
+}
+function boxesOf(L) { return L.nodes.map((n) => [n.id, MG + L.pos[n.id][0] * CW + (CW - BW) / 2, MG + L.pos[n.id][1] * CH + (CH - BH) / 2]); }
+function qpt(q, t) { const u = 1 - t; return [u * u * q[0] + 2 * u * t * q[2] + t * t * q[4], u * u * q[1] + 2 * u * t * q[3] + t * t * q[5]]; }
+function inBox(B, p, skip, pad) {
+  for (const b of B) if (skip.indexOf(b[0]) < 0 && p[0] > b[1] - pad && p[0] < b[1] + BW + pad && p[1] > b[2] - pad && p[1] < b[2] + BH + pad) return true;
+  return false;
+}
+function route(B, a, b, x1, y1, x2, y2, base) {
+  const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1; let best = null;
+  for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+    const bend = base + 26 * k;
+    const q = [x1, y1, (x1 + x2) / 2 - dy / len * bend, (y1 + y2) / 2 + dx / len * bend, x2, y2];
+    let n = 0;
+    for (let i = 1; i < 24; i += 1) if (inBox(B, qpt(q, i / 24), [a, b], 3)) n += 1;
+    if (!best || n < best.n) best = { n: n, q: q };
+    if (n === 0) break;
+  }
+  const q = best.q; let m = qpt(q, 0.5);
+  for (const t of [0.5, 0.4, 0.6, 0.32, 0.68, 0.25, 0.75]) { const p = qpt(q, t); if (!inBox(B, p, [], 8)) { m = p; break; } }
+  return { q: q, m: m };
+}
+function widthOf(g) { return g > 0 ? Math.max(0.7, Math.min(9, 2.0 * (Math.log10(g) + 3.3))) : 0.7; }
+function linkG(l, rad) {
+  if (rad) return l.g300_w_per_k[S.coating] || 0;
+  if (l.g_w_per_k !== undefined && l.g_w_per_k !== null) return l.g_w_per_k;
+  return l.switch ? l.switch.g_on_w_per_k : 0;
+}
+function tempColor(t, lo, hi) {
+  const x = hi > lo ? Math.max(0, Math.min(1, (t - lo) / (hi - lo))) : 0.5;
+  return 'hsl(' + Math.round(230 - 230 * x) + ',70%,' + Math.round(80 - 12 * Math.abs(x - 0.5)) + '%)';
+}
+function arrowHead(x, y, dx, dy) {
+  const L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, a = 7, b = 4;
+  return s('polygon', { points: [x + ux * a, y + uy * a, x - ux * a + uy * b, y - uy * a - ux * b, x - ux * a - uy * b, y - uy * a + ux * b].map((v) => v.toFixed(1)).join(' '), fill: '#7a1f00' });
+}
+function drawGraph(pg) {
+  const r = R(); const L = layout(r); const fs = flowSet();
+  const ctl = h('div', { class: 'controls' });
+  const shown = h('span', { class: 'note' });
+  const slider = h('input', { type: 'range', min: '-6', max: '0', step: '0.1', value: String(S.minLog), id: 'g-slider' });
+  slider.addEventListener('input', () => { S.minLog = Number(slider.value); render(); });
+  add(ctl, [h('label', null, ['Hide radiation links below ', slider, ' ', h('b', null, num(Math.pow(10, S.minLog)) + ' W/K')]), shown]);
+  add(pg, ctl);
+  add(pg, h('p', { class: 'note' }, 'Solid: conductors, width by W/K, value on the line. Dashed: radiation links at 300 K (' + S.coating + '), same width scale. Hatched: boundary nodes. Badges: P power, L limits, F fixed finish.' + (fs ? ' Arrows: orbit-mean heat flow in W; node fill by mean temperature; P and Q above a node: power and absorbed environmental heat into it.' : '')));
+  if (!GM) add(pg, h('p', { class: 'note' }, 'This page was written without the input files: automatic grid, no mass items, no conductor parts.'));
+  if (L.spare.length) add(pg, h('p', { class: 'note' }, 'No view_xy, placed in the spare row: ' + L.spare.join(', ')));
+  const W = L.cols * CW + 2 * MG, H = L.rows * CH + 2 * MG;
+  const svg = s('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, id: 'graph-svg' });
+  const cen = (id) => [MG + L.pos[id][0] * CW + CW / 2, MG + L.pos[id][1] * CH + CH / 2];
+  const gl = s('g'), gn = s('g'), gt = s('g');
+  add(svg, [gl, gn, gt]);
+  const selNode = S.sel && S.sel.t === 'node' ? S.sel.id : null;
+  const selLink = S.sel && (S.sel.t === 'cond' || S.sel.t === 'rad') ? S.sel.id : null;
+  if (selNode || selLink) svg.setAttribute('class', 'dim');
+  const B = boxesOf(L);
+  let nRad = 0, nShown = 0;
+  const links = r.conductors.map((c) => ['cond', c]).concat(r.radiation.map((l) => ['rad', l]));
+  for (const [t, l] of links) {
+    if (!L.pos[l.a] || !L.pos[l.b]) continue;
+    const g = linkG(l, t === 'rad');
+    if (t === 'rad') { nRad += 1; if (g <= 0 || Math.log10(g) < S.minLog) continue; nShown += 1; }
+    const [x1, y1] = cen(l.a), [x2, y2] = cen(l.b);
+    const rt = route(B, l.a, l.b, x1, y1, x2, y2, t === 'rad' ? 18 : 0);
+    const [mx, my] = rt.m;
+    const c = rt.q.map((v) => v.toFixed(1));
+    const d = 'M' + c[0] + ' ' + c[1] + ' Q' + c[2] + ' ' + c[3] + ' ' + c[4] + ' ' + c[5];
+    const on = (selNode && (l.a === selNode || l.b === selNode)) || selLink === l.id;
+    const isSel = S.sel && S.sel.t === t && S.sel.id === l.id;
+    const grp = s('g', { class: 'link ' + t + (on ? ' on' : '') + (isSel ? ' sel' : ''), 'data-id': l.id, onclick: () => select({ t: t, id: l.id }) },
+      [s('title', null, l.id + ': ' + num(g) + ' W/K'), s('path', { class: 'hit', d: d }), s('path', { class: 'vis', d: d, 'stroke-width': widthOf(g).toFixed(2) })]);
+    add(gl, grp);
+    const fr = fs ? flowRow(t === 'rad' ? 'radiation' : 'conductor', l.id) : null;
+    const labCls = 'lab ' + t + (on ? ' on' : '');
+    if (fr) {
+      const sgn = fr[4] >= 0 ? 1 : -1;
+      add(grp, arrowHead(mx, my, sgn * (x2 - x1), sgn * (y2 - y1)));
+      add(gt, s('text', { class: 'lab flow' + (on ? ' on' : ''), x: mx + 7, y: my - 5 }, num(Math.abs(fr[4])) + ' W'));
+    } else if (t === 'cond') {
+      add(gt, s('text', { class: labCls, x: mx + 4, y: my - 4 }, num(g) + (l.switch ? ' (on)' : '')));
+    }
+    if (l.switch) {
+      add(grp, [s('circle', { cx: mx, cy: my, r: 7, fill: '#fff', stroke: '#2b3a4f', 'stroke-width': 1.5 }),
+        s('line', { x1: mx - 4, y1: my + 3, x2: mx + 4, y2: my - 4, stroke: '#2b3a4f', 'stroke-width': 1.5 })]);
+    }
+  }
+  shown.textContent = 'showing ' + nShown + ' of ' + nRad + ' radiation links, all ' + r.conductors.length + ' conductors';
+  let lo = Infinity, hi = -Infinity;
+  if (fs) for (const k of Object.keys(fs.temps_c)) { lo = Math.min(lo, fs.temps_c[k][0]); hi = Math.max(hi, fs.temps_c[k][0]); }
+  const fixedNodes = new Set(r.surfaces.filter((x) => x.origin === 'payload' && x.finish !== 'swept').map((x) => x.node));
+  const color = nodeColor(r);
+  for (const n of L.nodes) {
+    const [x, y] = [MG + L.pos[n.id][0] * CW + (CW - BW) / 2, MG + L.pos[n.id][1] * CH + (CH - BH) / 2];
+    const m = nodeMeta(n); const tmp = fs && fs.temps_c[n.id] ? fs.temps_c[n.id] : null;
+    let fill = n.kind === 'boundary' ? 'url(#hatch)' : groupTint(n.group || (m && m.group));
+    if (n.virtual) fill = '#2f3640';
+    if (tmp) fill = tempColor(tmp[0], lo, hi);
+    let sub = n.kind === 'boundary' ? (n.temp_c ? Object.keys(n.temp_c).map((k) => num(n.temp_c[k])).join(' / ') + ' C' : 'black sink') : (n.c_j_per_k ? num(n.c_j_per_k, 4) + ' J/K' : '');
+    if (tmp) sub = num(tmp[0], 4) + ' C' + (tmp[1] !== tmp[2] ? ' (' + num(tmp[1], 3) + '..' + num(tmp[2], 3) + ')' : '');
+    const g = s('g', { class: 'gnode' + (selNode === n.id ? ' sel' : ''), onclick: () => select({ t: 'node', id: n.id }) });
+    add(g, [s('title', null, (n.label || n.id) + ' [' + n.kind + ']'),
+      s('rect', { class: 'box', x: x, y: y, width: BW, height: BH, rx: 4, fill: fill }),
+      n.origin === 'payload' ? s('rect', { x: x, y: y, width: 5, height: BH, fill: color[n.id], 'pointer-events': 'none' }) : null,
+      tmp && n.kind === 'boundary' ? s('rect', { x: x, y: y, width: BW, height: BH, rx: 4, fill: 'url(#hatchF)', opacity: 0.3, 'pointer-events': 'none' }) : null]);
+    const halo = n.kind === 'boundary' || tmp ? { 'paint-order': 'stroke', stroke: n.virtual ? '#2f3640' : '#fff', 'stroke-width': 3 } : {};
+    add(g, s('text', Object.assign({ x: x + BW / 2 + 2, y: y + 17, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 600, fill: n.virtual ? '#fff' : '#111' }, halo), n.id));
+    add(g, s('text', Object.assign({ x: x + BW / 2 + 2, y: y + 32, 'text-anchor': 'middle', 'font-size': 9, fill: n.virtual ? '#ddd' : '#333' }, halo), sub));
+    const badges = [];
+    if (Object.keys(n.power_w || {}).length) badges.push(['P', '#b3261e', 'power: ' + Object.keys(n.power_w).map((k) => k + ' ' + num(n.power_w[k]) + ' W').join(', ')]);
+    if (Object.keys(n.limits || {}).length) badges.push(['L', '#0b62c4', 'limits: ' + Object.keys(n.limits).map((k) => k + ' ' + num(n.limits[k])).join(', ')]);
+    if (fixedNodes.has(n.id)) badges.push(['F', '#444', 'has surfaces with a fixed finish']);
+    badges.forEach((b, i) => add(g, s('g', { class: 'badge' }, [s('title', null, b[2]), s('circle', { cx: x + BW - 6 - 15 * i, cy: y, r: 6.5, fill: b[1], stroke: '#fff' }), s('text', { x: x + BW - 6 - 15 * i, y: y + 3, 'text-anchor': 'middle' }, b[0])])));
+    add(gn, g);
+    const ld = nodeLoads(n.id);
+    if (ld.any) {
+      add(gt, arrowHead(x - 4, y - 4, 1, 1));
+      add(gt, s('text', { class: 'lab flow', x: x - 6, y: y - 10 }, [ld.p ? 'P ' + num(ld.p) : '', ld.q ? 'Q ' + num(ld.q) : ''].filter(Boolean).join(' ') + ' W'));
+    }
+  }
+  add(pg, h('div', { class: 'scroll' }, svg));
+  if (fs) add(pg, h('p', { class: 'note' }, 'Node fill: mean temperature from ' + num(lo, 4) + ' C (blue) to ' + num(hi, 4) + ' C (red).'));
+}
+
+/* ---------- geometry tab ---------- */
+function vadd(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function vmul(a, k) { return [a[0] * k, a[1] * k, a[2] * k]; }
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function unit(a) { const n = Math.hypot(a[0], a[1], a[2]) || 1; return vmul(a, 1 / n); }
+function basis(n) { const e1 = unit(cross(n, Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])); return [e1, cross(n, e1)]; }
+function outline(g) {
+  if (g.shape === 'rect') { const c = g.corner_m, u = g.edge_u_m, v = g.edge_v_m; return [c, vadd(c, u), vadd(vadd(c, u), v), vadd(c, v)]; }
+  if (g.shape === 'disc') {
+    const [e1, e2] = basis(unit(g.normal)); const out = [];
+    for (let k = 0; k < 40; k += 1) { const t = 2 * Math.PI * k / 40; out.push(vadd(g.center_m, vadd(vmul(e1, g.radius_m * Math.cos(t)), vmul(e2, g.radius_m * Math.sin(t))))); }
+    return out;
+  }
+  return null;
+}
+function pieces(r) {
+  const out = [];
+  for (const sf of r.surfaces) {
+    const g = sf.geometry; if (!g) continue;
+    if (g.shape === 'rect' || g.shape === 'disc') {
+      const n = sf.normal ? sf.normal : (g.shape === 'rect' ? unit(cross(g.edge_u_m, g.edge_v_m)) : unit(g.normal));
+      out.push({ sf: sf, pts: outline(g), holes: (g.holes || []).map(outline).filter(Boolean), n: n });
+    } else if (g.shape === 'cylinder') {
+      const a = unit(g.axis), [e1, e2] = basis(a), N = 24, hl = g.length_m / 2, sg = g.side === 'in' ? -1 : 1;
+      const p = (t, z) => vadd(vadd(g.center_m, vmul(a, z)), vadd(vmul(e1, g.radius_m * Math.cos(t)), vmul(e2, g.radius_m * Math.sin(t))));
+      for (let k = 0; k < N; k += 1) {
+        const t0 = 2 * Math.PI * k / N, t1 = 2 * Math.PI * (k + 1) / N, tm = (t0 + t1) / 2;
+        out.push({ sf: sf, pts: [p(t0, -hl), p(t1, -hl), p(t1, hl), p(t0, hl)], holes: [], n: vmul(vadd(vmul(e1, Math.cos(tm)), vmul(e2, Math.sin(tm))), sg) });
+      }
+    }
+  }
+  return out;
+}
+function views() {
+  const V = unit([1, -1, 1]), U = unit(vadd([0, 0, 1], vmul(V, -dot([0, 0, 1], V))));
+  return [
+    { t: 'Seen from +z (x right, y up)', R: [1, 0, 0], U: [0, 1, 0], V: [0, 0, 1], ax: ['+x', '+y'] },
+    { t: 'Seen from -y (x right, z up)', R: [1, 0, 0], U: [0, 0, 1], V: [0, -1, 0], ax: ['+x', '+z'] },
+    { t: 'Seen from +x (y right, z up)', R: [0, 1, 0], U: [0, 0, 1], V: [1, 0, 0], ax: ['+y', '+z'] },
+    { t: 'Isometric, seen from (+x, -y, +z)', R: cross(U, V), U: U, V: V, iso: true },
+  ];
+}
+function drawGeometry(pg) {
+  const r = R(); const P = pieces(r); const VS = views(); const color = nodeColor(r);
+  const W = 520, H = 380, PAD = 22;
+  const ctl = h('div', { class: 'controls' });
+  const fit = h('input', { type: 'checkbox', checked: S.fit ? 'checked' : null });
+  fit.addEventListener('change', () => { S.fit = fit.checked; render(); });
+  add(ctl, [h('label', null, [fit, ' Fit to the payload (near surfaces are cut at the frame)']), h('span', { id: 'status' }, 'Hover a surface to highlight it in all views; click it for details.')]);
+  add(pg, ctl);
+  add(pg, h('p', { class: 'note' }, 'Site frame of ' + S.env + ', pose ' + S.pose + '. Faces seen from their emitting side are solid, faces seen from behind are faint. Hatched: payload surface with a fixed finish (near surfaces always have one). Holes are cut out.'));
+  const frames = VS.map((v) => {
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const p of P) {
+      if (S.fit && p.sf.origin !== 'payload') continue;
+      for (const q of p.pts) { const u = dot(q, v.R), w = dot(q, v.U); u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, w); v1 = Math.max(v1, w); }
+    }
+    if (!isFinite(u0)) { u0 = -1; u1 = 1; v0 = -1; v1 = 1; }
+    return { u0: u0, u1: u1, v0: v0, v1: v1, sc: Math.min((W - 2 * PAD) / Math.max(u1 - u0, 1e-6), (H - 2 * PAD) / Math.max(v1 - v0, 1e-6)) };
+  });
+  const common = Math.min(frames[0].sc, frames[1].sc, frames[2].sc);
+  const overlays = [];
+  const grid = h('div', { class: 'views' });
+  VS.forEach((v, k) => {
+    const f = frames[k]; const sc = v.iso ? f.sc : common;
+    const cu = (f.u0 + f.u1) / 2, cv = (f.v0 + f.v1) / 2;
+    const X = (q) => (W / 2 + (dot(q, v.R) - cu) * sc).toFixed(1), Y = (q) => (H / 2 - (dot(q, v.U) - cv) * sc).toFixed(1);
+    const poly = (pts) => 'M' + pts.map((q) => X(q) + ' ' + Y(q)).join(' L') + ' Z';
+    const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H });
+    const order = P.map((p) => ({ p: p, d: p.pts.reduce((a, q) => a + dot(q, v.V), 0) / p.pts.length })).sort((a, b) => a.d - b.d);
+    const ol = s('g'); const byId = {};
+    for (const o of order) {
+      const p = o.p, sid = p.sf.id, nd = dot(p.n, v.V);
+      const d = poly(p.pts) + p.holes.map((hh) => ' ' + poly(hh)).join('');
+      (byId[sid] = byId[sid] || []).push([d, nd < -1e-9]);
+      const face = s('path', { class: 'face' + (nd < -1e-9 ? ' back' : ''), d: d, 'fill-rule': 'evenodd', fill: color[p.sf.node] || '#999', 'data-sid': sid,
+        onmouseenter: () => hover(sid), onmouseleave: () => hover(null), onclick: () => select({ t: 'surf', id: sid }) }, s('title', null, sid + ' (' + p.sf.node + ')'));
+      add(svg, face);
+      if (p.sf.finish !== 'swept' && p.sf.origin === 'payload') add(svg, s('path', { d: d, 'fill-rule': 'evenodd', fill: 'url(#hatchF)', 'pointer-events': 'none', opacity: nd < -1e-9 ? 0.35 : 1 }));
+    }
+    add(svg, ol); overlays.push([ol, byId]);
+    if (v.iso) {
+      const o = [52, H - 40];
+      [['x', [1, 0, 0]], ['y', [0, 1, 0]], ['z', [0, 0, 1]]].forEach(([nm, a]) => {
+        const ex = o[0] + 30 * dot(a, v.R), ey = o[1] - 30 * dot(a, v.U);
+        add(svg, [s('line', { x1: o[0], y1: o[1], x2: ex, y2: ey, stroke: '#333', 'stroke-width': 1.5 }), s('text', { x: ex + 2, y: ey - 2, 'font-size': 11 }, '+' + nm)]);
+      });
+    } else {
+      add(svg, [s('line', { x1: 14, y1: H - 14, x2: 54, y2: H - 14, stroke: '#333', 'stroke-width': 1.5 }), s('text', { x: 58, y: H - 10, 'font-size': 11 }, v.ax[0]),
+        s('line', { x1: 14, y1: H - 14, x2: 14, y2: H - 54, stroke: '#333', 'stroke-width': 1.5 }), s('text', { x: 6, y: H - 58, 'font-size': 11 }, v.ax[1])]);
+      const bar = 0.05 * sc; add(svg, [s('line', { x1: W - 20 - bar, y1: H - 14, x2: W - 20, y2: H - 14, stroke: '#333', 'stroke-width': 3 }), s('text', { x: W - 20 - bar, y: H - 20, 'font-size': 11 }, '50 mm')]);
+    }
+    add(grid, h('div', { class: 'view' }, [h('div', { class: 'vt' }, v.t), svg]));
+  });
+  geoOverlays = overlays;
+  add(pg, grid);
+  const lg = h('div', { class: 'legend' });
+  for (const n of allNodes(r)) if (r.surfaces.some((x) => x.node === n.id)) add(lg, h('span', null, [h('span', { class: 'chip', style: 'background:' + color[n.id] }), ref('node', n.id)]));
+  add(lg, h('span', null, [s('svg', { width: 14, height: 14, style: 'vertical-align:-2px;margin-right:4px' }, s('rect', { x: 0.5, y: 0.5, width: 13, height: 13, fill: 'url(#hatchF)', stroke: '#333' })), 'fixed finish (hatched)']));
+  add(pg, lg);
+}
+let geoOverlays = [];
+function hover(sid) {
+  for (const [ol, byId] of geoOverlays) {
+    ol.textContent = '';
+    if (sid && byId[sid]) for (const [d, back] of byId[sid]) add(ol, s('path', { class: 'hlo' + (back ? ' hid' : ''), d: d, 'fill-rule': 'evenodd' }));
+  }
+  const st = $('status'); const r = R();
+  if (!st || !r) return;
+  const sf = sid ? r.surfaces.find((x) => x.id === sid) : null;
+  st.textContent = sf ? sf.id + ' - node ' + sf.node + ', ' + sf.shape + ', ' + num(sf.area_m2, 4) + ' m^2, finish ' + sf.finish : 'Hover a surface to highlight it in all views; click it for details.';
+}
+
+/* ---------- tables tab ---------- */
+function table(key, cols, rows, onRow) {
+  const st = S.sort[key] || { c: -1, d: 1 };
+  if (st.c >= 0) {
+    const f = cols[st.c][1];
+    rows = rows.slice().sort((a, b) => {
+      const x = f(a), y = f(b);
+      if (x === y) return 0; if (x === null || x === undefined || x === '') return 1; if (y === null || y === undefined || y === '') return -1;
+      return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))) * st.d;
+    });
+  }
+  const head = h('tr', null, cols.map((c, i) => h('th', { class: (c[2] ? 'n ' : '') + (st.c === i ? 's' + st.d : ''),
+    onclick: () => { S.sort[key] = { c: i, d: st.c === i ? -st.d : 1 }; render(); } }, c[0])));
+  const body = rows.map((row) => h('tr', { class: onRow ? 'click' : null, onclick: onRow ? () => onRow(row) : null },
+    cols.map((c) => { const v = c[1](row); return h('td', { class: c[2] ? 'n' : (c[3] ? 'wrap' : null) }, c[2] ? num(v, 4) : (v === null || v === undefined ? '' : String(v))); })));
+  return h('div', { class: 'scroll' }, h('table', { class: 'data' }, [h('thead', null, head), h('tbody', null, body)]));
+}
+function drawTables(pg) {
+  const r = R(); const fs = flowSet();
+  const names = [['nodes', 'Nodes'], ['conductors', 'Conductors'], ['surfaces', 'Surfaces'], ['radiation', 'Radiation links'], ['sky', 'Sky regions']];
+  if (fs) names.push(['flows', 'Heat flows']);
+  if (!names.some((n) => n[0] === S.table)) S.table = 'nodes';
+  add(pg, h('div', { class: 'subtabs controls' }, names.map((n) => h('button', { class: S.table === n[0] ? 'on' : null, onclick: () => { S.table = n[0]; render(); } }, n[1]))));
+  add(pg, h('p', { class: 'note' }, 'Click a column to sort, a row for details. Environment ' + S.env + ', pose ' + S.pose + ', coating ' + S.coating + '.'));
+  const W = (kind) => (x) => { const f = flowRow(kind, x.id); return f ? f[4] : null; };
+  let t;
+  if (S.table === 'nodes') {
+    const cols = [['id', (n) => n.id], ['label', (n) => n.label], ['kind', (n) => n.kind], ['origin', (n) => n.origin], ['group', (n) => n.group],
+      ['mass kg', (n) => n.mass_kg, 1], ['C J/K', (n) => n.c_j_per_k, 1], ['area m^2', (n) => n.area_m2, 1],
+      ['max power W', (n) => { const v = Object.values(n.power_w || {}); return v.length ? Math.max.apply(null, v) : null; }, 1],
+      ['limits', (n) => Object.keys(n.limits || {}).map((k) => k + ' ' + num(n.limits[k])).join(', ')]];
+    if (fs) cols.splice(5, 0, ['T mean C', (n) => (fs.temps_c[n.id] ? fs.temps_c[n.id][0] : null), 1], ['T min C', (n) => (fs.temps_c[n.id] ? fs.temps_c[n.id][1] : null), 1], ['T max C', (n) => (fs.temps_c[n.id] ? fs.temps_c[n.id][2] : null), 1]);
+    t = table('nodes', cols, r.nodes, (n) => select({ t: 'node', id: n.id }));
+  } else if (S.table === 'conductors') {
+    const cols = [['id', (c) => c.id], ['a', (c) => c.a], ['b', (c) => c.b], ['G W/K', (c) => (c.g_w_per_k === undefined ? null : c.g_w_per_k), 1], ['parts', (c) => (c.parts_w_per_k || []).length, 1], ['switch', (c) => (c.switch ? 'on ' + num(c.switch.g_on_w_per_k) + ' / off ' + num(c.switch.g_off_w_per_k) : '')]];
+    if (fs) cols.push(['flow W (a to b)', W('conductor'), 1]);
+    t = table('conductors', cols, r.conductors, (c) => select({ t: 'cond', id: c.id }));
+  } else if (S.table === 'surfaces') {
+    t = table('surfaces', [['id', (x) => x.id], ['node', (x) => x.node], ['origin', (x) => x.origin], ['shape', (x) => x.shape], ['area m^2', (x) => x.area_m2, 1], ['holes m^2', (x) => x.holes_m2, 1],
+      ['finish', (x) => x.finish], ['space', (x) => x.space_fraction, 1], ['earth view', (x) => x.earth_view, 1], ['earth view clear', (x) => x.earth_view_clear, 1], ['back hit', (x) => x.back_hit, 1],
+      ['sees most', (x) => { const k = Object.keys(x.sees).filter((q) => q !== 'space'); return k.length ? k[0] + ' ' + num(x.sees[k[0]]) : ''; }]], r.surfaces, (x) => select({ t: 'surf', id: x.id }));
+  } else if (S.table === 'radiation') {
+    const cols = [['id', (l) => l.id], ['a', (l) => l.a], ['b', (l) => l.b], ['ea m^2', (l) => l.ea_m2[S.coating], 1], ['g300 W/K', (l) => l.g300_w_per_k[S.coating], 1]];
+    if (fs) cols.push(['flow W (a to b)', W('radiation'), 1]);
+    t = table('radiation', cols, r.radiation, (l) => select({ t: 'rad', id: l.id }));
+  } else if (S.table === 'sky') {
+    const em = envMeta(); const defs = em ? em.sky : [];
+    const def = (x) => defs.find((d) => d.id === x.id) || {};
+    t = r.sky.length ? table('sky', [['id', (x) => x.id], ['node', (x) => x.node], ['share of sphere', (x) => x.share_of_sphere, 1], ['shape', (x) => def(x).shape || ''],
+      ['definition', (x) => { const d = def(x); return d.shape === 'cap' ? 'toward [' + d.toward.join(', ') + '], half angle ' + d.half_angle_deg + ' deg' : (d.shape === 'patch' ? 'az ' + d.az_deg.join('..') + ' deg, el ' + d.el_deg.join('..') + ' deg' : ''); }],
+      ['tag', (x) => def(x).tag || '']], r.sky, (x) => select({ t: 'node', id: x.node })) : h('p', null, 'This environment has no sky regions.');
+  } else {
+    t = table('flows', [['kind', (x) => x[0]], ['id', (x) => x[1]], ['a', (x) => x[2]], ['b', (x) => x[3]], ['mean W', (x) => x[4], 1], ['min W', (x) => x[5], 1], ['max W', (x) => x[6], 1]], fs.rows,
+      (x) => select(x[0] === 'conductor' ? { t: 'cond', id: x[1] } : x[0] === 'radiation' ? { t: 'rad', id: x[1] } : x[0] === 'power' ? { t: 'node', id: x[2] } : { t: 'surf', id: x[1] }));
+  }
+  add(pg, t);
+}
+
+/* ---------- validation tab ---------- */
+function plain(cols, rows) {
+  return h('div', { class: 'scroll' }, h('table', { class: 'data' }, [h('thead', null, h('tr', null, cols.map((c) => h('th', { class: c[2] ? 'n' : null }, c[0])))),
+    h('tbody', null, rows.map((row) => h('tr', null, cols.map((c) => h('td', { class: c[2] ? 'n' : (c[3] ? 'wrap' : null) }, c[1](row))))))]));
+}
+function drawValidation(pg) {
+  const V = D.validation;
+  add(pg, h('p', null, ['Findings of ' + D.title + ': ', h('span', { class: 'sev-ERROR' }, V.counts.ERROR + ' ERROR'), ', ', h('span', { class: 'sev-WARN' }, V.counts.WARN + ' WARN'), ', ', h('span', { class: 'sev-INFO' }, V.counts.INFO + ' INFO'), '.']));
+  add(pg, h('h3', null, 'Payload surfaces with a fixed finish (O1)'));
+  add(pg, h('p', { class: 'note' }, 'Every other payload surface takes the swept coating.'));
+  const ff = V.fixed_finishes;
+  if (ff.length) {
+    const tot = { surface: 'total', node: '', finish: '', area_m2: ff.reduce((a, x) => a + x.area_m2, 0), share: ff.reduce((a, x) => a + x.share, 0) };
+    add(pg, plain([['Surface', (x) => (x.surface === 'total' ? h('b', null, 'total') : ref('surf', x.surface))], ['Node', (x) => x.node], ['Finish', (x) => x.finish], ['Area m^2', (x) => x.area_m2.toFixed(6), 1], ['Share of payload area', (x) => (100 * x.share).toFixed(2) + ' %', 1]], ff.concat([tot])));
+  } else add(pg, h('p', null, 'None.'));
+  add(pg, h('h3', null, 'Coatings (O4)'));
+  add(pg, plain([['Coating', (x) => x.id], ['Label', (x) => x.label || ''], ['Absorptance bol', (x) => num(x.absorptance_bol), 1], ['Absorptance eol', (x) => num(x.absorptance_eol), 1], ['Emittance', (x) => num(x.emittance), 1], ['Min temp C', (x) => num(x.min_temp_c), 1], ['Limitations', (x) => x.note || '', 0, 1]], V.coatings));
+  for (const sev of ['ERROR', 'WARN', 'INFO']) {
+    const fs = V.findings.filter((f) => f.severity === sev);
+    add(pg, h('h3', { class: 'sev-' + sev }, sev + ' (' + fs.length + ')'));
+    add(pg, fs.length ? plain([['Rule', (f) => f.rule], ['Object', (f) => f.obj, 0, 1], ['Message', (f) => f.message, 0, 1]], fs) : h('p', null, 'None.'));
+  }
+  const P = V.provenance;
+  add(pg, h('h3', null, 'Provenance (P1)'));
+  add(pg, plain([['Tag', (x) => x[0]], ['Values', (x) => x[1], 1]], Object.keys(P.counts).map((k) => [k, P.counts[k]])));
+  for (const [title, rows] of [['Values that wait for Aegis', P.waits_for_aegis], ['ASSUMED and OPEN values', P.assumed_open]]) {
+    add(pg, h('h3', null, title + ' (' + rows.length + ')'));
+    add(pg, rows.length ? plain([['Object', (x) => x.obj, 0, 1], ['Tag', (x) => x.tag || ''], ['Source', (x) => x.src || ''], ['Note', (x) => x.note || '', 0, 1]], rows) : h('p', null, 'None.'));
+  }
+}
+
+/* ---------- side panel ---------- */
+function linksOf(r, id) {
+  const out = [];
+  for (const c of r.conductors) if (c.a === id || c.b === id) out.push(['cond', c, linkG(c, false)]);
+  for (const l of r.radiation) if (l.a === id || l.b === id) out.push(['rad', l, linkG(l, true)]);
+  return out.sort((x, y) => y[2] - x[2]);
+}
+function panelNode(body, r, id) {
+  const n = allNodes(r).find((x) => x.id === id); if (!n) return false;
+  const m = nodeMeta(n); const fs = flowSet();
+  add(body, [h('h2', null, n.label || n.id), kv([['id', n.id], ['kind', n.kind], ['origin', n.origin], ['group', n.group || (m && m.group)], ['mass', n.mass_kg !== undefined ? num(n.mass_kg, 4) + ' kg' : ''],
+    ['heat capacity', n.c_j_per_k ? num(n.c_j_per_k, 5) + ' J/K' : ''], ['radiating area', num(n.area_m2, 4) + ' m^2'],
+    ['temperature', n.temp_c ? Object.keys(n.temp_c).map((k) => k + ' ' + num(n.temp_c[k]) + ' C').join(', ') : ''], ['tag', m ? tagOf(m.temp_prov || m.prov) : null]])]);
+  if (fs && fs.temps_c[id]) { const t = fs.temps_c[id]; const ld = nodeLoads(id); add(body, kv([['T mean / min / max', num(t[0], 4) + ' / ' + num(t[1], 4) + ' / ' + num(t[2], 4) + ' C'], ['power in', num(ld.p) + ' W'], ['environmental heat in', num(ld.q) + ' W']])); }
+  if (n.origin === 'payload') {
+    add(body, h('h3', null, 'Mass items'));
+    if (m && m.mass.length) add(body, plain([['What', (x) => h('span', null, [x.what || '(item)', h('br'), h('small', { class: 'note' }, x.material + (x.size_m ? ', ' + x.size_m.join(' x ') + ' m' : ''))])], ['kg', (x) => num(x.mass_kg, 4), 1], ['tag', (x) => tagOf(x)]], m.mass));
+    else add(body, h('p', { class: 'note' }, m ? 'None.' : 'Not in this page (written without the input files).'));
+    add(body, h('h3', null, 'Power by mode'));
+    const pk = Object.keys(n.power_w || {});
+    add(body, pk.length ? kv(pk.map((k) => [k, num(n.power_w[k], 4) + ' W'])) : h('p', { class: 'note' }, 'None.'));
+    if (pk.length && m && m.power_prov) add(body, tagOf(m.power_prov));
+    add(body, h('h3', null, 'Limits'));
+    const lk = LIMIT_KEYS.filter((k) => n.limits && n.limits[k] !== undefined);
+    add(body, lk.length ? kv(lk.map((k) => [k, num(n.limits[k], 4)])) : h('p', { class: 'note' }, 'None.'));
+    if (lk.length && m && m.limits_prov) add(body, tagOf(m.limits_prov));
+  }
+  const sfs = r.surfaces.filter((x) => x.node === id);
+  add(body, h('h3', null, 'Surfaces (' + sfs.length + ')'));
+  if (sfs.length) add(body, plain([['Surface', (x) => ref('surf', x.id)], ['m^2', (x) => num(x.area_m2, 4), 1], ['finish', (x) => x.finish]], sfs));
+  const ls = linksOf(r, id);
+  add(body, h('h3', null, 'Links (' + ls.length + '), W/K' + (ls.some((x) => x[0] === 'rad') ? '; radiation at 300 K, ' + S.coating : '')));
+  add(body, plain([['to', (x) => { const o = x[1].a === id ? x[1].b : x[1].a; return ref('node', o); }], ['link', (x) => ref(x[0], x[1].id, x[0] === 'cond' ? (x[1].switch ? 'switch ' : 'conductor ') + x[1].id : 'radiation')], ['W/K', (x) => num(x[2]), 1]].concat(fs ? [['flow W out', (x) => { const f = flowRow(x[0] === 'cond' ? 'conductor' : 'radiation', x[1].id); return f ? num(x[1].a === id ? f[4] : -f[4]) : ''; }, 1]] : []), ls));
+  return true;
+}
+function panelCond(body, r, id) {
+  const c = r.conductors.find((x) => x.id === id); if (!c) return false;
+  const m = condMeta(id); const em = envMeta();
+  add(body, [h('h2', null, 'Conductor ' + c.id), kv([['ends', h('span', null, [ref('node', c.a), ' to ', ref('node', c.b)])], ['series result', c.g_w_per_k !== undefined ? num(c.g_w_per_k, 6) + ' W/K' : 'switched'], ['tag', m ? tagOf(m) : (id === 'mount' && em && em.mount ? tagOf(em.mount) : null)]])]);
+  const fr = flowRow('conductor', id);
+  if (fr) add(body, kv([['flow a to b', num(fr[4], 4) + ' W (min ' + num(fr[5], 4) + ', max ' + num(fr[6], 4) + ')']]));
+  if (c.switch) { add(body, h('h3', null, 'Switch')); add(body, kv(Object.keys(c.switch).map((k) => [k, String(c.switch[k])]))); }
+  add(body, h('h3', null, 'Parts in series'));
+  if (m && m.parts.length) {
+    add(body, plain([['What', (x) => h('span', null, [x.what || '(part)', x.material ? h('br') : null, x.material ? h('small', { class: 'note' }, 'bar ' + x.material + (x.section_m ? ' ' + x.section_m.join(' x ') + ' m' : '') + (x.length_m ? ', length ' + x.length_m + ' m' : '')) : null])], ['n', (x) => x.count, 1], ['W/K', (x) => num(x.g_w_per_k, 4), 1], ['tag', (x) => tagOf(x)]], m.parts));
+  } else if (c.parts_w_per_k && c.parts_w_per_k.length) {
+    add(body, plain([['Part', (x) => x[0], 1], ['W/K', (x) => num(x[1], 4), 1]], c.parts_w_per_k.map((v, i) => [i + 1, v])));
+    add(body, h('p', { class: 'note' }, 'Part descriptions are not in this page (written without the input files).'));
+  } else add(body, h('p', { class: 'note' }, id === 'mount' ? 'One value from the environment file.' : 'None.'));
+  return true;
+}
+function panelRad(body, r, id) {
+  const l = r.radiation.find((x) => x.id === id); if (!l) return false;
+  add(body, [h('h2', null, 'Radiation link'), kv([['id', l.id], ['ends', h('span', null, [ref('node', l.a), ' and ', ref('node', l.b)])]])]);
+  const fr = flowRow('radiation', id);
+  if (fr) add(body, kv([['flow a to b', num(fr[4], 4) + ' W (min ' + num(fr[5], 4) + ', max ' + num(fr[6], 4) + ')']]));
+  add(body, h('h3', null, 'Per coating'));
+  add(body, plain([['Coating', (c) => (c === S.coating ? h('b', null, c) : c)], ['ea m^2', (c) => num(l.ea_m2[c], 4), 1], ['g300 W/K', (c) => num(l.g300_w_per_k[c], 4), 1]], Object.keys(l.ea_m2)));
+  add(body, h('h3', null, 'Surface pairs that contribute most (' + S.coating + ')'));
+  const sc = scene(); const pr = sc.pairs[S.coating] ? sc.pairs[S.coating][id] : null;
+  const isSurf = (x) => r.surfaces.some((q) => q.id === x);
+  if (pr && pr.length) add(body, plain([['Surface', (p) => ref('surf', p[0])], ['with', (p) => (isSurf(p[1]) ? ref('surf', p[1]) : p[1])], ['ea m^2', (p) => num(p[2], 4), 1], ['share', (p) => (l.ea_m2[S.coating] > 0 ? (100 * p[2] / l.ea_m2[S.coating]).toFixed(1) + ' %' : ''), 1]], pr));
+  else add(body, h('p', { class: 'note' }, 'Not in this page (written without the input files).'));
+  return true;
+}
+function bands(b) { return num(b.solar, 4) + ' / ' + num(b.albedo, 4) + ' / ' + num(b.earth_ir, 4); }
+function panelSurf(body, r, id) {
+  const x = r.surfaces.find((q) => q.id === id); if (!x) return false;
+  const m = surfMeta(id); const fm = x.finish !== 'swept' ? finishMeta(x.finish) : null; const g = x.geometry || {};
+  const dims = g.shape === 'rect' ? num(Math.hypot.apply(null, g.edge_u_m), 4) + ' x ' + num(Math.hypot.apply(null, g.edge_v_m), 4) + ' m' : (g.shape === 'disc' ? 'radius ' + num(g.radius_m, 4) + ' m' : (g.shape === 'cylinder' ? 'radius ' + num(g.radius_m, 4) + ' m, length ' + num(g.length_m, 4) + ' m, side ' + g.side : ''));
+  add(body, [h('h2', null, 'Surface ' + x.id), kv([['node', ref('node', x.node)], ['origin', x.origin], ['shape', x.shape + (dims ? ', ' + dims : '')],
+    [x.normal ? 'normal' : 'axis', '[' + (x.normal || x.axis).join(', ') + ']'], ['centre m', '[' + x.center_m.join(', ') + ']'], ['net area', num(x.area_m2, 5) + ' m^2'],
+    ['holes', num(x.holes_m2, 4) + ' m^2' + ((g.holes || []).length ? ' (' + g.holes.length + ')' : '') + (m && m.masked_by.length ? ': ' + m.masked_by.join(', ') : '')],
+    ['finish', x.finish === 'swept' ? 'swept coating (' + S.coating + ')' : x.finish + (fm ? ' (absorptance ' + fm.absorptance + ', emittance ' + fm.emittance + ')' : '')],
+    ['back hit', num(x.back_hit)], ['earth view', num(x.earth_view, 4) + ' (clear ' + num(x.earth_view_clear, 4) + ')'], ['tag', m ? tagOf(m) : null]])]);
+  add(body, h('h3', null, 'Sees (view factor)'));
+  add(body, plain([['Target', (k) => (r.surfaces.some((q) => q.id === k) ? ref('surf', k) : k)], ['F', (k) => num(x.sees[k], 4), 1]], Object.keys(x.sees)));
+  const sk = Object.keys(x.sky || {});
+  if (sk.length) { add(body, h('h3', null, 'Sky regions (share of the view)')); add(body, kv(sk.map((k) => [k, num(x.sky[k], 4)]))); }
+  const fl = flowSet() ? flowSet().rows.filter((q) => q[1] === id && q[3] === null) : [];
+  if (fl.length) { add(body, h('h3', null, 'Heat flows (W, mean / min / max)')); add(body, kv(fl.map((q) => [q[0], num(q[4], 4) + ' / ' + num(q[5], 4) + ' / ' + num(q[6], 4)]))); }
+  const refs = r.reference_loads_w.filter((q) => q.surface === id);
+  add(body, h('h3', null, 'Reference loads, orbit mean W (solar / albedo / Earth IR)'));
+  if (!refs.length) add(body, h('p', { class: 'note' }, 'None.'));
+  for (const q of refs) {
+    const a = q.incident.solar + q.incident.albedo + q.incident.earth_ir, b = q.incident_clear.solar + q.incident_clear.albedo + q.incident_clear.earth_ir;
+    add(body, h('div', { class: 'refpt' }, [h('b', null, q.flux + ', ' + (q.attitude || ('orientation ' + q.orientation)) + ', beta ' + q.beta_deg + ' deg'),
+      kv([['incident', bands(q.incident)], ['without shading', bands(q.incident_clear)], ['shaded', b > 0 ? (100 * (1 - a / b)).toFixed(1) + ' % of ' + num(b, 4) + ' W' : ''],
+        ['absorbed (' + S.life + ', ' + S.coating + ')', num((q.absorbed[S.life] || {})[S.coating], 4) + ' W']])]));
+  }
+  return true;
+}
+
+/* ---------- start ---------- */
+$('title').textContent = (FL ? 'Heat flow: ' : 'Thermal view: ') + D.title;
+document.title = (FL ? 'Heat flow ' + FL.case + ' ' + FL.point + ' - ' : 'View - ') + D.title;
+if (FL) { const fb = $('flowbar'); fb.hidden = false; fb.textContent = 'Heat-flow map: environment ' + FL.environment + ', pose ' + FL.pose + ', life ' + FL.life + ', case ' + FL.case + ', point ' + FL.point + '. Values are orbit means (minimum and maximum in the tables and panels).'; }
+$('sel-env').addEventListener('change', (e) => { S.env = e.target.value; S.pose = null; render(); });
+$('sel-pose').addEventListener('change', (e) => { S.pose = e.target.value; render(); });
+$('sel-coating').addEventListener('change', (e) => { S.coating = e.target.value; render(); });
+$('sel-life').addEventListener('change', (e) => { S.life = e.target.value; render(); });
+for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => { S.tab = b.dataset.tab; render(); });
+$('panel-close').addEventListener('click', () => { S.sel = null; render(); });
+initState();
+render();
+</script>
+</body>
+</html>

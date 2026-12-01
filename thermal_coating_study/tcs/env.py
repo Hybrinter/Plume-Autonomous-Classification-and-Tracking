@@ -33,7 +33,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from .types import Attitude, EnvParams, FloatArray, FluxHistory, OrbitCase
+from .types import Attitude, BoolArray, EnvParams, FloatArray, FluxHistory, OrbitCase
 
 R_EARTH_M: float = 6378.14e3
 MU_EARTH_M3_PER_S2: float = 3.986004418e14
@@ -324,33 +324,80 @@ def _earth_cap(altitude_m: float) -> tuple[FloatArray, FloatArray, FloatArray]:
     return n_pt, dhat, base_w
 
 
+def sun_directions(
+    beta_deg: float, altitude_m: float, n_steps: int
+) -> tuple[FloatArray, float, FloatArray, BoolArray]:
+    """Return the time grid, the Sun direction in LVLH and the sunlit flag over one orbit.
+
+    Inputs: beta_deg (float), beta angle in deg; altitude_m (float), m; n_steps (int), >= 1.
+    Outputs: tuple of t_s (FloatArray, (T,)), from orbit noon, ``k P / n_steps``;
+        period_s (float); sun (FloatArray, (T, 3)), unit Sun vector in LVLH;
+        sunlit (BoolArray, (T,)), outside the cylindrical umbra of radius R_E.
+    Notes: exactly the grid, Sun vector and umbra test ``face_fluxes`` uses.
+    """
+    if n_steps < 1:
+        raise ValueError("n_steps must be >= 1")
+    beta = math.radians(beta_deg)
+    period = orbit_period_s(altitude_m)
+    t_s = np.arange(n_steps, dtype=np.float64) * period / n_steps  # np.ndarray[float64, (T,)]
+    u = 2.0 * math.pi * t_s / period  # np.ndarray[float64, (T,)]
+    sun = _sun_lvlh(u, beta)  # np.ndarray[float64, (T, 3)]
+    cos_sub = math.cos(beta) * np.cos(u)  # np.ndarray[float64, (T,)]
+    perp = (R_EARTH_M + altitude_m) * np.sqrt(np.clip(1.0 - cos_sub**2, 0.0, None))
+    sunlit = ~((cos_sub < 0.0) & (perp < R_EARTH_M))  # np.ndarray[bool, (T,)]
+    return t_s, period, sun, sunlit
+
+
+def earth_cap(altitude_m: float) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Return the Earth-cap grid ``face_fluxes`` integrates albedo and Earth infrared over.
+
+    Inputs: altitude_m (float), altitude in m.
+    Outputs: tuple of n_pt (FloatArray, (N, 3)), unit outward Earth normal of each element;
+        dhat (FloatArray, (N, 3)), unit direction satellite to element in LVLH;
+        base_w (FloatArray, (N,)), ``cos(theta_earth) dA / (pi d^2)``.
+    Notes: the differential view factor of element i from a face of unit normal n is
+    ``base_w_i max(0, dhat_i . n)``; ``face_fluxes`` rescales these per face so they sum
+    to ``earth_view_factor``. N = 100 x 144 elements.
+    """
+    return _earth_cap(altitude_m)
+
+
 def face_fluxes(
     normals_lvlh: FloatArray,
     orbit: OrbitCase,
     n_steps: int,
     sza_correction: bool = True,
+    sun_weight: FloatArray | None = None,
+    earth_weight: FloatArray | None = None,
 ) -> FluxHistory:
     """Return incident direct solar, albedo and Earth IR flux on flat faces over one orbit.
 
     Inputs:
         normals_lvlh (FloatArray, (F, 3) or (3,)): outward face normals in LVLH (need not
-            be unit). The face is treated as a one-sided flat plate with a full hemisphere
-            view (no blockage).
+            be unit). The face is treated as a one-sided flat plate.
         orbit (OrbitCase): beta, altitude and environment parameters.
         n_steps (int): number of time samples per orbit (>= 1).
         sza_correction (bool): if True (default, as in the notes' HOT/COLD tables) the
             albedo is ``env.albedo + c(SZA)`` with the TM-2001-211221 polynomial at the
             sub-satellite SZA; if False the albedo is ``env.albedo`` everywhere.
+        sun_weight (FloatArray, (T, F) | None): optional factor in [0, 1] on the direct
+            solar flux of each face at each time step (visibility toward the Sun and sky
+            regions). None is a full hemisphere view.
+        earth_weight (FloatArray, (N, F) | None): optional factor in [0, 1] per Earth-cap
+            element of ``earth_cap`` and face (visibility toward the element and sky
+            regions). None is a full view of the cap.
     Outputs: FluxHistory with t_s = k P / n_steps (k = 0 .. n_steps - 1, orbit noon at 0)
         and (T, F) incident flux arrays in W/m^2.
     Notes:
-        Direct solar is ``S max(0, n . s)`` outside the cylindrical umbra of radius R_E.
-        Earth IR is ``OLR * earth_view_factor`` (constant over the orbit). Albedo is
-        ``S a(u) sum_i w_i max(0, n_i . s)`` over the visible-cap grid, where w_i are the
-        differential view factors rescaled so that their sum equals the closed-form view
-        factor of the face. Albedo is evaluated in eclipse too; the cap is then dark.
-        Cost is dominated by an (N_cap x T) product evaluated in time chunks; about 10
-        faces and 360 steps run in a few tens of ms.
+        Direct solar is ``S max(0, n . s) sun_weight`` outside the cylindrical umbra of
+        radius R_E. Earth IR is ``OLR * earth_view_factor`` (constant over the orbit),
+        times ``sum_i w_i e_i / sum_i w_i`` when ``earth_weight`` e is given. Albedo is
+        ``S a(u) sum_i w_i e_i max(0, n_i . s)`` over the visible-cap grid, where w_i are
+        the differential view factors rescaled so that their sum equals the closed-form
+        view factor of the face. Albedo is evaluated in eclipse too; the cap is then dark.
+        With weights of exactly 1 every output is bit-for-bit the unweighted result (the
+        Earth IR ratio is then exactly 1). Cost is dominated by an (N_cap x T) product
+        evaluated in time chunks; about 10 faces and 360 steps run in a few tens of ms.
     """
     normals = np.atleast_2d(np.asarray(normals_lvlh, dtype=np.float64))  # (F, 3)
     lengths = np.linalg.norm(normals, axis=1, keepdims=True)  # np.ndarray[float64, (F, 1)]
@@ -362,28 +409,30 @@ def face_fluxes(
     env = orbit.env
     altitude = orbit.altitude_m
     beta = math.radians(orbit.beta_deg)
-    period = orbit_period_s(altitude)
-
-    t_s = np.arange(n_steps, dtype=np.float64) * period / n_steps  # np.ndarray[float64, (T,)]
+    t_s, period, sun, sunlit = sun_directions(orbit.beta_deg, altitude, n_steps)
     u = 2.0 * math.pi * t_s / period  # np.ndarray[float64, (T,)]
-    sun = _sun_lvlh(u, beta)  # np.ndarray[float64, (T, 3)]
-
     cos_sub = math.cos(beta) * np.cos(u)  # np.ndarray[float64, (T,)]
-    perp = (R_EARTH_M + altitude) * np.sqrt(np.clip(1.0 - cos_sub**2, 0.0, None))
-    sunlit = ~((cos_sub < 0.0) & (perp < R_EARTH_M))  # np.ndarray[bool, (T,)]
 
     solar = env.solar_w_per_m2 * np.clip(sun @ unit_n.T, 0.0, None) * sunlit[:, None]
+    if sun_weight is not None:
+        solar = solar * np.asarray(sun_weight, dtype=np.float64).reshape(solar.shape)
 
     vf = np.array(
         [earth_view_factor(n, altitude) for n in unit_n], dtype=np.float64
     )  # np.ndarray[float64, (F,)]
-    earth_ir = np.tile(env.olr_w_per_m2 * vf, (n_steps, 1))  # np.ndarray[float64, (T, F)]
 
     n_pt, dhat, base_w = _earth_cap(altitude)
     w = base_w[:, None] * np.clip(dhat @ unit_n.T, 0.0, None)  # np.ndarray[float64, (N, F)]
     w_sum = w.sum(axis=0)  # np.ndarray[float64, (F,)]
     scale = np.where(w_sum > 0.0, vf / np.where(w_sum > 0.0, w_sum, 1.0), 0.0)
     w = w * scale[None, :]
+    seen = vf  # np.ndarray[float64, (F,)]
+    if earth_weight is not None:
+        full = w.sum(axis=0)  # np.ndarray[float64, (F,)]
+        w = w * np.asarray(earth_weight, dtype=np.float64).reshape(w.shape)
+        part = w.sum(axis=0)  # np.ndarray[float64, (F,)]
+        seen = vf * np.where(full > 0.0, part / np.where(full > 0.0, full, 1.0), 0.0)
+    earth_ir = np.tile(env.olr_w_per_m2 * seen, (n_steps, 1))  # np.ndarray[float64, (T, F)]
     unit_alb = np.empty((n_steps, unit_n.shape[0]), dtype=np.float64)  # (T, F)
     for start in range(0, n_steps, _TIME_CHUNK):
         stop = min(n_steps, start + _TIME_CHUNK)

@@ -7,8 +7,11 @@ file name without `.json` must be equal to `name`. The examples are
 `on_facility.json`, `transfer.json` and `worksite.json`.
 
 The rules for ids, units, tags and layout are the same as for graph files (see
-`graphs/README.md`). Every value that waits for an answer from Aegis is tagged
-ASSUMED and has "Waits for Aegis" in its `note`; the validation report lists them.
+`graphs/README.md`). Every assumed value is tagged ASSUMED, and the validation report
+lists them. A value that Aegis can still answer also has "Waits for Aegis" in its
+`note`; the report lists those in a table of their own. Some assumed values wait for no
+one (Aegis cannot supply the carrier temperature), and the sky regions of
+`on_facility.json` wait for the polar plots; their notes do not carry that phrase.
 
 ## Top level
 
@@ -36,9 +39,11 @@ ASSUMED and has "Waits for Aegis" in its `note`; the validation report lists the
   The tag is required.
 - `label`, `view_xy` (the cell in the graph view, as in a graph file) and `surfaces` are
   optional.
-- `surfaces` are near surfaces in the site frame, in the shapes of a graph file. They
-  only receive: no rays start on them. `"masked_by": ["mount_footprint"]` cuts the
-  payload footprint out of a plate.
+- `surfaces` are near surfaces in the site frame, in the shapes of a graph file. No
+  rays of the view-factor trace start on them: their exchange with the payload comes
+  from reciprocity, and the rest of their view goes to space and the sky regions. They
+  receive Sun, albedo and Earth infrared. Near surfaces do not exchange with each other.
+  `"masked_by": ["mount_footprint"]` cuts the payload footprint out of a plate.
 
 ## Sky region
 

@@ -20,8 +20,9 @@ uncoated-surface values (section 4). Revision 4 follows the owner's review of re
 Revision 5 follows the review of revision 4: AZW/LA-II is a fourth coating; the coating
 life is chosen when a run is started; every component has four temperature limits and the
 lenses a maximum rate of change; loss of power on the facility is a design case; the
-carrier and facility values are assumptions that wait for Aegis (4.6). The changes are
-listed in 4.8.
+carrier and facility values are fields of the environment file, each with its tag (4.6).
+The on-facility example follows the Aegis answers of 2026-12-01 (3.1, 4.6). The changes
+are listed in 4.8.
 
 Files of this revision. The example files were moved out of this folder into the tool
 folder (paths below are relative to `thermal_coating_study/`); only this spec and
@@ -90,8 +91,9 @@ study.json                 WHAT is always the same coatings, orbit, hot/cold flu
 - **Loss of power is a design case.** On the facility, power can go at any time and for
   any duration; the example solves where the payload settles, how fast it cools and what
   happens when power returns.
-- **Nothing waits for Aegis.** Every carrier and facility value is one assumed field in
-  an environment file, listed in the validation report, with a bracket to try (4.6).
+- **The tool needs no answer from Aegis.** Every carrier and facility value is one field
+  in an environment file. An assumed value is listed in the validation report, with a
+  bracket to try (4.6).
 - **Six commands:** `check`, `run`, `plot`, `heatflow`, `diff`, `fmt`.
 
 Code: the solver (`network.py`, `solve.py`) is kept unchanged; it already has the steady,
@@ -141,10 +143,20 @@ first study's tables.
 16. The gap pad sizes and the way the Jetson is mounted are set aside for now.
 17. Every component has four limits: survival cold, survival hot, operating cold,
     operating hot. The lenses also have a maximum rate of change of 2 C per minute.
-18. The facility's 0 to 30 C sensor estimate is set aside. Answers from Aegis are not
-    available yet; the design must work with assumed carrier values until they are.
-19. The provider's -46 to +55 C range is a design recommendation, not a requirement.
+18. The facility's 0 to 30 C sensor estimate is set aside. Aegis cannot share the station
+    thermal model and gives no carrier temperature, so the carrier temperature stays an
+    assumed value.
+19. The provider's -46 to +55 C range is a design recommendation, not a requirement. The
+    Aegis reply of 2026-12-01 quotes -46 to +50 C as a range that payloads passively
+    withstand. You do not use it as a boundary temperature: it is a range for the design of
+    the experiment, not the actual temperature of the PC. The grey band on the charts stays
+    -46 / +55 C.
 20. The carrier's 60 W is not shared. The strap ends use indium.
+21. The on-facility example is at ELC-3 Site 3 (the inboard site), in nadir slot N3. The
+    facility guide does not say which end of the nadir face N3 is; the example takes the
+    ram end.
+22. The payload supplies its own isolators (insulating washers and bushings) at the PC
+    interface. The PC stays a fixed-temperature boundary node.
 
 ## 3. How the surroundings are represented
 
@@ -161,16 +173,16 @@ surroundings are divided by distance, not by phase.
 
 | | On-facility | Transfer | Worksite |
 |---|---|---|---|
-| Views | known and fixed: the carrier plate and the facility underside as near surfaces; two sky regions at a station temperature (the ELC deck above the mount plane, a cone to starboard) | open sky; the only geometry is the tray plate; 24 orientations are an axis of every sweep | the tray plate, plus sky regions for the station near the site; regions stay fixed to the station while the tray orientation is varied |
+| Views | known and fixed: the carrier plate and the facility underside as near surfaces; three sky regions at a station temperature (the ExPA plate and ELC deck above the mount plane to port, the ELC wall to port, far structure below the horizontal to starboard) | open sky; the only geometry is the tray plate; 24 orientations are an axis of every sweep | the tray plate, plus sky regions for the station near the site; regions stay fixed to the station while the tray orientation is varied |
 | Thermal connection | `mount` to the boundary node `facility` (+45 / -35 C, assumed); the heat flow into the facility is reported | `mount` to the floating node `tray`; the arm is left out | as transfer, plus one weak conductor from the tray to the station |
-| You supply | the blocked regions read from your polar plots; a hot and a cold station temperature; the mount conductance; how the payload is turned on the carrier; what Aegis answers (4.7) | tray size, finish, mass; conductance to the tray | what the station fills there; the attachment conductance |
+| You supply | the blocked regions read from the polar plots (document EC-4833); a hot and a cold station temperature; the mount conductance; how the payload is turned on the carrier; what Aegis answers (4.7) | tray size, finish, mass; conductance to the tray | what the station fills there; the attachment conductance |
 
 **Why there is no station model and no transfer path.** These are estimates, good for the
 size of each effect:
 
 | Finding | Number |
 |---|---|
-| On-facility, the mount conductance is the term to get right | 0.05 / 1 / 5 W/K to a 30 C carrier put the visible camera at 62.6 / 55.3 / 51.5 C (first study's tables). 1 W/K already exceeds the payload's whole radiative conductance (0.27 to 0.85 W/K) |
+| On-facility, the mount conductance is the term to get right | in the first study's tables (its own, earlier geometry), 0.05 / 1 / 5 W/K to a 30 C carrier put the visible camera at 62.6 / 55.3 / 51.5 C. 1 W/K already exceeds the payload's whole radiative conductance (0.27 to 0.85 W/K) |
 | The station's temperature matters more than its exact outline | a face that is 0.75 blocked receives 2.9 W from structure at -50 C and 12.7 W at +50 C. The blocked fraction itself is known only to about 0.60 to 0.90 |
 | Off-facility is set by orientation and by the tray | orientation spreads the bulk temperature by 11 to 58 K; the tray finish moves it by -20 to +57 K; a full Sun shadow by the station moves the coldest case by about 8 K; a 0.1 W/K arm link by at most 3 K |
 | A path adds nothing for dwells of a day or more | from 20 C the payload is within 5 K of equilibrium after about 16 h, so each place along a path is its own steady problem; the coldest place bounds any path through it |
@@ -192,7 +204,7 @@ a state file; a case in `worksite` starts from it; an on-facility
 seen. Station temperatures, the tray, the facility layout around the carrier and every
 attachment conductance are assumptions in the example files.
 
-### 3.1 The mount side on-facility (`../research/zenith_view.md`)
+### 3.1 The mount side on-facility (`../research/zenith_view.md`, `../research/site3_geometry.md`)
 
 Revision 3 took everything behind the mount plane as one hemisphere at the carrier
 temperature. The investigation found that this is not adequate, and the example file now
@@ -202,24 +214,45 @@ holds a representative geometry instead.
 sideways from it and has its own nadir face; the payload carrier (PC) hangs from that face.
 The PC plate is 0.445 x 0.241 m (read from the facility guide). The payload's 0.200 m
 length fits across the 0.203 m usable width with 1.5 mm to spare per side, in the
-orientation you stated. "Starboard blocked" fits the outboard site of ELC-3.
+orientation you stated.
 
-**What each side face sees behind the mount plane** (shares of the whole view of the face;
-0.50 is the whole mount-side half):
+**Site and slot.** Aegis places the facility on ELC-3 Site 3 (GIVEN 2026-12-01, Aegis).
+Site 3 is the inboard ExPA site, PFAP3, with ram and zenith viewing. Its interface face is
+-y: the facility projects to starboard, and the ELC is on its port side (VERIFIED,
+Proposer's Guide). PFAP3 is at the ram end of the ELC deck, so the deck and its equipment
+extend toward wake and nadir. Your earlier statement "ISS structure blocks the starboard
+view; port, ram and wake see deep space" (`INPUTS.md` 3.1) is set aside until the polar
+plots of document EC-4833 are seen.
 
-| Face | Hemisphere (revision 3) | Carrier plate | Neighbours and facility underside | Adapter plate and ELC deck | Open space |
+The facility is roughly 1.168 x 0.864 x 0.965 m (46 x 34 x 38 in; GIVEN 2026-12-01,
+Aegis). The 0.965 m (38 in) lies along y, away from the ELC (DERIVED). Which of 46 in and
+34 in lies along ram-wake is not known; the example takes 0.864 m (34 in) along x
+(ASSUMED). Three nadir slots then have a pitch of 0.288 m, inside the 0.25 to 0.29 m read
+from the MISSE photo (`zenith_view.md` 2.3). Aegis offers slot N3 as probably best for
+Earth viewing, and the example uses it. The facility guide does not say which end of the
+nadir face N3 is; the example takes the ram end (ASSUMED). A ram-end slot sees less of the
+ELC deck.
+
+**What each side face sees behind the mount plane.** The two tables and the numbers in
+this part (down to "What `on_facility.json` now holds") were computed in the
+investigation for the earlier geometry: the outboard site, the PC in the middle nadir
+slot, and a mount of 0.05 W/K. They show what the hemisphere cost; they are not values of
+the present example. Shares of the whole view of the face; 0.50 is the whole mount-side
+half:
+
+| Face (earlier geometry) | Hemisphere (revision 3) | Carrier plate | Neighbours and facility underside | Adapter plate and ELC deck | Open space |
 |---|---|---|---|---|---|
 | Port (Jetson side) | 0.50 at carrier temperature | 0.24 | 0.04 | 0 | 0.22 |
 | Starboard (motor side) | 0.50 | 0.24 | 0.01 | 0.19 | 0.01 |
 | Ram, wake | 0.50 | 0.06 | 0.14 | 0.11 | 0.18 |
 
 The hemisphere also shaded the Sun whenever the Sun was above the horizontal: at beta +75
-it removed 7.2 of the 14.4 W absorbed on the port face, where the real structure removes 0
-to 3.5 W. Earth infrared and albedo are not hidden by either description, at any beta (the
-Earth's limb is 19.3 deg below the horizontal).
+it removed 7.2 of the 14.4 W absorbed on the port face, where the structure of the earlier
+geometry removes 0 to 3.5 W. Earth infrared and albedo are not hidden by either
+description, at any beta (the Earth's limb is 19.3 deg below the horizontal).
 
-**What the hemisphere cost** (hemisphere minus best estimate; box model, mount 0.05 W/K;
-differences only):
+**What the hemisphere cost** (earlier geometry; hemisphere minus best estimate; box model,
+mount 0.05 W/K; differences only):
 
 | Case | Difference | Plausible range |
 |---|---|---|
@@ -236,25 +269,38 @@ non-conservative direction. At a mount of 1 W/K the differences shrink to about 
 
 | Entry | Content | Tag |
 |---|---|---|
-| `pc_plate` on node `facility` (+45 / -35 C, assumed) | the PC plate, 0.241 x 0.445 m at z = 0, with the mount footprint cut out; finish 0.40 / 0.10 | size VERIFIED; position of the payload on it and the finish ASSUMED |
-| `facility_underside` on the new node `neighbours` (35 / -10 C) | one rectangle 1.12 x 0.565 m, 0.144 m behind the plate plane; finish 0.50 / 0.85 | ASSUMED (PC in the middle of three nadir slots; temperature range -35 to +50 C) |
-| `elc_deck_upper`, sky region on `station` (+50 / -50 C) | azimuth 10 to 170 deg, elevation 0 to 90 deg | ASSUMED (outboard site) |
-| `starboard`, sky region on `station` | 60 deg cone, as before | ASSUMED |
+| `mount` to node `facility` | 0.1 W/K: 4 to 6 #8-32 A286 bolts through G10 washers and bushings that are payload hardware, plus radiation across the joint; bracket 0.03 to 0.20 W/K | ASSUMED (Aegis installs no insulation, GIVEN 2026-12-01, Aegis) |
+| `pc_plate` on node `facility` (+45 / -35 C, assumed) | the PC plate, 0.241 x 0.445 m at z = 0, with the mount footprint cut out; finish 0.45 / 0.79 (aged clear anodize) | size VERIFIED; position of the payload on it ASSUMED; finish GIVEN 2026-12-01, Aegis; optical values DERIVED |
+| `facility_underside` on node `neighbours` (+35 / -10 C) | one rectangle 0.864 x 0.965 m (x -0.72 to 0.144 m, y -0.7225 to 0.2425 m), 0.144 m behind the plate plane; finish 0.50 / 0.85. Along y it runs from the ExPA plate on the port side to the free end 0.02 m beyond the PC on the starboard side; the ram edge of the facility is 0.144 m from the PC centre | dimensions GIVEN 2026-12-01, Aegis; 0.864 m along x, N3 at the ram end and the temperature ASSUMED (range -35 to +50 C) |
+| `elc_deck_upper`, sky region on `station` (+50 / -50 C) | azimuth 190 to 350 deg, elevation 0 to 90 deg: the ExPA plate and the ELC-3 deck on the port side above the mount plane | ASSUMED |
+| `elc_wall_port`, sky region on `station` | 60 deg cone toward -y: the inboard side of ELC-3 and its equipment, close on the port side. It fills 0.75 of the view of a port-facing face (range 0.60 to 0.90) | ASSUMED |
+| `starboard_far`, sky region on `station` | azimuth 30 to 150 deg, elevation -45 to -16 deg: truss, radiators and modules below the horizontal on the starboard side. It fills 0.20 of the view of a starboard-facing face (range 0.10 to 0.30) | ASSUMED |
 
-This simplified set matched a detailed box geometry of the facility within 0.4 K in the
-investigation's model. The PC box behind the plate is not entered: no payload surface can
-see it. What Aegis can replace is listed in 4.7; `zenith_view.md` 6.2 gives the edit for
-each answer.
+In the investigation's model, the simplified set of the earlier geometry matched a
+detailed box geometry of the facility within 0.4 K. The PC box behind the plate is not
+entered: no payload surface can see it. What still waits for Aegis or for the polar plots
+is listed in 4.6.
+
+**What the Site 3 geometry does to the payload.** The Jetson (port kickplate) faces the
+ELC wall. At positive beta the port face is shaded; at negative beta the starboard (motor)
+face is sunlit. The region `starboard_far` lies below the path of the Sun at beta -75 deg
+(the Sun stays within 15 deg of the horizontal there), so the starboard face keeps its
+direct Sun; the region covers a part of the Earth. A half turn of the payload on the
+carrier (`placement.rotate`) puts the Jetson on the open side. That is a design option for
+you; the example does not use it.
 
 Two warnings:
 
-- **The plate finish is worth 5 to 10 K.** 0.40 / 0.10 is read from the colour of a
-  rendering (a conversion coat). Run a copy of the file with 0.85 / 0.85 until Aegis
-  answers.
-- **A neighbour may matter more than all of the above.** If a neighbouring nadir slot holds
-  a pallet carrier with hardware up to the 0.229 m height limit, it is 0.05 to 0.07 m from
-  the payload's ram or wake face and fills 0.3 to 0.74 of its view. "Ram and wake see deep
-  space" would then not hold. It is not in the example; it would be a box on its own node.
+- **The plate optics are not measured.** Aegis gives the finish: 6061-T651, a conversion
+  coat (MIL-DTL-5541 Class 3), then a clear sulfuric anodize (MIL-A-8625 Type II Class 1).
+  The example takes the values of aged clear anodize, 0.45 / 0.79 (hemispherical
+  emittance). Film thickness and seal are not given: run a copy of the file at the bracket
+  0.35 to 0.55 / 0.62 to 0.85.
+- **A neighbour may matter more than all of the above.** If N1 or N2 holds a pallet carrier
+  with hardware up to the 0.229 m height limit, the investigation puts it 0.05 to 0.07 m
+  from the payload face toward that slot, where it fills 0.3 to 0.74 of the face's view.
+  With N3 at the ram end, that is the wake face. It is not in the example; it would be a
+  box on its own node.
 
 ## 4. Values, requirements and open points
 
@@ -322,6 +368,14 @@ Aegis. The first study predicted -80 to -100 C off-facility, and the survival li
 the lenses (-20 C), the visible camera (-25 C) and the motor (-30 C) are warmer than
 -46 C.
 
+The Aegis reply of 2026-12-01 gives a second hot value: "We usually comply by having
+payloads be able to passively withstand -46 to +50 C." You state that these two
+temperatures are for the design of the experiment, not a statement of the actual
+temperatures on the PC. A design to these two values alone does not work: several items
+have warmer cold limits. This study predicts the actual temperatures. The model does
+not use -46 / +50 C as a boundary temperature. `guideline_c` in `study.json` stays
+-46 / +55 C, the published value, and the charts draw it as the grey band.
+
 ### 4.3 Uncoated surfaces (`../research/uncoated_surface_optics.md`)
 
 Unchanged from revision 3 and accepted. Absorptance / hemispherical emittance in
@@ -373,42 +427,55 @@ reported as a table column.
 
 Other points from the `INPUTS.md` update: the strap conductance of 0.2 W/K now applies end
 to end (indium at the ends; the example graph has one part per strap); the 60 W of the
-carrier is not shared; -46 to +55 C is recorded as a design recommendation.
+carrier is not shared; -46 to +55 C is recorded as a design recommendation (the Aegis
+reply of 2026-12-01 quotes -46 to +50 C; 4.2).
 
 ### 4.5 Defaults to confirm
 
 | # | Item | Default in this spec |
 |---|---|---|
 | 1 | Jetson | operating cold -20 C, operating hot 90 C at the die, no survival limits; mass 0.175 kg with the difference moved to the mounting plate (4.4) |
-| 2 | Carrier temperature | +45 / -35 C, assumed from the measured extremes of carriers on the same type of facility (MISSE-16: -34.3 to +44.8 C), since the sensor estimate is set aside |
+| 2 | Carrier temperature | +45 / -35 C, assumed from the measured extremes of carriers on the same type of facility (MISSE-16: -34.3 to +44.8 C). The sensor estimate is set aside, and Aegis cannot share the station thermal model or give a carrier temperature |
 | 3 | Both straps | 0.2 W/K end to end with indium. You stated it for "the strap ends"; it is applied to the camera strap and the Jetson strap |
 | 4 | Power loss cases | long-term unpowered state in both poses with the cold flux set; a cooldown after power loss from the coldest idle point and from the warmest imaging point. No unpowered case with the hot flux set on-facility |
 | 5 | Tape absorptance at 6 months | the specification limits (0.10 and 0.09), conservative for the hot case; the expected values are 0.09 and 0.08 |
 | 6 | What a steady state is | the steady state of the orbit-mean environmental loads and the orbit-mean power of the schedule |
-| 7 | The mount side on-facility | the entries of 3.1 |
+| 7 | The mount side on-facility | the entries of 3.1: ELC-3 Site 3, slot N3 at the ram end, 0.864 m of facility along x |
 | 8 | Neighbour hardware below the mount plane | not entered (3.1, second warning) |
-| 9 | The starboard region | a 60 deg cone at +50 / -50 C, until you enter the regions of your polar plots |
-| 10 | Sunlight reflected by station structure | left out (upper bound about 3.4 W on the starboard kickplate); raise the hot station temperature instead |
+| 9 | The station regions | the three regions of 3.1 at +50 / -50 C, until the regions of the polar plots (EC-4833) are entered |
+| 10 | Sunlight reflected by station structure | left out (an estimate for the earlier outboard-site geometry gave an upper bound of about 3.4 W on the starboard kickplate); raise the hot station temperature instead |
 | 11 | Everything not in decision 9 is coated | lens barrels, camera mount, hood, inner plate faces, lens cover, mounting plate take the swept coating |
+| 12 | Mount conductance | 0.1 W/K through isolators that are payload hardware (bracket 0.03 to 0.20 W/K). A bare joint on the anodized deck is 0.84 W/K with 4 bolts |
 
-### 4.6 Working before Aegis answers
+### 4.6 Working with assumed values
 
-No answer from Aegis is needed to build or to use the tool. Every value that waits for
-Aegis is one field in an environment file, tagged ASSUMED, with "Waits for Aegis" in its
-note; the validation report lists them in one table (rule P1). When an answer arrives, one
+No answer from Aegis is needed to build or to use the tool. Every value that is not known
+is one field in an environment file, tagged ASSUMED; the validation report lists them
+(rule P1). A value that Aegis can still answer also has "Waits for Aegis" in its note,
+and the report lists those in a table of their own. A value that Aegis cannot supply, or
+that waits for the polar plots, does not carry that phrase. When an answer arrives, one
 field changes and the geometry cache is kept unless a surface moved.
 
-| Unknown | Default in the files | Bracket | What it is worth | Question (4.7) |
+Aegis answered on 2026-12-01. The table gives the state of each on-facility unknown after
+those answers, and of the off-facility unknowns.
+
+| Unknown | Value in the files | Bracket | State | Question (4.7) |
 |---|---|---|---|---|
-| Mount conductance | 0.05 W/K | 0.05 to 5 W/K | about 11 K on the visible camera in the hot case; it also scales every other carrier effect (by about 2.5 between 0.05 and 1 W/K) | 1 |
-| Carrier temperature | +45 / -35 C | 0 to 30 C (the sensor estimate) to -35 to +45 C | follows the mount conductance: small at 0.05 W/K, dominant at 1 W/K and above | 2 |
-| PC plate finish | 0.40 / 0.10 | 0.85 / 0.85 | 5 to 10 K | 4 |
-| Neighbour and underside temperature | +35 / -10 C | -35 to +50 C | part of the 8 to 16 K spread of the cold cases in 3.1 | 5, 8 |
-| Neighbour hardware below the mount plane | none | a box up to 0.229 m tall, 0.05 m from the ram or wake face | fills 0.3 to 0.74 of that face's view | 5 |
-| Site and ELC deck | outboard site; deck above the mount plane to starboard | mirrored for the inboard site | up to 0.36 of a face's view at station temperature | 6 |
-| Station regions and temperature | 60 deg cone, +50 / -50 C | your polar plots; -60 to +60 C | 2.9 to 12.7 W on a blocked face | 7 |
-| Tray finish, size and mass | clear anodize 0.435 / 0.84, 1 m^2, 18 kJ/K | bare to black | -20 to +57 K off-facility | 18 |
-| Orientation on the tray | all 24 surveyed | - | 11 to 58 K | 17 |
+| Mount conductance | 0.1 W/K (ASSUMED) | 0.03 to 0.20 W/K; a bare joint is 0.84 W/K with 4 bolts (0.23 to 4.6 W/K for 4 to 9 bolts) | answered: Aegis installs no insulation; the isolators are payload hardware and are not designed yet. Aegis gives no limit in watts for heat into the PC | 1 |
+| PC plate finish | 0.45 / 0.79 (DERIVED) | 0.35 to 0.55 / 0.62 to 0.85 | answered: clear anodize over a conversion coat (GIVEN 2026-12-01, Aegis). Film thickness and seal are not given | 4 |
+| Site | ELC-3 Site 3 | - | answered (GIVEN 2026-12-01, Aegis) | 6 |
+| Slot | N3 | - | answered: Aegis offers N3 | 5 |
+| Carrier temperature | +45 / -35 C (ASSUMED) | 0 to 30 C (the sensor estimate) to -35 to +45 C | cannot be answered: Aegis cannot share the station thermal model. The value stays ASSUMED and waits for no one | 2, 3 |
+| Which end of the nadir face N3 is | the ram end (ASSUMED) | the wake end: `facility_underside` mirrored in x | waits for Aegis | 19 |
+| What N1 and N2 hold; neighbour and underside temperature | no hardware below the mount plane; +35 / -10 C (ASSUMED) | a box up to 0.229 m tall, 0.05 to 0.07 m from the face toward the neighbour (fills 0.3 to 0.74 of its view); -35 to +50 C | waits for Aegis | 20, 8 |
+| Which of 46 in and 34 in lies along ram-wake | 0.864 m (34 in) along x (ASSUMED) | 1.168 m (46 in) along x | waits for Aegis | 21 |
+| Station regions and temperature | the three regions of 3.1, +50 / -50 C (ASSUMED) | the regions of the polar plots; -60 to +60 C | waits for the polar plots of document EC-4833, held by the TAMU SPIRIT program (2.9 to 12.7 W on a 0.75 blocked face) | 7 |
+| Tray finish, size and mass | clear anodize 0.435 / 0.84, 1 m^2, 18 kJ/K | bare to black | open (-20 to +57 K off-facility) | 18 |
+| Orientation on the tray | all 24 surveyed | - | open (11 to 58 K) | 17 |
+
+**The polar plots.** Document EC-4833 is controlled unclassified information (CUI). Do not
+copy its content into this repository. Enter only the sky regions derived for the model,
+after you clear them.
 
 **How to carry the unknowns through design work.** A bracket is a copy of an environment
 file with one value changed, for example `environments/on_facility_coupled.json` with the
@@ -420,43 +487,56 @@ follows the sky and not the carrier. The example folder holds only the three def
 
 ### 4.7 Questions for Aegis
 
-In priority order within each group. The third column is what the answer replaces. Dropped
-since revision 4: the details of the 0 to 30 C sensor (set aside), whether the carrier
-power is shared (it is not), and what happens when power is removed (it can be removed at
-any time for any duration, and the design covers that).
+In priority order within each group. The third column is what the answer replaces. The
+fourth column is the state after the Aegis answers of 2026-12-01: answered, answered in
+part, cannot be answered, or open. Dropped since revision 4: the details of the 0 to 30 C
+sensor (set aside), whether the carrier power is shared (it is not), and what happens when
+power is removed (it can be removed at any time for any duration, and the design covers
+that).
 
 **The payload carrier and the facility (thermal model)**
 
-| # | Question | Replaces |
-|---|---|---|
-| 1 | What does "do not use the facility as a heat sink" mean in watts, orbit average and peak? What contact conductance should we assume between our mounting plate and the PC plate (#8-32 holes on the 3 x 2 in pattern, torque, are isolating washers allowed or required)? What is the conductance from the PC plate to the facility? | `mount.g_w_per_k`; the limit for the reported mount heat flow |
-| 2 | What temperature range of the PC plate should we design to, hot and cold, with the facility powered and unpowered? Is the plate temperature controlled, and are there heaters on the PC or the facility, with what set points? | `facility.temp_c` |
-| 3 | Do you have a thermal model of the PC and the facility (a reduced node model, or interface and sink temperatures for your hot and cold cases) that you can share? What thermal analysis do you need from us, and in what form? | the whole `facility` and `neighbours` description |
-| 4 | The PC plate: material, thickness and surface finish; the mass of the PC; is the plate thermally isolated from the PC box and the facility? | finish `pc_plate`; whether `facility` is a fixed temperature or a floating node |
-| 5 | Which nadir slot does our PC take? What is in the neighbouring slots, how far does any neighbour hardware reach below our plate plane, and what are its power and finish? Where on the plate, and in which orientation, does our payload sit? | `facility_underside`, `neighbours`, a possible neighbour box |
-| 6 | Which ELC-3 site, and the facility dimensions: body cross-section, distance from our PC to the free end and to the adapter plate, how far the ram-face and wake-face carriers project | `elc_deck_upper`, the direction of the `starboard` cone |
-| 7 | The installation pitch and roll of the facility, and a field-of-view plot or fish-eye view from the nadir slot | `placement.rotate`; all sky regions |
-| 8 | Temperatures of nadir-face carriers or neighbour carriers on MISSE-FF, powered and unpowered (monthly minimum and maximum) | `neighbours.temp_c` |
-| 9 | At what voltage is power supplied to the payload? | the EPS dissipation |
-| 10 | The TAMU-SPIRIT-1 addendum (first-flight constraints on the PC) | orientation, slot and neighbours of the first flight |
+| # | Question | Replaces | State |
+|---|---|---|---|
+| 1 | What does "do not use the facility as a heat sink" mean in watts, orbit average and peak? What contact conductance should we assume between our mounting plate and the PC plate (#8-32 holes on the 3 x 2 in pattern, torque, are isolating washers allowed or required)? What is the conductance from the PC plate to the facility? | `mount.g_w_per_k`; the limit for the reported mount heat flow | answered in part. No limit in watts: a generic rule, and a few watts caused no problem. The bolts are A286 steel into 18-8 helicoils in alodined holes; no insulation is installed. The DRRM mechanism allows little conduction to the facility; the PC electronics reject their own heat. Torque and a number for the PC-to-facility conductance are not given |
+| 2 | What temperature range of the PC plate should we design to, hot and cold, with the facility powered and unpowered? Is the plate temperature controlled, and are there heaters on the PC or the facility, with what set points? | `facility.temp_c` | cannot be answered. Aegis gives no carrier temperature; it quotes -46 to +50 C as a range that payloads withstand (4.2) |
+| 3 | Do you have a thermal model of the PC and the facility (a reduced node model, or interface and sink temperatures for your hot and cold cases) that you can share? What thermal analysis do you need from us, and in what form? | the whole `facility` and `neighbours` description | cannot be answered: Aegis cannot share the station thermal model. The analysis Aegis needs from us is open |
+| 4 | The PC plate: material, thickness and surface finish; the mass of the PC; is the plate thermally isolated from the PC box and the facility? | finish `pc_plate`; whether `facility` is a fixed temperature or a floating node | answered in part: 6061-T651, a conversion coat, then a clear anodize. Thickness, mass and isolation are open |
+| 5 | Which nadir slot does our PC take? What is in the neighbouring slots, how far does any neighbour hardware reach below our plate plane, and what are its power and finish? Where on the plate, and in which orientation, does our payload sit? | `facility_underside`, `neighbours`, a possible neighbour box | answered in part: N3 is offered. The rest is open (19, 20) |
+| 6 | Which ELC-3 site, and the facility dimensions: body cross-section, distance from our PC to the free end and to the adapter plate, how far the ram-face and wake-face carriers project | `elc_deck_upper`, `elc_wall_port`, `starboard_far`, `facility_underside` | answered in part: Site 3; roughly 46 x 34 x 38 in. The distances are open (21) |
+| 7 | The installation pitch and roll of the facility, and a field-of-view plot or fish-eye view from the nadir slot | `placement.rotate`; all sky regions | answered in part: the facility is in LVLH most of the time; the station flies other attitudes, but infrequently. The polar plots are CUI; the TAMU SPIRIT program holds them in document EC-4833 |
+| 8 | Temperatures of nadir-face carriers or neighbour carriers on MISSE-FF, powered and unpowered (monthly minimum and maximum) | `neighbours.temp_c` | open |
+| 9 | At what voltage is power supplied to the payload? | the EPS dissipation | open |
+| 10 | The TAMU-SPIRIT-1 addendum (first-flight constraints on the PC) | orientation, slot and neighbours of the first flight | open |
 
 **Coatings and materials**
 
-| # | Question | Replaces |
-|---|---|---|
-| 11 | Does your agreement with NASA pass SSP 57003 paragraph 3.4.3 (specular reflectivity of 10 percent or less) down to carrier experiments? What is the current text and revision, and how is it verified? Is silver or aluminized Teflon accepted, and under what area limit or agreement process? | whether the tapes stay candidates |
-| 12 | Is a white silicate paint (AZ-93 or AZW/LA-II) on every exposed surface acceptable as it stands, or do you want a measured specular fraction? | the baseline coating |
-| 13 | Is there a charge-dissipation or surface-resistivity requirement for exterior coatings? What electrical bonding to the PC plate is required, and which faces must stay bare or conversion coated? | AZ-93 against its conductive variant; the finish of the mount face |
-| 14 | Which materials standard applies, and which flammability, offgassing and outgassing data do you need for the paints and for silver Teflon tape with acrylic adhesive? Is there a silicone limit near the facility? | the conditions on each coating |
-| 15 | The carrier is handled by crew. Are a porous paint or a scratch-prone tape acceptable on handled faces? Do you need handling points, no-touch markings or a cover? | where the coating may be applied |
-| 16 | Which exterior finishes have earlier carrier experiments flown, and which did NASA question? | - |
+| # | Question | Replaces | State |
+|---|---|---|---|
+| 11 | Does your agreement with NASA pass SSP 57003 paragraph 3.4.3 (specular reflectivity of 10 percent or less) down to carrier experiments? What is the current text and revision, and how is it verified? Is silver or aluminized Teflon accepted, and under what area limit or agreement process? | whether the tapes stay candidates | open |
+| 12 | Is a white silicate paint (AZ-93 or AZW/LA-II) on every exposed surface acceptable as it stands, or do you want a measured specular fraction? | the baseline coating | open |
+| 13 | Is there a charge-dissipation or surface-resistivity requirement for exterior coatings? What electrical bonding to the PC plate is required, and which faces must stay bare or conversion coated? | AZ-93 against its conductive variant; the finish of the mount face | open |
+| 14 | Which materials standard applies, and which flammability, offgassing and outgassing data do you need for the paints and for silver Teflon tape with acrylic adhesive? Is there a silicone limit near the facility? | the conditions on each coating | open |
+| 15 | The carrier is handled by crew. Are a porous paint or a scratch-prone tape acceptable on handled faces? Do you need handling points, no-touch markings or a cover? | where the coating may be applied | open |
+| 16 | Which exterior finishes have earlier carrier experiments flown, and which did NASA question? | - | open |
 
 **The off-facility phase**
 
-| # | Question | Replaces |
-|---|---|---|
-| 17 | The -46 to +55 C recommendation against colder predictions for up to two weeks unpowered (already under discussion): is the transfer tray powered or heated? In what orientation is the payload on the tray, and where is the tray parked? Will you accept coupon tests down to the predicted minimum? | the `transfer` and `worksite` cases |
-| 18 | The transfer tray: size, material, mass, finish, and the bolted interface to our mounting plate | the `tray` node, its finish and the off-facility `mount` |
+| # | Question | Replaces | State |
+|---|---|---|---|
+| 17 | The -46 to +55 C recommendation against colder predictions for up to two weeks unpowered (already under discussion): is the transfer tray powered or heated? In what orientation is the payload on the tray, and where is the tray parked? Will you accept coupon tests down to the predicted minimum? | the `transfer` and `worksite` cases | open |
+| 18 | The transfer tray: size, material, mass, finish, and the bolted interface to our mounting plate | the `tray` node, its finish and the off-facility `mount` | open |
+
+**After the answers of 2026-12-01**
+
+| # | Question | Replaces | State |
+|---|---|---|---|
+| 19 | Which physical end of the nadir face is slot N3, the ram end or the wake end? | the x position of `facility_underside`; which face looks toward the neighbour slot | open |
+| 20 | What do slots N1 and N2 hold: carrier type, hardware below our plate plane, power and finish? | `neighbours`, a possible neighbour box | open |
+| 21 | Of the 46 in and 34 in dimensions, which lies along ram-wake? | the x span of `facility_underside` and the slot pitch | open |
+
+The polar plots are a request to the TAMU SPIRIT program, not to Aegis: ask to see
+document EC-4833 (4.6).
 
 ### 4.8 What changed from revision 4
 
@@ -473,7 +553,10 @@ any time for any duration, and the design covers that).
 - Example graph: Jetson mass 0.175 kg (the mounting plate takes the difference, total
   6.1 kg); Jetson operating cold stays -20 C; visible lens survival hot 70 C; straps
   0.2 W/K end to end.
-- New 4.6 (working before Aegis answers); the Aegis questions are revised (4.7).
+- New 4.6 (working with assumed values); the Aegis questions are revised (4.7).
+- `on_facility.json` follows the Aegis answers of 2026-12-01: ELC-3 Site 3, slot N3, the
+  mount at 0.1 W/K through payload isolators, the clear-anodize PC plate and three sky
+  regions (3.1, 4.6).
 
 ---
 
@@ -738,9 +821,9 @@ selected by name; it is never mixed with another in one solve.
   "frame": "Station axes at the site, metres. Origin at the centre of the mount footprint. In +XVV: +x ram, +y starboard, +z nadir.",
   "attitude": {"kind": "station"},
   "placement": {"origin_m": [0.0, 0.0, 0.0], "rotate": [], "tag": "GIVEN"},
-  "mount": {"to": "facility", "g_w_per_k": 0.05, "tag": "ASSUMED"},
+  "mount": {"to": "facility", "g_w_per_k": 0.1, "tag": "ASSUMED"},
   "finishes": {
-    "pc_plate": {"absorptance": 0.4, "emittance": 0.1, "tag": "ASSUMED"},
+    "pc_plate": {"absorptance": 0.45, "emittance": 0.79, "tag": "DERIVED"},
     "facility_mix": {"absorptance": 0.5, "emittance": 0.85, "tag": "ASSUMED"}
   },
   "nodes": [
@@ -750,14 +833,15 @@ selected by name; it is never mixed with another in one solve.
      ]},
     {"id": "neighbours", "label": "Neighbour carriers and facility underside", "kind": "boundary", "temp_c": {"hot": 35.0, "cold": -10.0, "tag": "ASSUMED"},
      "surfaces": [
-       {"id": "facility_underside", "normal": "+z", "x_m": [-0.56, 0.56], "y_m": [-0.2425, 0.3225], "z_m": -0.144, "finish": "facility_mix", "tag": "ASSUMED"}
+       {"id": "facility_underside", "normal": "+z", "x_m": [-0.72, 0.144], "y_m": [-0.7225, 0.2425], "z_m": -0.144, "finish": "facility_mix", "tag": "ASSUMED"}
      ]},
     {"id": "station", "label": "Station structure", "kind": "boundary", "temp_c": {"hot": 50.0, "cold": -50.0, "tag": "ASSUMED"}, "surfaces": []}
   ],
   "conductors": [],
   "sky": [
-    {"id": "elc_deck_upper", "node": "station", "shape": "patch", "az_deg": [10.0, 170.0], "el_deg": [0.0, 90.0], "tag": "ASSUMED"},
-    {"id": "starboard", "node": "station", "shape": "cap", "toward": "+y", "half_angle_deg": 60.0, "tag": "ASSUMED"}
+    {"id": "elc_deck_upper", "node": "station", "shape": "patch", "az_deg": [190.0, 350.0], "el_deg": [0.0, 90.0], "tag": "ASSUMED"},
+    {"id": "elc_wall_port", "node": "station", "shape": "cap", "toward": "-y", "half_angle_deg": 60.0, "tag": "ASSUMED"},
+    {"id": "starboard_far", "node": "station", "shape": "patch", "az_deg": [30.0, 150.0], "el_deg": [-45.0, -16.0], "tag": "ASSUMED"}
   ],
   "reference_loads": { ... },
   "cases": [ ... ],
@@ -787,15 +871,16 @@ Four concepts cover every environment:
   This is the knob for "how is the payload oriented on the facility".
 - **`mount`.** Which node of this environment the payload's mount node is bolted to, and
   the conductance. Omitted: the mount is adiabatic. The heat flow through the mount is
-  reported in `summary.csv` (the facility must not be used as a heat sink).
+  reported in `summary.csv`: Aegis asks that experiments have their own thermal management
+  and gives no limit in watts.
 - **`finishes`.** Fixed optics for the near surfaces of this environment. Every near
   surface must name one. They do not change with coating life.
 
 **Sky regions.** Written in station axes (+x ram, +y starboard, +z nadir in +XVV).
 
 ```json
-{"id": "starboard",   "node": "station", "shape": "cap",   "toward": "+y", "half_angle_deg": 60.0, "tag": "ASSUMED"}
-{"id": "truss_below", "node": "station", "shape": "patch", "az_deg": [20.0, 160.0], "el_deg": [-70.0, -20.0], "tag": "ASSUMED"}
+{"id": "elc_wall_port", "node": "station", "shape": "cap",   "toward": "-y", "half_angle_deg": 60.0, "tag": "ASSUMED"}
+{"id": "starboard_far", "node": "station", "shape": "patch", "az_deg": [30.0, 150.0], "el_deg": [-45.0, -16.0], "tag": "ASSUMED"}
 ```
 
 - `cap`: all directions within `half_angle_deg` of `toward` (an axis name or a vector).
@@ -806,8 +891,9 @@ Four concepts cover every environment:
 - A region is black, has the temperature of its node, and reflects no sunlight.
 - Reading aid: a flat face that looks at the centre of a cap has sin^2(half angle) of its
   view filled: 30 / 45 / 60 / 75 / 90 deg give 0.25 / 0.50 / 0.75 / 0.93 / 1.00. A face at
-  right angles to it gets 0.03 / 0.09 / 0.20 / 0.34 / 0.50. So "starboard 0.75 blocked" is
-  a 60 deg cone, and the ram, wake and nadir faces then each lose 0.20 of their view too.
+  right angles to it gets 0.03 / 0.09 / 0.20 / 0.34 / 0.50. So "port 0.75 blocked" is a
+  60 deg cone toward -y, and the ram, wake and nadir faces then each lose 0.20 of their
+  view too.
 
 **Frame rule.** Near surfaces are in the site frame and move with the payload. Sky regions
 are in station axes and stay with the station. On-facility the two frames are the same. In
@@ -824,12 +910,14 @@ The three example environments:
 
 | File | Near surfaces | Sky regions | Connection | Cases |
 |---|---|---|---|---|
-| `on_facility` | the PC plate at +45 / -35 C; the facility underside at +35 / -10 C | the ELC deck above the mount plane and a 60 deg cone to starboard, at +50 / -50 C | `mount` 0.05 W/K to `facility` | steady: `steady_hot`, `steady_cold`, `steady_off_stowed`, `steady_off_operating`. Repeating orbit: `hot`, `cold`, `duty`, `off_stowed`, `off_operating`. Transient: `power_loss`, `power_loss_hot`, `power_on`, `startup` |
+| `on_facility` | the PC plate at +45 / -35 C; the facility underside at +35 / -10 C | the ExPA plate and ELC deck above the mount plane to port, a 60 deg cone toward port (the ELC wall) and a patch below the horizontal to starboard, at +50 / -50 C | `mount` 0.1 W/K to `facility` | steady: `steady_hot`, `steady_cold`, `steady_off_stowed`, `steady_off_operating`. Repeating orbit: `hot`, `cold`, `duty`, `off_stowed`, `off_operating`. Transient: `power_loss`, `power_loss_hot`, `power_on`, `startup` |
 | `transfer` | tray plate, 1 m^2, 18 kJ/K, both faces | none | `mount` 1.0 W/K to `tray`; the tray floats | steady: `steady_cold`, `steady_hot`. Repeating orbit: `orbit_cold`, `orbit_hot`. Transient: `cooldown` |
 | `worksite` | the same tray | 60 deg cone to starboard and a 45 deg cone toward zenith, at +50 / -50 C | as transfer, plus 0.1 W/K from the tray to `station` | steady: `steady_cold`, `steady_hot`. Repeating orbit: `orbit_cold`, `orbit_hot` |
 
-A colder bound with the Sun shadowed all orbit is one more region in a copy of a file (a
-20 deg cone toward port removes the direct Sun at beta +75 and almost nothing else). A new
+A colder bound with the Sun shadowed all orbit is one more region in a copy of a file. In
+`on_facility` the cone `elc_wall_port` already hides the Sun from the port side at
+positive beta; at beta -75 the Sun stays within 15 deg of +y, so a 20 deg cone toward
+starboard removes the direct Sun there and little else. A new
 place is a new file in the folder.
 
 `cases`, `bars` and `heatflow` say what to solve and what to draw in this environment (5.7,
@@ -1055,7 +1143,7 @@ runs/<graph>/<environment>/resolved/<pose>.view_factors.csv
   ],
   "conductors": [
     {"id": "backstop_port", "a": "backstop", "b": "kick_port_rest", "g_w_per_k": 0.739483, "parts_w_per_k": [1.2, 5.01, 3.13125]},
-    {"id": "mount", "a": "plate", "b": "facility", "g_w_per_k": 0.05}
+    {"id": "mount", "a": "plate", "b": "facility", "g_w_per_k": 0.1}
   ],
   "surfaces": [
     {"id": "port_outer", "node": "kick_port_rest", "shape": "rect", "normal": [0, -1, 0], "center_m": [0.0, -0.075, 0.075],
@@ -1063,8 +1151,7 @@ runs/<graph>/<environment>/resolved/<pose>.view_factors.csv
      "sees": {"space": 0.75, "pc_plate": 0.24, "facility_underside": 0.01}, "space_fraction": 0.75, "earth_view": 0.294}
   ],
     "sky": [
-    {"id": "elc_deck_upper", "node": "station", "share_of_sphere": 0.222},
-    {"id": "starboard", "node": "station", "share_of_sphere": 0.125}
+    {"id": "elc_deck_upper", "node": "station", "share_of_sphere": 0.222}
   ],
   "radiation": [
     {"id": "rad:kick_stbd:space", "a": "kick_stbd", "b": "space",
@@ -1373,8 +1460,8 @@ Your review, in order: the text diff; `thermal.py diff parent child`; `view.html
 - Specular reflection; more than two wavelength bands.
 - Random orientations; multi-window duty patterns.
 - Steady states with the loads frozen at one orbit position.
-- A thermal model of the carrier and the facility: they are boundary temperatures in the
-  example. The schema allows a floating carrier (a `diffusion` node and a conductor) once
-  Aegis supplies the numbers.
+- A thermal model of the carrier and the facility: the PC is a boundary temperature in
+  the example, and Aegis cannot share the station thermal model. The schema allows a
+  floating carrier (a `diffusion` node and a conductor) if the numbers become known.
 - A web server; any JavaScript library; time-stamped run folders.
 - Changes to the solver.

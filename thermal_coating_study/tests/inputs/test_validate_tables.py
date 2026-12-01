@@ -39,10 +39,8 @@ def test_p1_tables(example: dict[str, Any], run: Run) -> None:
     before = run(example).provenance
     assert before.counts["ASSUMED"] == len(before.assumed_open)
     assert {row.obj for row in before.waits_for_aegis} == {
-        "on_facility.json:mount",
-        "on_facility.json:finishes.pc_plate",
-        "on_facility.json:nodes[facility]",
         "on_facility.json:nodes[neighbours]",
+        "on_facility.json:nodes[neighbours].surfaces[facility_underside]",
     }
     example["envs"]["transfer"]["mount"]["note"] = "Waits for Aegis (question 18)"
     after = run(example).provenance

@@ -29,17 +29,20 @@ from tcs.types import Severity
 ROOT = Path(__file__).resolve().parents[2]
 TOL = 0.01
 REFERENCE = {
-    "port_outer": {"pc_plate": 0.2395, "facility_underside": 0.0136, "space": 0.7469},
+    "port_outer": {
+        "pc_plate": 0.2401, "facility_underside": 0.0625, "elc_wall_port": 0.3749,
+        "elc_deck_upper": 0.1941, "space": 0.1284, "station": 0.5690,
+    },
     "stbd_outer": {
-        "pc_plate": 0.2379, "facility_underside": 0.0233, "starboard": 0.3761,
-        "elc_deck_upper": 0.2341, "space": 0.1286, "station": 0.6102,
+        "pc_plate": 0.2398, "facility_underside": 0.0071, "starboard_far": 0.2044,
+        "space": 0.5488,
     },
     "backstop_outer": {
-        "space": 0.5657, "facility_underside": 0.1682, "elc_deck_upper": 0.1057,
-        "starboard": 0.0976, "pc_plate": 0.0628,
+        "space": 0.4891, "facility_underside": 0.2191, "elc_wall_port": 0.0980,
+        "elc_deck_upper": 0.0714, "starboard_far": 0.0592, "pc_plate": 0.0631,
     },
     "plate_floor": {
-        "asm_back": 0.2785, "stbd_inner": 0.153, "port_inner": 0.151, "space": 0.144,
+        "asm_back": 0.2785, "stbd_inner": 0.153, "port_inner": 0.151, "space": 0.1335,
         "backstop_inner": 0.1185,
     },
 }  # fmt: skip
@@ -77,7 +80,12 @@ def _built(env_name: str, pose: str, rays: int, dirs: int) -> BuildResult:
 
 
 def test_reference_view_factors() -> None:
-    """On-facility, operating: what four faces see, against the independent reference."""
+    """On-facility, operating: what four faces see, against the reference values.
+
+    The outer-face rows are the full-accuracy trace of the Site 3 geometry. Closed forms
+    check them: the lower half of the 60 deg port cap is 0.375 of the port face view and
+    the starboard patch is 0.204 of the starboard face view.
+    """
     data = json.loads(resolved_json(_built("on_facility", "operating", 40000, 1000).resolved))
     surfaces = {s["id"]: s for s in data["surfaces"]}
     worst = 0.0
@@ -105,7 +113,7 @@ def test_bookkeeping_and_no_findings() -> None:
 
 
 def test_reference_loads_shading_and_lives() -> None:
-    """Incident never exceeds clear; eol absorbs at least bol; port face sunlit at beta 75."""
+    """Incident never exceeds clear; eol absorbs at least bol; port face shaded at beta 75."""
     loads = _built("on_facility", "operating", 40000, 1000).resolved.reference_loads
     for row in loads:
         for got, clear in zip(
@@ -115,7 +123,8 @@ def test_reference_loads_shading_and_lives() -> None:
         ):
             assert got <= clear * (1.0 + 1e-9) + 1e-12
     port75 = next(r for r in loads if r.surface == "port_outer" and r.beta_deg == 75)
-    assert port75.incident.solar > 1.0
+    assert port75.incident_clear.solar > 1.0
+    assert port75.incident.solar == 0.0
     assert port75.absorbed["eol"]["az93"] > port75.absorbed["bol"]["az93"]
     assert len(loads) == 2 * 40
 

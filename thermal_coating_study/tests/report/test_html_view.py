@@ -293,7 +293,7 @@ def test_full_page_with_inputs(tmp_path: Path) -> None:
     envs = meta["environments"]
     assert isinstance(envs, dict) and set(envs) == {"on_facility", "transfer", "worksite"}
     sky = envs["on_facility"]["sky"]  # type: ignore[call-overload,index]
-    assert [r["shape"] for r in sky] == ["patch", "cap"]
+    assert [r["shape"] for r in sky] == ["patch", "cap", "patch"]
     scene = data["scenes"][0]  # type: ignore[index]
     coatings = [c["id"] for c in data["coatings"]]  # type: ignore[union-attr]
     assert list(scene["pairs"]) == coatings  # type: ignore[call-overload,index]

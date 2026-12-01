@@ -24,7 +24,7 @@
      ]}
   ],
   "sky": [
-    {"id": "starboard", "node": "station", "shape": "cap", "toward": "+y", "half_angle_deg": 60.0, "tag": "ASSUMED", "note": "copied from on_facility.json; replace with what the station fills at the worksite"},
+    {"id": "starboard", "node": "station", "shape": "cap", "toward": "+y", "half_angle_deg": 60.0, "tag": "ASSUMED", "note": "the 60 deg cone that on_facility.json held before it was mirrored for ELC-3 Site 3; with the 24 orientations and both signs of beta the side does not change the extremes. Replace with what the station fills at the worksite"},
     {"id": "truss_side", "node": "station", "shape": "cap", "toward": "-z", "half_angle_deg": 45.0, "tag": "ASSUMED", "note": "truss and carrier toward zenith of the site"}
   ],
   "reference_loads": {"attitude": 0, "flux": "cold", "beta_deg": [0, 75]},

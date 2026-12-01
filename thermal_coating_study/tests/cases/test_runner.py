@@ -14,7 +14,7 @@ def test_solve_and_write_the_chain(chain_setup: EnvSetup, tmp_path: Path) -> Non
     """Every case solves; picks, chart points, transient start and files."""
     options = RunOptions((Life.BOL,), None, False, tmp_path)
     er = make_env_run(chain_setup, options)
-    with Executor(1) as executor:
+    with Executor(1, (chain_setup,)) as executor:
         solve_all([er], options, executor)
     orb = er.cases[("bol", "orb")]
     assert orb.chart_points == ["beta+0"]

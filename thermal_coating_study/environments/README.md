@@ -64,3 +64,10 @@ sunlight. Where regions overlap, the one listed first owns the directions.
 A transient takes one point: one `at`, and at most one value of `beta_deg`, `duty`
 and `orientations`. A case says nothing about the coating life; that is chosen when a
 run is started.
+
+A `where` (in `at`, `time_charts` or `heatflow`) must name a point of the grid of the case
+it refers to: a value that is not in the grid is an error (rule S4); a `where` that
+matches several points (a duty sweep, or a free environment without `orientation`)
+gives a warning and the first point in grid order is used. A `pick` on a case whose
+nodes have no limit on that side takes the highest maximum (hot) or the lowest minimum
+(cold) and says so (INFO, rule `PICK`).

@@ -15,7 +15,7 @@ def test_steady_heatflow_point(chain_setup: EnvSetup, tmp_path: Path) -> None:
     """--steady: the heat-flow point of the orbit case is its steady state."""
     options = RunOptions((Life.EOL,), ("orb",), True, tmp_path)
     er = make_env_run(chain_setup, options)
-    with Executor(1) as executor:
+    with Executor(1, (chain_setup,)) as executor:
         solve_all([er], options, executor)
     ((state, point),) = heatflow_points(er, "eol")
     assert state.case.id == "orb" and point.name == "beta+0"

@@ -14,7 +14,7 @@ from tcs.cases.points import (
     static_points,
     transient_point,
 )
-from tcs.inputs.env_schema import Environment, PointWhere
+from tcs.inputs.env_schema import Case, Environment, PointWhere
 from tcs.inputs.load import load_environment, load_study
 from tcs.inputs.study_schema import Study
 
@@ -36,7 +36,7 @@ def _env(name: str) -> Environment:
     return value
 
 
-def _case(env: Environment, case_id: str):  # type: ignore[no-untyped-def]
+def _case(env: Environment, case_id: str) -> Case:
     """A case by id."""
     return next(c for c in env.cases if c.id == case_id)
 

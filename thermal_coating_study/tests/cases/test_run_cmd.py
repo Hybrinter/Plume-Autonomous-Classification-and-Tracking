@@ -1,6 +1,7 @@
 """End-to-end tests of the run command (tcs.cases.run_cmd) on the chain bench."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,9 @@ def test_steady_only_and_partial(chain: tuple[Path, Path, Path], tmp_path: Path)
 
 
 def test_errors_stop_before_solving(
-    bench_writer: Any, chain_dicts: tuple[dict[str, Any], ...], tmp_path: Path
+    bench_writer: Callable[..., tuple[Path, Path, Path]],
+    chain_dicts: tuple[dict[str, Any], ...],
+    tmp_path: Path,
 ) -> None:
     """A where naming no point (S4) stops the run; bad options exit 2."""
     graph, env, study = chain_dicts

@@ -7,7 +7,8 @@ Benches:
       b has one surface with absorptance and emittance 0: conduction only.
     - ``plate``: one payload node with one 0.1 m x 0.1 m plate facing -y (the Sun at beta
       +90 in XVV_POS), the swept coating, no conductor; flux set ``hot`` with no albedo
-      and 1e-9 W/m2 Earth infrared (rule S5 wants it above 0). Equilibrium ``(a S / (e sigma) + T_space^4)^(1/4)``.
+      and 1e-9 W/m2 Earth infrared (rule S5 wants it above 0). Equilibrium
+      ``(a S / (e sigma) + T_space^4)^(1/4)``.
 """
 
 import copy

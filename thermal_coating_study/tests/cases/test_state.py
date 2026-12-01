@@ -1,5 +1,6 @@
 """Tests of tcs.cases.state: state files and rule I1."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +14,7 @@ from tcs.cases.state import (
     state_path,
     write_state,
 )
-from tcs.inputs.env_schema import Start, StartKind
+from tcs.inputs.env_schema import Case, Environment, Start, StartKind
 from tcs.types import Severity
 
 
@@ -35,10 +36,8 @@ def test_round_trip_and_layout(tmp_path: Path) -> None:
     assert text == state_json(state) and text.index('"schema"') < text.index('"temps_c"')
 
 
-def _setup_case(setup: EnvSetup, start: Start):  # type: ignore[no-untyped-def]
+def _setup_case(setup: EnvSetup, start: Start) -> tuple[Environment, Case]:
     """The transient of the chain with another start."""
-    from dataclasses import replace
-
     case = replace(setup.env.cases[2], start=start)
     return replace(setup.env, cases=(*setup.env.cases[:2], case)), case
 

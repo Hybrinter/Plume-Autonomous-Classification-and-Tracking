@@ -7,9 +7,12 @@ environments and lives, so the pool always has the most work at once. For each c
 
 1. Points per life: the grid, or the ``at`` points (picks and ``where`` resolved on the
    target's rows of the same environment and life, R3), or the single transient point.
-2. Tasks: per point (union over the lives, so the incident loads of a point are computed
-   once) per life and coating, one ``Problem`` from the environment's ``Assembler``.
-   Steady points go in one batch per point; orbits and transients one task per batch.
+2. Tasks: per point (union over the lives) per life and coating, one ``SolveTask`` (the
+   worker assembles and solves it, ``work``). Steady points go in one batch per point
+   (so a worker computes the point's incident loads once); orbits and transients one
+   task per batch. Consecutive steady points of one pose and orientation share a batch
+   (up to ``STEADY_BATCH`` tasks), so a worker builds the load view of a free-environment
+   orientation once instead of every worker building every orientation.
 3. After the pool: ``PointSolution`` per point and coating, the case rows, the time-chart
    points (``time_charts``: picks on the case's own rows), the E findings.
 
@@ -29,6 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..env import orbit_period_s
 from ..inputs.env_schema import Case, CaseKind, PointRef, PointSel, StartKind
 from ..inputs.study_schema import Coating
 from ..report.tables import CaseRow
@@ -46,11 +50,11 @@ from .points import (
     transient_point,
 )
 from .results import PointSolution, RowContext, case_rows, final_temps, pick_point
-from .schedule import ModePlan
 from .state import StateFile, check_state_start, start_vector, uniform_start
 from .work import Executor, Outcome, SolveKind, SolveTask
 
 PICK_RULE = "PICK"
+STEADY_BATCH: int = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,13 +230,15 @@ class _Pending:
     """Tasks of one level and where their outcomes go."""
 
     batches: list[list[SolveTask]] = field(default_factory=list)
-    keys: dict[int, tuple[EnvRun, str, str, CasePoint, Coating, ModePlan, float]] = field(
-        default_factory=dict
-    )
+    keys: dict[int, tuple[EnvRun, str, str, CasePoint, Coating]] = field(default_factory=dict)
 
 
-def _prepare(er: EnvRun, case: Case, options: RunOptions, pending: _Pending) -> None:
-    """Points and tasks of one case in every life. Outputs: None (fills ``pending``)."""
+def _prepare(er: EnvRun, index: int, case: Case, options: RunOptions, pending: _Pending) -> None:
+    """Points and tasks of one case in every life.
+
+    Inputs: er; index (int): position of the environment in the executor's setups; case;
+        options; pending (filled). Outputs: None.
+    """
     study = er.setup.study
     kind = _kind(case, options.steady_only)
     union: dict[str, tuple[CasePoint, list[tuple[Life, CasePoint]]]] = {}
@@ -247,7 +253,8 @@ def _prepare(er: EnvRun, case: Case, options: RunOptions, pending: _Pending) -> 
         for point in points:
             union.setdefault(point.name, (point, []))[1].append((life, point))
     t_end = 0.0
-    for _, per_life in union.values():
+    frame: tuple[str, int | None] | None = None
+    for first, per_life in union.values():
         batch: list[SolveTask] = []
         for life, point in per_life:
             word = life_word(life)
@@ -255,20 +262,28 @@ def _prepare(er: EnvRun, case: Case, options: RunOptions, pending: _Pending) -> 
                 ok, start = (True, None)
                 if kind is SolveKind.TRANSIENT:
                     ok, start = _start(er, case, word, coating, er.cases[(word, case.id)])
-                    t_end = _duration(case, er.asm.sample_times(point.cond)[1])
+                    t_end = _duration(case, orbit_period_s(study.orbit.altitude_m))
                 if not ok:
                     msg = f"{word}, {coating.id}: the start state is not available; solve 'at'."
                     obj = f"{er.setup.env.source}:cases[{case.id}].start"
                     er.findings.append(Finding("I1", Severity.ERROR, obj, msg))
                     continue
-                problem = er.asm.problem(point.cond, coating, life, kind is not SolveKind.STEADY)
                 tag = len(pending.keys)
-                plan, e3 = problem.plan, problem.e3_error
-                pending.keys[tag] = (er, word, case.id, point, coating, plan, e3)
-                batch.append(SolveTask(tag, kind, problem, study.numerics, start, t_end))
+                pending.keys[tag] = (er, word, case.id, point, coating)
+                task = SolveTask(
+                    tag, kind, index, point.cond, coating, life, study.numerics, start, t_end
+                )
+                batch.append(task)
                 er.solves[kind.value] = er.solves.get(kind.value, 0) + 1
         if kind is SolveKind.STEADY:
-            pending.batches.append(batch)
+            key = (first.cond.pose, first.cond.orientation)
+            last = pending.batches[-1] if pending.batches else []
+            same = frame == key and len(last) + len(batch) <= STEADY_BATCH
+            if same and last and last[0].kind is SolveKind.STEADY:
+                last += batch
+            else:
+                pending.batches.append(batch)
+            frame = key
         else:
             pending.batches += [[task] for task in batch]
 
@@ -284,10 +299,11 @@ def _duration(case: Case, period_s: float) -> float:
 
 def _attach(pending: _Pending, outcomes: dict[int, Outcome]) -> None:
     """Store every outcome as a PointSolution. Outputs: None."""
-    for tag, (er, word, case_id, point, coating, plan, e3) in pending.keys.items():
+    for tag, (er, word, case_id, point, coating) in pending.keys.items():
         out = outcomes[tag]
+        plan = out.plan if out.plan is not None else er.asm.plan(point.cond)
         er.cases[(word, case_id)].sols[(point.name, coating.id)] = PointSolution(
-            point, coating.id, out.branches, out.series, out.error, plan, e3,
+            point, coating.id, out.branches, out.series, out.error, plan, out.e3,
             er.setup.study.orbit.altitude_m,
         )  # fmt: skip
 
@@ -328,16 +344,17 @@ def env_levels(er: EnvRun) -> list[list[Case]]:
 def solve_all(envs: Sequence[EnvRun], options: RunOptions, executor: Executor) -> None:
     """Solve every selected case of every environment and life (see module notes).
 
-    Inputs: envs (Sequence[EnvRun]); options; executor. Outputs: None (fills the EnvRuns).
+    Inputs: envs (Sequence[EnvRun]); options; executor: built with the setups of ``envs``
+        in this order. Outputs: None (fills the EnvRuns).
     """
     levels = [env_levels(er) for er in envs]
     depth = max((len(lv) for lv in levels), default=0)
     for k in range(depth):
         pending = _Pending()
         work: list[tuple[EnvRun, Case]] = []
-        for er, lv in zip(envs, levels, strict=True):
+        for index, (er, lv) in enumerate(zip(envs, levels, strict=True)):
             for case in lv[k] if k < len(lv) else []:
-                _prepare(er, case, options, pending)
+                _prepare(er, index, case, options, pending)
                 work.append((er, case))
         _attach(pending, executor.run(pending.batches))
         for er, case in work:

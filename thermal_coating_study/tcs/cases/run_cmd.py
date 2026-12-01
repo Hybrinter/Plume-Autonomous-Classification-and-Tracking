@@ -40,14 +40,12 @@ Satisfies: spec 5.12, 5.13 ``run``, notes R1, R2, R16, R17, R19, R26, R30, R32.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from pathlib import Path
 
 from ..cli import (
@@ -66,7 +64,6 @@ from ..inputs.validate import has_error
 from ..report.plot import RunInputs
 from ..report.tables import (
     SummaryRow,
-    case_kind_word,
     life_dir,
     read_summary,
     summary_path,
@@ -81,6 +78,7 @@ from .checks import point_reference_findings
 from .folders import SwapError, clean_leftovers, swap_in, target_name, temp_path
 from .outputs import write_life
 from .points import quick_env
+from .run_record import RUN_SCHEMA, case_entries, merge_run_json, stamp, tool_sha256
 from .runner import EnvRun, RunOptions, life_word, make_env_run, solve_all
 from .work import DrawJob, Executor
 
@@ -88,7 +86,6 @@ QUICK_RAYS: int = 20000
 QUICK_DIRECTIONS: int = 500
 QUICK_TOL: float = 0.03
 FULL_TOL: float = 0.01
-RUN_SCHEMA = "tcs-run/1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,21 +124,6 @@ def parse_lives(text: str | None) -> tuple[Life, ...]:
     return tuple(sorted(out, key=lambda life: life.value))
 
 
-def _tool_sha256() -> str:
-    """SHA-256 over the ``tcs`` sources (sorted paths, ``\\r\\n`` read as ``\\n``)."""
-    digest = hashlib.sha256()
-    tcs = TOOL_ROOT / "tcs"
-    for path in sorted(tcs.rglob("*.py")):
-        digest.update(path.relative_to(tcs).as_posix().encode("ascii"))
-        digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
-    return digest.hexdigest()
-
-
-def _stamp() -> str:
-    """Current UTC time, ISO 8601 to the second. Outputs: str."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _copy_inputs(tmp: Path, graph_path: Path, study_path: Path, env_files: Sequence[Path]) -> None:
     """Exact copies of the files that were run under ``input/`` (R32). Outputs: None."""
     folder = tmp / "input"
@@ -150,38 +132,6 @@ def _copy_inputs(tmp: Path, graph_path: Path, study_path: Path, env_files: Seque
     shutil.copyfile(study_path, folder / "study.json")
     for path in env_files:
         shutil.copyfile(path, folder / "environments" / path.name)
-
-
-def _case_entries(er: EnvRun, lives: Sequence[Life]) -> list[dict[str, object]]:
-    """``cases`` entries of ``run.json`` for one environment. Outputs: list[dict]."""
-    out: list[dict[str, object]] = []
-    for life in lives:
-        word = life_word(life)
-        for case in er.setup.env.cases:
-            state = er.cases.get((word, case.id))
-            if state is None:
-                continue
-            failed, not_conv, worst = [], [], 0.0
-            for (point, coating), sol in state.sols.items():
-                if sol.error is not None or not sol.branches:
-                    failed.append(f"{point}/{coating}")
-                    continue
-                series = sol.series
-                if any(not b.converged for b in sol.branches) or (
-                    series is not None and series.cycle_error_k is not None and not series.converged
-                ):
-                    not_conv.append(f"{point}/{coating}")
-                values = [b.imbalance for b in sol.branches]
-                if series is not None:
-                    values.append(series.imbalance)
-                worst = max(worst, *values)
-            out.append({
-                "environment": er.setup.env.name, "life": word, "case": case.id,
-                "kind": case_kind_word(case.kind), "points": len(state.points),
-                "solved": len(state.sols) - len(failed), "failed": failed,
-                "not_converged": not_conv, "worst_energy_imbalance": worst,
-            })  # fmt: skip
-    return out
 
 
 @dataclass(slots=True)
@@ -230,16 +180,16 @@ def _run_json(run: _Run, findings: Sequence[Finding], workers: int) -> dict[str,
             }
             for er in run.envs
         },
-        "tool_sha256": _tool_sha256(),
+        "tool_sha256": tool_sha256(),
         "quick": bool(run.args.quick), "steady": bool(run.args.steady),
         "only": list(run.only) if run.only is not None else None,
         "lives": [life_word(life) for life in run.lives], "workers": workers,
-        "started": run.started, "finished": _stamp(),
+        "started": run.started, "finished": stamp(),
         "seconds": round(time.perf_counter() - run.start, 1),
         "geometry": {"traced": run.cr.state.traced, "from_cache": run.cr.state.from_cache},
         "solves": solves,
         "findings": {s.value: n for s, n in counts.items()},
-        "cases": [entry for er in run.envs for entry in _case_entries(er, run.lives)],
+        "cases": [entry for er in run.envs for entry in case_entries(er, run.lives)],
     }  # fmt: skip
 
 
@@ -261,26 +211,6 @@ def _merge_summary(run: _Run, rows: list[SummaryRow]) -> list[SummaryRow]:
         old = []
     merged = old + rows
     return sorted(merged, key=lambda r: (r.environment, r.life))
-
-
-def _merge_run_json(run: _Run, data: dict[str, object]) -> dict[str, object]:
-    """``run.json`` of a partial run: keep the other environments' entries."""
-    path = run.target / "run.json"
-    if not _partial(run) or not path.is_file():
-        return data
-    try:
-        old = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return data
-    if not isinstance(old, dict):
-        return data
-    envs = dict(old.get("environments", {}))
-    envs.update(data["environments"])  # type: ignore[call-overload]
-    new_cases = data["cases"]
-    assert isinstance(new_cases, list)
-    done = {(c["environment"], c["life"]) for c in new_cases}
-    kept = [c for c in old.get("cases", []) if (c.get("environment"), c.get("life")) not in done]
-    return {**data, "environments": envs, "cases": kept + new_cases}
 
 
 def _pairs(run: _Run) -> list[tuple[Path, Path]]:
@@ -386,7 +316,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     target = out_root / name
     run = _Run(
         args, graph_path, Path(args.study) if args.study else TOOL_ROOT / "study.json",
-        env_paths(args.env, TOOL_ROOT), lives, only, target, temp_path(target), _stamp(), start,
+        env_paths(args.env, TOOL_ROOT), lives, only, target, temp_path(target), stamp(), start,
     )  # fmt: skip
     try:
         stop = _setup(run)
@@ -405,7 +335,7 @@ def _solve_and_write(run: _Run) -> int:
     workers = args.workers if args.workers is not None else (os.cpu_count() or 1)
     options = RunOptions(run.lives, run.only, bool(args.steady), TOOL_ROOT)
     t0 = time.perf_counter()
-    with Executor(workers) as executor:
+    with Executor(workers, tuple(er.setup for er in run.envs)) as executor:
         solve_all(run.envs, options, executor)
         t_solve = time.perf_counter() - t0
         graph, study = cr.inputs.graph, cr.inputs.study
@@ -434,7 +364,8 @@ def _solve_and_write(run: _Run) -> int:
     findings = cr.state.findings
     title = graph.name
     write_check_report(cr, run.tmp, title, findings)
-    data = _merge_run_json(run, _run_json(run, findings, workers))
+    old = run.target / "run.json"
+    data = merge_run_json(old, _run_json(run, findings, workers), _partial(run))
     write_text(run.tmp / "run.json", json.dumps(data, indent=2, ensure_ascii=True) + "\n")
     try:
         lines = swap_in(_pairs(run))

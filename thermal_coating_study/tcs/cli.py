@@ -34,6 +34,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 from .geometry.cache import (
     GeometryResult,
@@ -47,9 +48,11 @@ from .geometry.place import PlacedGeometry, place
 from .inputs.env_schema import Environment
 from .inputs.fmt import format_file
 from .inputs.graph_schema import Graph
-from .inputs.load import load_inputs, read_inputs_sections
+from .inputs.load import Inputs, load_inputs, read_inputs_sections
 from .inputs.study_schema import Study
 from .inputs.validate import ValidationReport, has_error, validate_all
+from .report.html_view import write_view_html_full
+from .report.plot import draw_run
 from .report.validation_md import count_by_severity, render_validation_md, unique_findings
 from .resolve.build import BuildResult, build_resolved, poses_used
 from .resolve.resolved import resolved_json, view_factors_csv
@@ -138,10 +141,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+@runtime_checkable
+class InputsHook(Protocol):
+    """Changes loaded inputs after validation (``run --quick`` uses it)."""
+
+    def apply(self, inputs: Inputs) -> Inputs:
+        """Return the changed inputs. Inputs: inputs (Inputs). Outputs: Inputs."""
+        ...
+
+
 @dataclass(slots=True)
 class CheckState:
     """What ``check`` collected. Fields: findings; outputs (written files); traced,
-    from_cache (counts of geometries); memo (geometry results by cache key).
+    from_cache (counts of geometries); memo (geometry results by cache key); geometry
+    (placed geometry and trace by environment name and pose, for ``run``).
     """
 
     findings: list[Finding] = field(default_factory=list)
@@ -149,6 +162,9 @@ class CheckState:
     traced: int = 0
     from_cache: int = 0
     memo: dict[str, GeometryResult] = field(default_factory=dict)
+    geometry: dict[str, dict[str, tuple[PlacedGeometry, GeometryResult]]] = field(
+        default_factory=dict
+    )
 
 
 def _geometry(
@@ -176,14 +192,19 @@ def _geometry(
 
 
 def write_view_html(
-    run_dir: Path, results: Sequence[tuple[str, BuildResult]], report: ValidationReport
-) -> None:
-    """Write ``runs/<graph>/view.html``. Not implemented yet: the viewer step fills it.
+    run_dir: Path,
+    results: Sequence[tuple[str, BuildResult]],
+    report: ValidationReport,
+    inputs: Inputs,
+    findings: Sequence[Finding],
+) -> Path:
+    """Write ``runs/<graph>/view.html`` (the full page of ``report.html_view``).
 
     Inputs: run_dir (Path); results (Sequence[(environment name, BuildResult)]); report
-    (ValidationReport). Outputs: None.
+    (ValidationReport); inputs (Inputs): the loaded files; findings (Sequence[Finding]):
+    every finding of the command (G5 to G7 and K5 included). Outputs: Path of the page.
     """
-    return None
+    return write_view_html_full(run_dir, results, report, inputs, findings)
 
 
 def _check_env(
@@ -193,19 +214,22 @@ def _check_env(
     hashes: tuple[str, str],
     paths: tuple[Path, Path, bool],
     state: CheckState,
+    tol: float = CHECK_TOL,
 ) -> list[tuple[str, BuildResult]]:
     """Trace, check and resolve one environment; write its resolved files.
 
     Inputs: graph; env; study; hashes (graph, environment SHA-256); paths (run folder,
-    cache folder, use cache); state. Outputs: list of (environment name, BuildResult).
+    cache folder, use cache); state; tol (float): G6 / G7 threshold (R30).
+    Outputs: list of (environment name, BuildResult).
     """
     run_dir, cache_dir, use_cache = paths
     traced: list[tuple[PlacedGeometry, GeometryResult]] = []
     for pose in poses_used(graph, env):
         placed = place(graph, env, pose)
         traced.append((placed, _geometry(placed, study, cache_dir, use_cache, state)))
+    state.geometry[env.name] = {placed.pose: (placed, geo) for placed, geo in traced}
     n = study.numerics
-    state.findings += traced_checks(env, traced, n.max_back_hit, CHECK_TOL, CHECK_TOL)
+    state.findings += traced_checks(env, traced, n.max_back_hit, tol, tol)
     out: list[tuple[str, BuildResult]] = []
     folder = run_dir / env.name / "resolved"
     for placed, geo in traced:
@@ -228,6 +252,78 @@ def _show(path: Path) -> str:
         return str(path)
 
 
+@dataclass(slots=True)
+class CheckRun:
+    """Everything ``check`` produced; ``run`` continues from it.
+
+    Fields: inputs (Inputs); report (ValidationReport); state (CheckState); results
+    (list of (environment name, BuildResult)); traced (bool): the geometry was traced;
+    env_files (list[Path]): the environment files in load order.
+    """
+
+    inputs: Inputs
+    report: ValidationReport
+    state: CheckState
+    results: list[tuple[str, BuildResult]]
+    traced: bool
+    env_files: list[Path]
+
+
+def check_inputs(
+    graph_path: Path, env_files: list[Path], study_path: Path, adjust: InputsHook | None
+) -> CheckRun:
+    """Load, validate and run the static geometry rules (no file is written).
+
+    Inputs: graph_path; env_files; study_path; adjust (InputsHook | None): changes the
+    loaded inputs after validation (``run --quick``). Outputs: CheckRun.
+    """
+    inputs = load_inputs(graph_path, env_files, study_path)
+    report = validate_all(inputs, read_inputs_sections())
+    if adjust is not None:
+        inputs = adjust.apply(inputs)
+    state = CheckState(findings=list(report.findings))
+    if inputs.graph is not None and inputs.study is not None:
+        for env in inputs.environments:
+            state.findings += static_checks(inputs.graph, env, poses_used(inputs.graph, env))
+    return CheckRun(inputs, report, state, [], False, env_files)
+
+
+def check_geometry(
+    cr: CheckRun, graph_path: Path, run_dir: Path, cache: tuple[Path, bool], tol: float
+) -> None:
+    """Trace, check and resolve every environment unless an ERROR was found.
+
+    Inputs: cr (filled in place); graph_path; run_dir (resolved files go under it);
+    cache (folder, use it); tol (G6 / G7 threshold). Outputs: None.
+    """
+    graph, study = cr.inputs.graph, cr.inputs.study
+    if graph is None or study is None or has_error(cr.state.findings):
+        return
+    cr.traced = True
+    by_name = {p.name: p for p in cr.env_files}
+    for env in cr.inputs.environments:
+        hashes = (file_sha256(graph_path), file_sha256(by_name[env.source]))
+        paths = (run_dir, cache[0], cache[1])
+        cr.results += _check_env(graph, env, study, hashes, paths, cr.state, tol)
+
+
+def write_check_report(cr: CheckRun, run_dir: Path, title: str, findings: list[Finding]) -> Path:
+    """Write ``validation.md`` and the viewer into a run folder.
+
+    Inputs: cr; run_dir; title (graph name); findings (all findings to report).
+    Outputs: Path of ``validation.md``.
+    """
+    names = [env.name for env in cr.inputs.environments]
+    report = cr.report
+    text = render_validation_md(
+        title, report.fixed_finishes, report.coatings, findings, report.provenance, names
+    )
+    path = run_dir / "validation.md"
+    write_text(path, text)
+    write_view_html(run_dir, cr.results, report, cr.inputs, findings)
+    return path
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """The ``check`` command. Inputs: args (parsed). Outputs: int, exit code."""
     start = time.perf_counter()
@@ -235,32 +331,14 @@ def cmd_check(args: argparse.Namespace) -> int:
     study_path = Path(args.study) if args.study else TOOL_ROOT / "study.json"
     out_root = Path(args.out) if args.out else TOOL_ROOT / "runs"
     cache_dir = TOOL_ROOT / ".cache"
-    inputs = load_inputs(graph_path, env_paths(args.env, TOOL_ROOT), study_path)
-    report = validate_all(inputs, read_inputs_sections())
-    state = CheckState(findings=list(report.findings))
-    graph, study = inputs.graph, inputs.study
-    run_dir = out_root / (graph.name if graph is not None else graph_path.stem)
-    results: list[tuple[str, BuildResult]] = []
-    traced = False
-    if graph is not None and study is not None:
-        for env in inputs.environments:
-            state.findings += static_checks(graph, env, poses_used(graph, env))
-        if not has_error(state.findings):
-            traced = True
-            by_name = {p.name: p for p in env_paths(args.env, TOOL_ROOT)}
-            for env in inputs.environments:
-                hashes = (file_sha256(graph_path), file_sha256(by_name[env.source]))
-                paths = (run_dir, cache_dir, not args.no_cache)
-                results += _check_env(graph, env, study, hashes, paths, state)
-    names = [env.name for env in inputs.environments]
+    cr = check_inputs(graph_path, env_paths(args.env, TOOL_ROOT), study_path, None)
+    graph = cr.inputs.graph
     title = graph.name if graph is not None else graph_path.stem
-    text = render_validation_md(
-        title, report.fixed_finishes, report.coatings, state.findings, report.provenance, names
-    )
-    write_text(run_dir / "validation.md", text)
-    state.outputs.insert(0, run_dir / "validation.md")
-    write_view_html(run_dir, results, report)
-    _summary(title, state, traced, args.no_cache, time.perf_counter() - start)
+    run_dir = out_root / title
+    check_geometry(cr, graph_path, run_dir, (cache_dir, not args.no_cache), CHECK_TOL)
+    state = cr.state
+    state.outputs.insert(0, write_check_report(cr, run_dir, title, state.findings))
+    _summary(title, state, cr.traced, args.no_cache, time.perf_counter() - start)
     return 1 if has_error(state.findings) else 0
 
 
@@ -281,6 +359,22 @@ def _summary(title: str, state: CheckState, traced: bool, no_cache: bool, second
     for path in state.outputs:
         print(f"  wrote {_show(path)}")
     print(f"  {seconds:.1f} s")
+
+
+def cmd_plot(args: argparse.Namespace) -> int:
+    """The ``plot`` command: redraw the charts of a run folder from its tables.
+
+    Inputs: args (parsed). Outputs: int, exit code (1 when the folder cannot be read).
+    """
+    start = time.perf_counter()
+    run_dir = Path(args.run_dir)
+    try:
+        written = draw_run(run_dir, args.all_nodes)
+    except (OSError, ValueError) as exc:
+        print(f"plot {run_dir}: {exc}")
+        return 1
+    print(f"plot {run_dir}: {len(written)} charts, {time.perf_counter() - start:.1f} s")
+    return 0
 
 
 def cmd_fmt(args: argparse.Namespace) -> int:
@@ -307,13 +401,21 @@ def cmd_fmt(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point. Inputs: argv (Sequence[str] | None): arguments without the program
     name; None reads ``sys.argv``. Outputs: int, exit code.
+    Notes: the ``run`` and ``plot`` modules are imported when used; they import this
+    module for the ``check`` steps.
     """
     args = build_parser().parse_args(argv)
     if args.command == "check":
         return cmd_check(args)
     elif args.command == "fmt":
         return cmd_fmt(args)
-    elif args.command in ("run", "plot", "heatflow", "diff"):
+    elif args.command == "run":
+        from .cases.run_cmd import cmd_run
+
+        return cmd_run(args)
+    elif args.command == "plot":
+        return cmd_plot(args)
+    elif args.command in ("heatflow", "diff"):
         print(f"{args.command}: not implemented yet")
         return 2
     print(f"unknown command {args.command}")

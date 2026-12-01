@@ -1,14 +1,14 @@
 # Thermal simulation redesign: specification for review
 
-Status: draft for review. No code is changed by this document.
+Status: draft for review, revision 2 (review comments of 2026-12-01 worked in). No code is
+changed by this document.
 Date: 2026-12-01.
 Scope: the folder `thermal_coating_study/` (the tool `thermal.py`, package `tcs/`).
 Companion: `geometry_trace_speedup_spec.md` (the speed of the geometry trace; a separate
 change).
 
 This document says what the owner wants to change and what the tool does today. A plan
-of work comes after the review. Section 11 lists the points where the reviewer's
-judgement is asked.
+of work comes after the review. Section 12 lists the points that are still open.
 
 ## 1. Summary
 
@@ -28,64 +28,109 @@ The changes:
 3. No coating axis. Silver Teflon 10 mil becomes an ordinary finish with a beginning-of-
    life and an end-of-life absorptance (section 4.3).
 4. Six flux sets for the mission window January 2028 to July 2028 (section 4.2).
-5. A solver configuration file in place of constants in the code (section 4.4).
-6. The options `--quick`, `--steady`, `--only` and `--life` are removed (section 6).
+5. Configuration files for every numerical setting in place of constants in the code
+   (section 4.4).
+6. The options `--quick`, `--steady`, `--only`, `--life` and `--coating` are removed
+   (section 7).
 
 ## 2. Terms
 
 | Term | Meaning |
 |---|---|
-| Bound case | A steady state with constant loads that cannot last in orbit: permanent Sun (hot) or permanent eclipse (cold). A check of the analysis, not a design criterion. |
+| Bound case | A steady state with constant loads that are at least (hot) or at most (cold) the loads of every instant. It brackets every repeating orbit of the same configuration. A check of the analysis, not a design criterion. |
+| Envelope load | For one node, the largest absorbed environment load over every orbit sample, every beta of the search and both lives. The envelope loads of two nodes can come from different instants. |
 | Orbit-mean state | The steady state for the loads and the power averaged over one orbit. One temperature per node, no variation in time. The tool has this today. |
 | Repeating orbit | The temperature history over one orbit that repeats exactly on the next orbit. It is what any transient under the same periodic loads tends to. The tool has this today (`cyclic_sweep`). |
 | Peak | The largest and the smallest temperature of a node over one orbit. |
 | Settled | Every node's peaks of one orbit are within the settle tolerance of the peaks of the repeating orbit. |
 | Flux set | Solar flux, albedo and Earth infrared (OLR) used together. |
+| Side | `high` or `low`. A property of a flux set; it also selects the boundary temperatures. |
 | Finish | The optical properties of a surface: solar absorptance and infrared emittance. |
 | Life | `bol` (beginning of life) or `eol` (end of life, 6 months). It selects the absorptance of a finish that ages. |
+| Regime | `operating` (the case has power) or `survival` (the schedule or mode is `off`). It selects the limits of a node. |
 
 ## 3. The three-solve workflow
 
 ### 3.1 Solve 1: bound cases
 
 Purpose: a check that the analysis is sound, in the way a free-free modal check is used
-for a finite-element mesh, and a result that can be compared with other spacecraft. The
-payload never reaches these temperatures in orbit. They are not pass or fail criteria.
+for a finite-element mesh. The payload never reaches these temperatures in orbit. They
+are not pass or fail criteria.
 
 Today: not implemented. Every steady state uses orbit-mean loads. The loads at each
 orbit sample exist before they are averaged (`tcs/cases/assemble.py`, `Assembler.problem`),
 so the solver does not change.
 
+Why a bound case is a strict bracket: the network has conduction and radiation links
+only. A higher temperature of one node never lowers the heat flow into another node, so
+the network is a monotone system: higher loads on any node and higher boundary
+temperatures give temperatures that are higher or equal on every node. A steady state
+whose loads are at least the loads of every instant is therefore at least the repeating
+orbit on every node at every time. This holds while the network has no switches
+(thermostats); the owner plans none. If switches are added, the bracket must be
+re-examined.
+
 Hot bound (`bound_hot`):
 
-- Loads: direct Sun, albedo and Earth infrared frozen at one orbit position.
-- The position is found by a search. For each beta of the list `beta_search_deg` and each
-  flux sample of the orbit (1440 per orbit), the tool sums the absorbed environment load
-  over the payload nodes. It takes the position with the largest sum. It is a real
-  geometry, so the load is one that exists at one instant.
-- Flux: solved once for each of the three high flux sets (section 4.2). The search is
-  repeated for each set. The result of each set and the highest temperature per node over
-  the three are reported.
-- Finish life: `eol` (highest absorptance).
+- Envelope. For each diffusion node, payload and environment (the tray of `transfer` and
+  `worksite` included), the load is the largest absorbed environment load of that node
+  over every flux sample of the orbit, every beta of `beta_search_deg` (or the single
+  `beta_deg`), and both lives. The maximum is taken for each node on its own.
+- Both lives are needed. The solar band includes diffuse reflection between surfaces. A
+  surface with a lower absorptance reflects more sunlight onto its neighbours, so the
+  end-of-life loads are not the largest on every node.
+- Direct Sun weight at an eclipse-edge sample. The integrator weights the direct solar of
+  a sample by the sunlit part of its interval (`sunlit_fraction` in `tcs/env.py`). The
+  envelope uses weight 1 where the sample itself is sunlit (the true load of that
+  instant) and the sunlit part elsewhere. This is never below the load the integrator
+  uses, and it holds the largest load of a real instant.
+- Flux: solved once for each of the three high flux sets (section 4.2), each with its own
+  envelope. The result of each set and the highest temperature per node over the three
+  are reported.
 - Boundary temperatures: the `high` value of each boundary node.
-- Power: constant, one power mode named by the case (for example `imaging`).
-- The report gives the beta and the orbit angle that the search selected.
+- Power: constant, one power mode named by the case (the mode with the largest power,
+  for example `imaging`).
+- The report gives, for each flux set, the sum of the envelope loads and the largest
+  total load of a single instant, so the reader sees how far the envelope is from a real
+  state.
 
 Cold bound (`bound_cold`):
 
-- Loads: no direct Sun and no albedo. Earth infrared only.
+- Loads: direct solar and albedo are set to zero on every node. Earth infrared only. The
+  loads are not taken from an eclipse sample: at the edge of the eclipse the payload
+  still sees sunlit Earth (up to a solar zenith angle of about 109 deg), so an eclipse
+  sample can hold albedo.
 - In this model the Earth infrared load on a surface does not change around the orbit
   for a fixed attitude, so there is no search and no beta.
-- Flux: solved for each of the three low flux sets. Only OLR acts in eclipse, so the set
-  with the smallest OLR always gives the coldest result. The other two are solved for
-  symmetry; the cost is three Newton solves.
-- Finish life: no effect (absorptance acts only on sunlight).
+- Flux: solved for each of the three low flux sets. Only OLR acts, so the set with the
+  smallest OLR always gives the coldest result; the three results differ by OLR alone.
+- Life: no effect (absorptance acts only on sunlight).
 - Boundary temperatures: the `low` value of each boundary node.
-- Power: constant, one power mode named by the case, or `off`.
+- Power: constant, one power mode named by the case (`idle` or `off`).
 
-Limit: the hot bound is not a strict upper bound for each node. Different faces see the
-Sun at different orbit positions, and the search maximizes the total. Rule B1 (section 8)
-reports any node of a repeating orbit that lies outside the bounds.
+Rule B1 (ERROR). A node of a repeating orbit whose peak is above the hot bound or below
+the cold bound by more than `bound_tol_k` (section 4.4). It is applied when the bound
+dominates the case, so a finding is a fault of the solver or of the configuration, not a
+matter of judgement:
+
+- the same environment, pose and attitude or orientation;
+- hot: the beta of the case is one of the betas of the bound;
+- the flux set of the bound is at least (hot) or at most (cold) the flux set of the case
+  in each quantity the bound uses (solar, albedo and OLR for hot; OLR for cold). The same
+  set always qualifies;
+- the boundary temperatures of the bound are at least (hot) or at most (cold) those of
+  the case;
+- the power of the bound's mode is, on every node, at least (hot) or at most (cold) the
+  power of every mode of the case's schedule.
+
+Where a condition does not hold, the comparison is not made and an INFO finding says
+which condition failed. For a transient, B1 is applied on each side only if the start
+state is inside the bound on that side; a cooldown from 20 C can start above the hot
+bound of its environment.
+
+Scope of the check: B1 shows that the solver and the model are consistent for the assumed
+boundary temperatures (carrier, neighbours, station). It does not show that those
+assumptions are right.
 
 ### 3.2 Solve 2: repeating orbit
 
@@ -111,9 +156,6 @@ Changes:
   state, the margins to the limits, the number of orbits run. The history of the last
   orbit and the end state are written.
 
-Limit: with a thermostat-switched heater the repeating orbit can depend on the start
-state. The baseline graph has no switches.
-
 ### 3.3 Solve 3: transient
 
 Purpose: (a) the time a payload needs to reach the repeating orbit from a known state;
@@ -124,34 +166,90 @@ Today: a transient from a uniform temperature, a state file, the end of another 
 the steady state, for a set duration, exists. There is no stop rule other than the
 duration, and the full history is always written.
 
-Changes:
+Start, one of:
 
-- Start: `uniform_c`, `state_file` (from any run), or `end_of` another case of the same
-  case file.
-- Stop, one of:
-  - `duration_h` or `duration_orbits`: a set duration.
-  - `until_settled`: the case names a repeating-orbit case with the same point. After
-    each orbit the tool compares every node's peaks with the peaks of that case. The run
-    stops when all are within the settle tolerance for the configured number of
-    consecutive orbits, or at `max_orbits`.
-- Settle tolerance: 0.1 K (owner decision; a value of the solver configuration). It is
-  far above the solver tolerance (0.001 K) and below the largest geometry error
-  (0.37 K).
-- Output: for each orbit and node the largest and smallest temperature and the distance
-  from the reference peaks; the settling time per node and for the whole payload (orbits
-  and hours); the end state file. The full history is written only when the case asks
-  for it.
-- A run that does not settle before `max_orbits` gives a WARN finding with the remaining
-  distance.
+- `{"uniform_c": T}`;
+- `{"state_file": PATH, "default_c": T}`: a state file of any run. Nodes are matched by
+  name; a node that the file does not hold takes `default_c`. This is the way to chain
+  across environments;
+- `{"end_of": CASE}`: the end state of an `orbit` or `transient` case of the same file
+  and the same environment.
+
+Stop, one of:
+
+- `duration_h` or `duration_orbits`: a set duration. The time step limit is
+  `transient.dt_s`.
+- `until_settled`: `{"reference": CASE, "max_orbits": N}` (`max_orbits` defaults to
+  `transient.default_max_orbits`).
+
+Rules of `until_settled`:
+
+- The reference is an `orbit` case with exactly the same point: environment, pose,
+  attitude or orientation, beta, flux set, schedule, duty and life. Anything else is an
+  input ERROR (rule S4).
+- Time step. The run uses `orbit.dt_s`, not `transient.dt_s`, and starts at orbit noon,
+  so it integrates on the time grid of the reference and tends to the same discrete
+  repeating orbit. With the 15 s limit of a set-duration transient the repeating orbit
+  differs by up to 0.04 K (README, "Numerical accuracy"), which is a large part of the
+  tolerance, and the step from the sunlit samples (about 3.9 s apart) to 15 s in eclipse
+  exceeds the step ratio of 2 at which the integrator falls back to backward Euler.
+- Nodes in the test: every diffusion node of the network, the environment diffusion
+  nodes (the tray) included. Boundary nodes are prescribed and are not tested.
+- Test after each orbit: for every tested node, the largest and the smallest temperature
+  of the orbit are within `transient.settle_tol_k` (0.1 K, owner decision) of the
+  reference peaks.
+- Stop: when the test has held for all nodes in `transient.settle_confirm_orbits`
+  consecutive orbits, or at `max_orbits`.
+- Settling orbit of a node: the first orbit from which that node stays within the
+  tolerance to the end of the run. A node that leaves the tolerance and comes back (a
+  node coupled to a slower one) takes the last entry. A node outside the tolerance in the
+  last orbit is not settled. The settling orbit of the payload is the largest of the
+  nodes. The settling time is the end time of that orbit.
+- A run that reaches `max_orbits` gives a WARN finding with the remaining distance of
+  each node that is not settled.
+
+Output without the full history. The solver integrates one orbit at a time and keeps
+only that orbit in memory. From each orbit it takes:
+
+- the peaks of every node, and their distance from the reference peaks;
+- the terms of the energy balance of rule E1 (the time integrals of the loads and of the
+  flows, and the stored energy at the start and the end), summed over the orbits;
+- the largest rate of change of every node for rule E7 (`max_rate_c_per_min`), with the
+  step across the boundary between two orbits included;
+- the time integral and the largest value of the mount flow (`q_mount`).
+
+The values of the whole run from these sums are equal to the values that
+`tcs/cases/series.py` computes today from the full history; a test shows it. The full
+history is written only when the case has `"history": true`.
+
+Order and failures:
+
+- Bound and `orbit` cases are solved first, then the transients in the order of their
+  references (`end_of`, `until_settled.reference`).
+- A reference to a case that does not exist, to a case of another environment, or a
+  cycle of references is an input ERROR (rule S4); nothing is solved.
+- If a referenced case fails or does not converge, the dependent case is not solved and
+  an ERROR (rule E2) names both.
 
 No extrapolation is used. Solve 2 gives the target; solve 3 measures the time to reach it.
 
 ### 3.4 What the designer reads
 
-One table per run, one row per node: the hot and cold bounds, the highest peak and the
-lowest peak over all repeating-orbit cases with the case that sets each, the limits of the
-node and the two margins. An agent that changes the design works against this table.
-The pass or fail criterion is the repeating-orbit peaks, not the bounds.
+`margins.csv`, one row per environment, regime and node:
+
+- Nodes have operating limits (with power) and survival limits (without power). For
+  example the visible camera: -5 to +45 C operating, -25 to +60 C survival; the Jetson:
+  -20 to +90 C operating and no survival limit. The two regimes are not merged.
+- A case is in the `survival` regime when its schedule or mode is `off`, else in the
+  `operating` regime. The limits that apply are selected as today
+  (`tcs/report/limits.py`): survival limits in the survival regime; operating limits in
+  the operating regime, with the survival limit where a node has no operating limit.
+- Columns: the hot and the cold bound of that environment and regime; the highest and
+  the lowest repeating-orbit peak with the case that sets each; the two limits; the two
+  margins.
+
+An agent that changes the design works against this table. The pass or fail criterion
+is the repeating-orbit peaks, not the bounds.
 
 ## 4. Inputs
 
@@ -160,12 +258,46 @@ The pass or fail criterion is the repeating-orbit peaks, not the bounds.
 Today the cases are part of each environment file, with grids (`beta_deg` and `duty`
 lists, 24 orientations) and references between cases (`at`, `pick`, `where`).
 
-Proposed: the cases move to a file of their own, for example `cases/baseline.json`
-(schema `tcs-cases/1`), given to `run` on the command line. An environment file then
-describes only the place. An agent changes what is solved without an edit of the
-physical data.
+Decided: the cases move to files of their own, `cases/<name>.json` (schema
+`tcs-cases/1`). An environment file describes only the place. An agent changes what is
+solved without an edit of the physical data.
 
 Each case is one point. Kinds: `bound_hot`, `bound_cold`, `orbit`, `transient`.
+
+| Field | Kinds | Content |
+|---|---|---|
+| `id`, `title`, `kind` | all | |
+| `environment`, `pose` | all | names of an environment file and a graph pose |
+| `attitude` | all, station environments | a station attitude (`XVV_POS`, ...) |
+| `orientation` | all, free environments | see below |
+| `mode` | bounds | a power mode of the graph, or `off` |
+| `beta_search_deg` or `beta_deg` | `bound_hot` | a list, or one value |
+| `beta_deg`, `flux`, `schedule`, `duty`, `life` | `orbit`, `transient` | one value each |
+| `like` | `transient` | see below |
+| `start`, stop fields, `history` | `transient` | section 3.3 |
+| `heatflow` | bounds, `orbit` | `true` writes a heat-flow page |
+
+`like`: the id of an `orbit` case of the same file. The transient takes from it every
+point field it does not write itself: environment, pose, attitude or orientation, beta,
+flux set, schedule, duty, life. A transient with a set duration can write any of these
+except `environment` (for example the schedule `off` for a loss of power). A transient
+with `until_settled` writes none of them, so its point is the point of the reference.
+
+Orientation in a free environment (`transfer`, `worksite`): one orientation per case; no
+sweep of the 24. It is written so that a reader needs no table:
+
+```json
+"orientation": {"x": "ram", "z": "zenith"}
+```
+
+The value is the direction, in the local orbital frame, to which the +x and the +z axis
+of the site frame point: one of `ram`, `wake`, `starboard`, `port`, `nadir`, `zenith`.
+The two must be perpendicular; +y follows from the right-hand rule. These are the 24
+orientations of today (`axis_aligned_rotations()` in `tcs/orbit.py`); the report prints
+the index 0 to 23 beside the names for comparison with old results. Which orientations
+govern `transfer` and `worksite` is work that follows this change.
+
+Example:
 
 ```json
 {
@@ -182,7 +314,7 @@ Each case is one point. Kinds: `bound_hot`, `bound_cold`, `orbit`, `transient`.
      "flux": "high_olr", "schedule": "imaging", "duty": 0.5, "life": "eol"},
     {"id": "imaging_b75_settle", "kind": "transient", "like": "imaging_b75",
      "start": {"uniform_c": 20.0},
-     "until_settled": {"reference": "imaging_b75", "max_orbits": 200}}
+     "until_settled": {"reference": "imaging_b75"}}
   ]
 }
 ```
@@ -191,9 +323,9 @@ The values in this example are placeholders. The cases that govern the design ar
 known until the new tool has run.
 
 Removed with this: `steady_sweep` as a case kind, the grids, `pick`
-(`min_hot_margin`, `min_cold_margin`), `where`, `time_charts`, `bars`, and the `cases`,
-`bars` and `heatflow` keys of an environment file. The orbit-mean state stays as the
-internal start of solve 2 and as a reported column.
+(`min_hot_margin`, `min_cold_margin`), `where`, `at`, `time_charts`, `bars`, and the
+`cases`, `bars` and `heatflow` keys of an environment file. The orbit-mean state stays
+as the internal start of solve 2 and as a reported column.
 
 ### 4.2 Flux sets and the mission window
 
@@ -211,11 +343,13 @@ Today `study.json` has two flux sets, `hot` (1414 W/m2, albedo 0.31, OLR 274 W/m
   lowers OLR, so such a combination does not occur.
   `research/orbital_heating.md` section 3.3 recommends the physical pairs.
 
-Proposed:
+Decided:
 
-- `study.json` gets the mission window (2028-01-01 to 2028-07-31) and the solar
-  constant. The tool computes the solar flux from the Earth-Sun distance over the
-  window and takes the largest and the smallest value:
+- `study.json` gets `mission_window` (`start` 2028-01-01, `end` 2028-07-31, both days
+  included) and `solar_constant_w_per_m2`, default 1361 (the current measured value of
+  the total solar irradiance). The tool computes the solar flux from the Earth-Sun
+  distance at 12:00 UTC of each day of the window and takes the largest and the smallest
+  value:
 
   ```
   n = days from 2000-01-01 12:00
@@ -225,10 +359,10 @@ Proposed:
   ```
 
   Perihelion (about 4 January 2028) and aphelion (about 4 July 2028) are both inside
-  the window. With S0 = 1367 W/m2 the result is 1413.9 and 1322.4 W/m2, equal to the
-  values of today. A different window changes the values without an edit of the code.
-- Six flux sets, the three physical pairs of each side. Each set has a `side` (`high`
-  or `low`); the side selects the solar value.
+  the window. With S0 = 1361 W/m2 the result is 1407.7 and 1316.6 W/m2 (today: 1414 and
+  1322). The report's +/- 5 W/m2 for the solar cycle is not included.
+- Six flux sets, the three physical pairs of each side, all from the 90 min rows. Each
+  set has a `side` (`high` or `low`); the side selects the solar value.
 
   | Id | Side | Solar | Albedo | OLR W/m2 | Row of the table |
   |---|---|---|---|---|---|
@@ -239,20 +373,21 @@ Proposed:
   | `low_combined` | low | window minimum | 0.19 | 218 | combined minimum |
   | `low_olr` | low | window minimum | 0.30 | 200 | minimum OLR |
 
+- The 90 min rows are used for the bound cases too. The 24 h rows are less extreme
+  (maximum OLR 245 against 274, minimum OLR 210 against 200); a bound solved with them
+  would not bracket a repeating orbit solved with a 90 min set.
+- A flux set can hold an explicit `solar_w_per_m2`. When it is present it is used in
+  place of the computed value. This keeps a flux of zero for a bench case (allowed
+  today) and lets a test use the exact values of today.
 - The names `hot` and `cold` are no longer flux set names. They belong to the bound
   cases and to the limits.
 - Boundary temperatures (`temp_c` of a boundary node in an environment file) are keyed
-  by side (`high`, `low`), not by flux set id. Today they are keyed by flux set id.
+  by side (`high`, `low`), not by flux set id.
 - A bound case solves the three sets of its side. An `orbit` or `transient` case names
   one set.
 - Beta is an input of each case. Over a window that contains the June solstice the
   limit is the inclination plus the solar declination: 51.6 + 23.4 = 75 deg. The tool
-  does not compute a beta history; the phase of the orbit plane in 2028 is not an
-  input.
-
-Code effect: no code compares a flux set id with `hot` or `cold` today, so the rename
-is data, documents and tests. The side key, the window and the solar equation are new
-code.
+  does not compute a beta history.
 
 ### 4.3 Finishes: the coating axis is removed
 
@@ -260,17 +395,20 @@ Today a surface without a `finish` takes the "swept coating"; `study.json` lists
 coatings, and every case is solved for each coating and each life. A fixed finish has
 one absorptance and no life.
 
-Proposed:
+Decided:
 
 - The concept of a coating is removed. `study.json` has no `coatings`. Every surface
   names a finish; a surface without one is an ERROR.
 - A finish record can hold an absorptance that ages:
-  `"absorptance": {"bol": 0.08, "eol": 0.10}`. A single number means no change with
-  life. A finish can hold `min_temp_c`.
+  `"absorptance": {"bol": 0.08, "eol": 0.10}`. Both keys are required when the value is
+  a map (rule S5). A single number means no change with life. A finish can hold
+  `min_temp_c`. The finishes of an environment file use the same record.
 - `graphs/baseline.json` gets the finish `silver_teflon_10mil`: absorptance 0.08 (bol)
   and 0.10 (eol), emittance 0.81, minimum temperature -40 C. The values, tag and source
   are those of the `study.json` entry of today.
-- The 28 surfaces that have no finish today name it:
+- All 28 surfaces that have no finish today name it, the faces of the inner cavity
+  included (the owner counts them as exterior). The coverage is equal to the swept
+  coating of today, which keeps the regression check of section 9 clean.
 
   | Node | Surfaces |
   |---|---|
@@ -288,121 +426,213 @@ Proposed:
   changes the `finish` of the surfaces.
 - Life is a field of an `orbit` and a `transient` case (`bol` or `eol`). The option
   `--life` and the `<life>/` level of the run folder are removed.
-- Rule E5 (a node below the minimum temperature of its coating) reads `min_temp_c` of
-  the finish.
+- Rule E5 (INFO) reads `min_temp_c` of the finish. A node with several finishes is
+  compared with each of them that has a `min_temp_c`; a finding names the node and the
+  finish. E5 is applied to `orbit` and `transient` cases, not to bound cases.
 - The AZ-93, AZW/LA-II and Silver Teflon 5 mil values leave `study.json`. They stay in
   `INPUTS.md` and `research/`.
 
-Size: the coating appears in about 40 of the source files and about 30 test files. The
-table columns, the state file format (`temps_c[coating][node]`), the resolved files and
-the `diff` keys change.
+Size: the coating appears in about 40 of the source files and about 30 test files.
 
 Limits that now apply to the main result: Silver Teflon is about 90 percent specular and
 the tool treats it as diffuse; it is over the 10 percent specular limit and needs
 agreement from NASA through Aegis; the adhesive is rated to -40 C.
 
-### 4.4 Solver configuration (new)
+### 4.4 Configuration files (new)
 
 Today `numerics` in `study.json` holds ten settings. The tolerances and limits of the
 solver are constants in `tcs/solve.py` and in the check rules.
 
-Proposed: a file `solver.json` (schema `tcs-solver/1`, option `--solver FILE`) holds
-every numerical setting. `study.json` keeps the physical inputs only. The defaults are
-the values of today, so the results do not change. The hash of the file goes into
-`run.json`. Every key has a validation range and a line in the README.
+Decided: a folder `thermal_coating_study/configs/` with one file for each part of the
+tool. `study.json` keeps the physical inputs only. The defaults are the values of today,
+so the results do not change.
 
-| Section | Key | Default | Today |
-|---|---|---|---|
-| `geometry` | `rays_per_surface` | 800000 | `study.json` |
-| | `ray_seed` | 20261125 | `study.json` |
-| | `max_back_hit` | 0.001 | `study.json` |
-| | `visibility_directions` | 8000 | `study.json` |
-| | `visibility_points_per_surface` | 576 | `study.json` |
-| | `chunk_rays` | 8192 | default argument in the code |
-| | `check_tol` (rules G6, G7) | 0.01 | constant |
-| `loads` | `flux_steps_per_orbit` | 1440 | `study.json` |
-| `steady` | `residual_tol_w` | 1e-6 | constant |
-| | `step_tol_k` | 1e-10 | constant |
-| | `max_step_k` | 30 | constant |
-| | `max_iterations` | 400 | constant |
-| `integrator` | `max_iterations_per_step` | 40 | constant |
-| | `max_split_depth` | 8 | constant |
-| | `bdf2_max_step_ratio` | 2.0 | constant |
-| `orbit` | `dt_s` | 5 | `study.json` (`cyclic_dt_s`) |
-| | `tol_k` | 0.001 | `study.json` (`cyclic_tol_k`) |
-| | `max_orbits` | 2000 | `study.json` |
-| `transient` | `dt_s` | 15 | `study.json` |
-| | `settle_tol_k` | 0.1 | new |
-| | `settle_confirm_orbits` | 2 | new |
-| `checks` | `energy_imbalance_max` (rule E1) | 1e-3 | constant |
-| | `mean_vs_steady_warn_k` (rule E6) | 3 | constant |
+| File (schema) | Keys and defaults | Used by |
+|---|---|---|
+| `geometry.json` (`tcs-config-geometry/1`) | `rays_per_surface` 800000, `ray_seed` 20261125, `visibility_directions` 8000, `visibility_points_per_surface` 576, `chunk_rays` 8192 | The trace. The cache key takes the first four keys; `chunk_rays` does not change the result and is not in the key. `visibility_points_per_surface` must be `36 k^2`. |
+| `loads.json` (`tcs-config-loads/1`) | `flux_steps_per_orbit` 1440 | Reference loads of `check`, the hot bound, `orbit`, `transient`. |
+| `steady.json` (`tcs-config-steady/1`) | `residual_tol_w` 1e-6, `max_step_k` 30, `max_iterations` 400 | The bound cases and the orbit-mean state. |
+| `integrator.json` (`tcs-config-integrator/1`) | `residual_tol_w` 1e-6, `step_tol_k` 1e-10, `max_step_k` 30, `max_iterations_per_step` 40, `max_split_depth` 8, `bdf2_max_step_ratio` 2.0 | The Newton iteration of a time step and BDF2, for `orbit` and `transient`. `bdf2_max_step_ratio` must be at least 1 and below `1 + sqrt(2)`, the stability limit of variable-step BDF2. |
+| `orbit.json` (`tcs-config-orbit/1`) | `dt_s` 5, `tol_k` 0.001, `max_orbits` 2000 | The repeating orbit, and the time step of an `until_settled` transient. |
+| `transient.json` (`tcs-config-transient/1`) | `dt_s` 15, `settle_tol_k` 0.1, `settle_confirm_orbits` 2, `default_max_orbits` 200 | The transient and its stop rule. |
+| `checks.json` (`tcs-config-checks/1`) | `max_back_hit` 0.001 (G5), `geometry_check_tol` 0.01 (G6, G7), `energy_imbalance_max` 1e-3 (E1), `mean_vs_steady_warn_k` 3 (E6), `bound_tol_k` 0.01 (B1) | The check rules. None of these is in the cache key. |
 
-The geometry cache key uses the `geometry` section only, as today (`chunk_rays` and
-`check_tol` do not change the result and stay out of the key).
+Notes:
 
-Note on the time steps: the integrator places a step on every flux sample where the
-load changes (about 3.9 s at 1440 samples). `orbit.dt_s` and `transient.dt_s` therefore
-limit the step mostly in eclipse. The README will say so.
+- Today one constant serves the steady solve and the time step for `residual_tol_w` and
+  for `max_step_k`. `step_tol_k` acts in a time step only. The two files separate them.
+- The constants for switches and for machine round-off stay in `tcs/solve.py`.
+- Option `--config-dir DIR` on `check`, `run`, `heatflow` and `diff`; default the
+  `configs/` folder of the tool. A different set of values is a copy of the folder.
+- A run copies the files to `input/configs/` and records the SHA-256 of each in
+  `run.json`. Every key has a validation range and a line in the README.
+- The integrator places a step on every flux sample where the load changes (about 3.9 s
+  at 1440 samples). `orbit.dt_s` and `transient.dt_s` therefore limit the step mostly in
+  eclipse. The README will say so.
 
-## 5. Outputs
+## 5. Commands and files that change
 
-- `margins.csv`: the table of section 3.4.
-- `summary.csv`: one row per case and node (kind, peaks, mean, limits, margins; for a
-  bound case the flux set, the selected beta and orbit angle).
-- For each `orbit` case: the history of the last orbit and the end state file.
-- For each `transient` case: the per-orbit peak table, the settling times, the end
-  state file; the full history on request.
-- Charts: (a) per node, the bounds and the repeating-orbit range against the limits;
-  (b) temperature against time over the repeating orbit; (c) per-orbit peaks against
-  orbit number with the reference peaks and the tolerance band.
-- Heat-flow pages stay, for a bound or an orbit case that asks for one.
+Every command and every input file changes. This section says how.
+
+### 5.1 Environment files
+
+- `cases`, `bars` and `heatflow` are removed (section 4.1).
+- `temp_c` of a boundary node has the keys `high` and `low`. Rule S4
+  (`tcs/inputs/validate_cross.py`) checks these two keys, not the flux set ids.
+- `reference_loads.flux` names a flux set of the new list (today `hot` in
+  `on_facility.json` and `cold` in `transfer.json` and `worksite.json`; with the old names
+  `check` fails rule S4).
+- New optional key `poses`: the graph poses that can occur in this place (for example
+  `["stowed"]` for `transfer` and `worksite`). Left out: every pose of the graph. A case
+  that names another pose is an ERROR.
+
+### 5.2 `check`
+
+- `check GRAPH [--cases FILE] [--env a,b] [--config-dir DIR]`.
+- Today `poses_used()` (`tcs/resolve/build.py`) takes the poses from the cases of the
+  environment and falls back to every graph pose. Without cases in the environment file
+  it would trace the `operating` pose in `transfer` and `worksite`, which nothing uses:
+  four geometries where three are needed. `check` now traces the poses the environment
+  declares (`poses`); with `--cases` it traces only the environments and poses that the
+  cases use.
+- `resolved/<pose>.json` loses the coating keys of its radiation and reference-load
+  parts. The absorbed reference loads keep `bol` and `eol`.
+
+### 5.3 `run`
+
+- `run GRAPH CASES [--config-dir DIR] [--workers N] [--no-cache] [--study FILE] [--out DIR]`.
+- It traces and solves only the environments and poses that the cases use. `--env` is
+  not an option of `run`.
+- Output folder `runs/<graph name>/<cases name>/`, so two case files of one graph do
+  not replace each other (section 6).
+
+### 5.4 `heatflow`
+
+- Today it needs `--env`, `--life`, `--case`, `--beta`, takes `--coating`, looks the case
+  up in the environment file and writes into `<environment>/<life>/`.
+- New: `heatflow GRAPH CASES --case ID [--flux SET]`. It solves that case and the cases
+  it refers to, and writes the page into the folder of the case. For a bound case it
+  writes one page for each of the three flux sets, or only `--flux`.
+- `_bands()` in `tcs/cases/flows.py` uses the orbit-mean loads for every steady point.
+  For a bound case it must use the envelope loads (hot) or the Earth infrared loads with
+  zero solar and albedo (cold) and the constant power of the mode, or the node energy
+  balance of the page does not close.
+
+### 5.5 `plot`
+
+- Today it reads `<environment>/<life>/tables/`, the `cases` and `bars` of the
+  environment copies and `quick` of `run.json`; `_graph_copy()` in `tcs/report/plot.py`
+  fails when `input/` holds more than one JSON file beside `study.json`.
+- New: `plot RUN_DIR` with `RUN_DIR = runs/<graph>/<cases>/`. The inputs have fixed
+  names (section 6), and the charts are the three of section 6.
+
+### 5.6 `diff`
+
+- `diff GRAPH_A GRAPH_B [CASES] [--config-dir DIR] [--workers N]`.
+- The run variants (`""`, `__steady`, `__quick`) are removed. With `CASES` it compares
+  `summary.csv` of `runs/<a>/<cases>/` and `runs/<b>/<cases>/` when both exist.
+- `summary.csv` rows are matched by (environment, case, flux set, node), not by
+  (environment, life, case, coating, node).
+- The resolved files are compared without coating keys.
+- Today `diff` runs its check with one worker and ignores `--workers`; it now passes
+  `--workers` and `--config-dir` on.
+
+### 5.7 `fmt`
+
+- It knows the schemas `tcs-cases/1` and `tcs-config-*/1`.
+- Key order `high`, `low` in place of `hot`, `cold`.
+- The new keys: `side`, `mission_window`, `solar_constant_w_per_m2`, `poses`, `like`,
+  `until_settled`, `beta_search_deg`, `orientation`, the absorptance map.
+
+### 5.8 State files
+
+- Schema `tcs-state/2`: `schema`, `graph`, `graph_sha256`, `environment`, `case`, `life`,
+  and `temps_c` as a flat map node to temperature. `coating_life`, `point`, `at` and the
+  coating level of `temps_c` are removed.
+- Rule I1 checks the new schema. A `tcs-state/1` file is rejected with a message that
+  says so.
+
+### 5.9 Limits
+
+- `tcs/report/limits.py` selects survival limits when the schedule is `off`. It must do
+  the same for a bound case whose `mode` is `off`.
+
+## 6. Outputs
+
+```
+runs/<graph>/
+  validation.md  view.html              written by check
+  <environment>/resolved/<pose>.json    written by check
+  <cases>/
+    run.json                            hashes of every input, seconds per phase
+    input/graph.json  study.json  cases.json  environments/  configs/
+    summary.csv  margins.csv
+    cases/<case id>/
+      history.csv        orbit: the last orbit; transient: only with "history": true
+      peaks.csv          transient: per orbit and node
+      state.json         orbit and transient: the end state
+      flows.csv  heatflow*.html         when the case asks for a page
+      charts/*.png
+```
+
+- `summary.csv`: one row per case, flux set and node. An `orbit` or `transient` case has
+  one flux set. A bound case has three rows per node, one per flux set. For a hot bound
+  each row also gives the envelope load of the node and the beta and orbit angle at which
+  it occurs; the two load totals of section 3.1 are in `run.json`.
+- `margins.csv`: section 3.4. Its bound columns hold, per node, the highest (hot) or
+  lowest (cold) of the three flux sets.
+- Charts: (a) per node, the bounds and the repeating-orbit range against the limits, one
+  panel per regime; (b) temperature against time over the repeating orbit; (c) per-orbit
+  peaks against orbit number with the reference peaks and the tolerance band.
 - `validation.md` and `view.html` stay; the coating table and the coating selector are
   removed.
-- `run.json` adds the hash of `solver.json` and the seconds of each phase (trace,
-  solve, report). Today it records only the total, so a slow run cannot be attributed.
-- The coating column and the life folder level are removed everywhere.
+- `run.json` adds the seconds of each phase (trace, solve, report). Today it records
+  only the total, so a slow run cannot be attributed.
+- A run writes a temporary folder and swaps `<cases>/` in, as today for the run folder.
 
-## 6. Removed
+## 7. Removed
 
 | Item | Reason |
 |---|---|
 | `--quick` | The owner wants full accuracy only. It also saved little: 192 s against 406 s. |
 | `--steady` | Orbit-mean sweeps are no longer a case kind. |
-| `--only` | A case file lists exactly what to solve. |
+| `--only`, `--env` on `run` | A case file lists exactly what to solve. |
 | `--life`, `--coating` | Life is a field of a case; there is no coating. |
 | Sweeps over beta, duty and 24 orientations | One point per case. |
 | `pick`, `where`, `at` | No grid to pick from. A transient names its reference case. |
 | The coating comparison bar chart | No coatings to compare. |
 | Three of the four coatings | Section 4.3. |
+| `numerics` of `study.json` | Section 4.4. |
 
-## 7. Not changed
+## 8. Not changed
 
 - The physics: the radiation network, the Sun, albedo and Earth infrared loads, the
   eclipse model, the sky regions.
 - The solver algorithms: Newton for a steady state, variable-step BDF2 in time, orbit
   after orbit for the repeating orbit. `tcs/solve.py` changes in two ways only: its
   constants become parameters, and the orbit loop gets the stop rule and the per-orbit
-  peaks of section 3.3. The README of today lists "changes to the solver" as left out
+  values of section 3.3. The README of today lists "changes to the solver" as left out
   on purpose; this is a deliberate exception.
-- The geometry trace, its accuracy settings and its cache. Its speed is the subject of
-  the companion specification.
-- The three environments, the graph file format apart from finishes, and the commands
-  `check`, `plot`, `heatflow`, `diff`, `fmt`.
+- The geometry trace, its accuracy settings and its cache key. Its speed is the subject
+  of the companion specification.
+- The graph file format apart from finishes; the physical content of the three
+  environment files.
 
-## 8. Verification
+## 9. Verification
 
 | Check | Criterion |
 |---|---|
-| Regression | Before the coating axis is removed, the results of `silver_teflon_10mil` are recorded for a few repeating-orbit points. After the change an `orbit` case at the same point with the paired flux values of today gives the same temperatures to 1e-6 K. |
-| Frozen loads | The loads of a hot bound are equal to the per-sample loads at the selected sample. A cold bound has no solar and no albedo load on any node. |
-| Search | The hot-bound search returns the sample with the largest summed load in a test with a known answer. |
-| Solar equation | With S0 = 1367 W/m2 and the window of section 4.2 the tool gives 1413.9 and 1322.4 W/m2. |
+| Regression | Before the coating axis is removed, the results of `silver_teflon_10mil` are recorded for a few repeating-orbit points. After the change an `orbit` case at the same point gives the same temperatures to 1e-6 K. The test uses a flux set with the explicit solar value and the albedo and OLR of today (1414, 0.31, 274; 1322, 0.16, 200). |
+| Bracket | For a small network with random loads over an orbit, the hot bound is at or above and the cold bound at or below the repeating orbit on every node at every time. |
+| Envelope | The envelope load of each node is equal to the largest per-sample load in a test with a known answer, with the eclipse-edge weight of section 3.1. A cold bound has no solar and no albedo load on any node. |
+| Rule B1 | Section 3.1. A finding is an ERROR. |
+| Solar equation | With S0 = 1361 W/m2 and the window of section 4.2 the tool gives 1407.7 and 1316.6 W/m2; with 1367, 1413.9 and 1322.4. |
 | Settling | A transient that starts at the end state of its reference orbit settles in the first orbits. A transient from a uniform start settles to the same peaks within the tolerance. |
-| Rule B1 (new, WARN) | A node whose repeating-orbit peak is above the hot bound or below the cold bound of the same environment and pose. It means the bound case is not the extreme (mode, boundary temperature or flux set). |
-| Energy | Rules E1 to E4 as today. |
+| Per-orbit values | The energy balance, the largest rates and the mount flow of a run without full history are equal to the values from its full history. |
+| Energy | Rules E1 to E4 as today; the balance of a bound case uses the loads of the bound. |
 | Gates | `ruff check`, `ruff format --check`, `mypy` and `pytest` of this folder pass. |
 
-## 9. Run time
+## 10. Run time
 
 Measured, README, 4-core machine: geometry trace about 550 s when not cached; all solves,
 tables and charts 406 s with the trace cached. Measured, owner's laptop, 16 workers,
@@ -416,51 +646,36 @@ trace is the cost that remains for a design change that moves a surface. Changes
 finishes, conductances, masses, power, schedules, boundary temperatures and flux sets
 reuse the cached trace.
 
-## 10. Decisions made by the owner
+## 11. Decisions made by the owner
 
 | Decision | Value |
 |---|---|
 | Purpose of the tool | A thermal simulation for design work, not a coating trade. |
 | Workflow | Bounds, then the repeating orbit, then a transient until the repeating orbit is reached. |
-| Hot bound position | The worst physical instant, found by search (section 3.1). |
-| Role of the bounds | Checks of the analysis and comparison with other spacecraft; not design criteria. |
-| Flux sets | The three physical pairs per side; six sets. |
-| Mission window | January 2028 to July 2028. |
-| Finish | Silver Teflon 10 mil on the surfaces that take the coating today; the coating concept is removed; BOL and EOL stay. A backup finish is switched by hand. |
-| Runs | Single points; agents decide what is run. |
+| Bound cases | A strict bracket from per-node envelope loads (section 3.1). No switches are planned. |
+| Role of the bounds | Checks of the analysis; not design criteria. |
+| Margins | By environment and regime (operating, survival). |
+| Flux sets | The three physical pairs per side, 90 min rows; six sets. |
+| Solar constant | 1361 W/m2, a value of `study.json`. |
+| Mission window | 2028-01-01 to 2028-07-31. |
+| Finish | Silver Teflon 10 mil on all 28 surfaces that take the coating today; the coating concept is removed; BOL and EOL stay. A backup finish is switched by hand. |
+| Runs | Single points in case files of their own; agents decide what is run. |
+| Free environments | One explicit orientation per case; no sweep. |
 | Accuracy | Full accuracy only; no quick mode. |
 | Settle tolerance | 0.1 K. |
-| Solver settings | In a configuration file. |
-| Geometry speed | A separate change; first step a process pool over surfaces. |
+| Numerical settings | One configuration file per part of the tool, in `configs/`. |
+| Geometry speed | A separate change; step 1 (a process pool over surfaces) now, later steps after a measurement. |
 
-## 11. Open points for the reviewer
+## 12. Open points
 
-1. Solar constant. 1367 W/m2 keeps the values of the NASA report (1414 / 1322). The
-   current measured value is about 1361 W/m2, which gives 1407.7 / 1316.6. The report
-   also allows +/- 5 W/m2 for the solar cycle; it is not included.
-2. Window dates. The first and last day are taken as 2028-01-01 and 2028-07-31. The
-   result is not sensitive to a few days at either end.
-3. The pair 0.30 / 200. `research/reviews/orbital_heating_review.md` marks the 0.30 as
-   a doubtful digit of a scanned table (effect about 1 K). It needs a check against a
-   clean copy.
-4. Averaging time of the pairs. All six sets are the 90 min rows. For a permanent
-   (bound) case the 24 h rows are the consistent choice and are less extreme; the
-   90 min rows are conservative.
-5. Hot-bound search. The objective is the total absorbed load of the payload nodes.
-   Alternatives: the load of one named node, or each node's own largest load (a strict
-   bound, but not a real instant). In a free environment (transfer, worksite) the case
-   names one orientation; a search over the 24 orientations is possible.
-6. Interior surfaces. The 28 surfaces of section 4.3 include inner faces (`stbd_inner`,
-   `port_inner`, `backstop_inner`, `cover_inner`, `plate_floor`). The owner said "most
-   exterior surfaces". Which of these get a different finish?
-7. Case file. Section 4.1 moves the cases out of the environment files. The
-   alternative keeps them there.
-8. Life of the bound cases. The hot bound uses `eol`. Is a `bol` hot bound of use for
-   the comparison with other spacecraft?
-9. Comparison quantities. Which quantities of a bound case are wanted for the
-   comparison with other spacecraft, beyond the node temperatures (for example total
-   absorbed and emitted power, or an equivalent sink temperature per face)?
-10. Specular Silver Teflon. The diffuse treatment is now a limit of the main result,
-    not of one candidate.
-11. Documents. `design/DESIGN.md` (revision 5) specifies the coating trade. Options: a
-    new revision of that file, or this document replaces the parts it changes.
+1. The pair 0.30 / 200. `research/reviews/orbital_heating_review.md` marks the 0.30 as
+   a doubtful digit of a scanned table (effect about 1 K). To check against a clean copy
+   of NASA/TM-2001-211221 or the table in Gilmore. Tracked; it does not block the work.
+2. Orientations that govern `transfer` and `worksite`. Work that follows this change.
+3. Comparison with other spacecraft. A bound from envelope loads is not a state that
+   other analyses report. Which quantities are wanted for a comparison (for example the
+   load totals of section 3.1, or an equivalent sink temperature per face)?
+4. Specular Silver Teflon. The diffuse treatment is now a limit of the main result,
+   not of one candidate.
+5. Documents. `design/DESIGN.md` (revision 5) specifies the coating trade. Options: a
+   new revision of that file, or this document replaces the parts it changes.

@@ -244,3 +244,29 @@ def test_zero_thickness_plate_between_two_plates() -> None:
     assert abs(r.raw[1, 0] - f) < _tol(f) and abs(r.raw[2, 3] - f) < _tol(f)
     assert r.raw[1, 3] == 0.0 and r.raw[2, 0] == 0.0 and r.raw[0, 3] == 0.0
     assert r.raw[1, 2] == 0.0 and r.raw[2, 1] == 0.0
+
+
+def test_weighted_closure_moves_small_plate_less() -> None:
+    """Area ratio 13: the weighted closure moves the small factor less than a plain average.
+
+    With x = A_s F_s and y = A_l F_l the weighted move is |y - x| / (A_s + A_l) and the
+    plain one |y - x| / (2 A_s): their ratio 2 A_s / (A_s + A_l) = 0.145 is fixed by the
+    areas. The weighted move is also bounded by 5 standard errors of |y - x| / (A_s + A_l).
+    """
+    small = Surface("small", _rect([0.36, 0.36, 0.0], [0.28, 0, 0], [0, 0.28, 0]))
+    large = Surface("large", _rect([0, 0, 0.3], [0, 1, 0], [1, 0, 0]))
+    n = 20_000
+    r = trace((small, large), TraceSettings(n, 21))
+    raw, areas = r.raw, r.areas_m2
+    g_plain = 0.5 * (areas[0] * raw[0, 1] + areas[1] * raw[1, 0])
+    move_plain = abs(g_plain / areas[0] - raw[0, 1])
+    move_weighted = abs(r.final[0, 1] - raw[0, 1])
+    c = close_view_factors(raw, areas, r.receive_only)
+    assert np.array_equal(c.final, r.final)
+    assert math.isclose(areas[1] / areas[0], 12.755, rel_tol=1e-3)
+    var_x = areas[0] ** 2 * raw[0, 1] * (1.0 - raw[0, 1]) / n
+    var_y = areas[1] ** 2 * raw[1, 0] * (1.0 - raw[1, 0]) / n
+    assert math.isclose(move_weighted / move_plain, 2.0 * areas[0] / areas.sum(), rel_tol=1e-9)
+    assert move_weighted < move_plain / 3.0
+    assert move_weighted < 5.0 * math.sqrt(var_x + var_y) / areas.sum()
+    assert math.isclose(areas[0] * r.final[0, 1], areas[1] * r.final[1, 0], rel_tol=1e-12)

@@ -29,10 +29,11 @@ close_view_factors
     and ``G_ij = (F_ij + F_ji) / (1 / A_i + 1 / A_j)``). This is the minimum-variance
     combination for small factors: the estimate from the larger surface has a variance
     in G larger by about the area ratio, and a plain average would let it move the small
-    surface's factor by Monte Carlo noise. Pairs with both raw factors 0 stay 0; (b) scale the near and escaped columns of each emitting row together
-    so the row sums to 1. A row without near or escaped share, or whose emitting block
+    surface's factor by Monte Carlo noise. Pairs with both raw factors 0 stay 0.
+    (b) Scale the near and escaped columns of each emitting row together so the row sums
+    to 1. A row without near or escaped share, or whose emitting block
     already exceeds 1, is enclosed: its open share is set to zero and the emitting block
-    is iterated (symmetrise, normalise the enclosed rows) to 1e-12. Near rows follow from
+    is iterated (weighted symmetrise, normalise the enclosed rows) to 1e-12. Near rows from
     ``F_np = A_p F_pn / A_n`` with the near-near block zero and the rest escaped; a
     negative escaped share is clipped to zero and the row renormalised, the value before
     clipping is kept for rule G6.

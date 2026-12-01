@@ -1,0 +1,874 @@
+{
+  "schema_version": 1,
+  "name": "baseline",
+  "description": "Current 16-node PACT payload baseline (INPUTS.md). Operating pose authored; stowed pose derived by +90 deg y-rotation.",
+  "reference_mass_kg": 6.1,
+  "frame": {
+    "origin": "Mounting plate inner face center (z = 0); x along envelope length, y across kickplates",
+    "plus_x": "stowed lens direction (ram in +XVV)",
+    "plus_y": "starboard kickplate outward normal (motor side)",
+    "plus_z": "open aperture side (nadir in +XVV); mounting plate is on -z",
+    "size_m_order": "Alphabetical pair of the two non-normal axes: +/-x -> [dy, dz], +/-y -> [dx, dz], +/-z -> [dx, dy]"
+  },
+  "materials": {
+    "al_6061": {
+      "cp_j_per_kg_k": 896.0,
+      "rho_kg_per_m3": 2700.0,
+      "tag": "VERIFIED",
+      "note": "INPUTS.md 8.4 (Al 6061-T6)"
+    },
+    "copper": {
+      "cp_j_per_kg_k": 385.0,
+      "rho_kg_per_m3": 8960.0,
+      "tag": "VERIFIED",
+      "note": "INPUTS.md 8.4 (OFHC copper)"
+    },
+    "electronics": {
+      "cp_j_per_kg_k": 800.0,
+      "rho_kg_per_m3": null,
+      "tag": "ASSUMED",
+      "note": "Cameras, Jetson, EPS lumped specific heat"
+    },
+    "lens": {
+      "cp_j_per_kg_k": 700.0,
+      "rho_kg_per_m3": null,
+      "tag": "ASSUMED",
+      "note": "Optical glass plus aluminum lens barrel"
+    },
+    "motor": {
+      "cp_j_per_kg_k": 500.0,
+      "rho_kg_per_m3": null,
+      "tag": "ASSUMED",
+      "note": "Steel, copper windings, permanent magnets"
+    },
+    "fasteners": {
+      "cp_j_per_kg_k": 600.0,
+      "rho_kg_per_m3": null,
+      "tag": "ASSUMED",
+      "note": "Steel bolts and wiring harness"
+    }
+  },
+  "mount": {
+    "node": "plate",
+    "on_facility_g_w_per_k": 0.05,
+    "tag": "ASSUMED",
+    "note": "Isolating washers between mounting plate and TAMU-SPIRIT carrier"
+  },
+  "poses": {
+    "operating": {
+      "description": "Imaging assembly pointed +z (open aperture toward Earth on-facility)"
+    },
+    "stowed": {
+      "description": "Imaging assembly rotated +90 deg about +y so lens fronts face +x lens cover",
+      "group": "imaging",
+      "pivot_m": [0.00625, 0.0, 0.075],
+      "axis": "y",
+      "angle_deg": 90.0
+    }
+  },
+  "power_modes": {
+    "unpowered": {},
+    "idle": {
+      "jetson": 10.0,
+      "eps": 1.111
+    },
+    "imaging": {
+      "jetson": 25.0,
+      "vis_camera": 5.0,
+      "swir_camera": 5.0,
+      "motor_stator": 10.0,
+      "eps": 5.0
+    },
+    "heater": {
+      "jetson": 25.0,
+      "eps": 2.778
+    }
+  },
+  "openings": [
+    {
+      "id": "open_z",
+      "center_m": [0.00625, 0.0, 0.15],
+      "size_m": [0.1875, 0.125],
+      "normal": "+z",
+      "tag": "DERIVED",
+      "note": "Full +z cavity aperture between kickplates and forward of backstop"
+    },
+    {
+      "id": "open_x",
+      "center_m": [0.1, 0.0, 0.075],
+      "size_m": [0.125, 0.15],
+      "normal": "+x",
+      "masked_by": ["cover_inner"],
+      "tag": "DERIVED",
+      "note": "+x cavity aperture minus the lens cover"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "vis_lens_front",
+      "group": "imaging",
+      "mass": [
+        {"item": "front_element", "mass_kg": 0.042857, "material": "lens", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": -20.0,
+        "min_turn_on_c": -20.0,
+        "hot_operating_c": 60.0
+      },
+      "surfaces": [
+        {
+          "id": "lens_vis_front",
+          "exposure": "cavity",
+          "center_m": [0.00625, -0.025, 0.135],
+          "size_m": [0.035449, 0.035449],
+          "normal": "+z",
+          "optical_override": {
+            "absorptance": 0.7,
+            "emittance": 0.855,
+            "reason": "Optical lens glass cannot carry thermal paint or silver Teflon tape (owner decision pending)",
+            "tag": "ASSUMED"
+          },
+          "tag": "ASSUMED",
+          "note": "Square equivalent to 40 mm diameter circular aperture"
+        }
+      ],
+      "tag": "ASSUMED",
+      "note": "30/182 mass split of 0.260 kg GIVEN visible lens"
+    },
+    {
+      "id": "vis_lens_barrel",
+      "group": "imaging",
+      "mass": [
+        {"item": "barrel", "mass_kg": 0.217143, "material": "lens", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": -20.0,
+        "min_turn_on_c": -20.0,
+        "hot_operating_c": 60.0
+      },
+      "surfaces": [
+        {
+          "id": "vis_barrel_my",
+          "exposure": "cavity",
+          "center_m": [0.00625, -0.05, 0.111],
+          "size_m": [0.07, 0.048],
+          "normal": "-y",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "vis_barrel_mx",
+          "exposure": "cavity",
+          "center_m": [-0.02875, -0.025, 0.111],
+          "size_m": [0.05, 0.048],
+          "normal": "-x",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "vis_barrel_px",
+          "exposure": "cavity",
+          "center_m": [0.04125, -0.025, 0.111],
+          "size_m": [0.05, 0.048],
+          "normal": "+x",
+          "tag": "ASSUMED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "Remainder of 0.260 kg visible lens; front 40 percent of assembly box"
+    },
+    {
+      "id": "swir_lens",
+      "group": "imaging",
+      "mass": [
+        {"item": "swir_lens", "mass_kg": 0.109, "material": "lens", "tag": "GIVEN"}
+      ],
+      "limits_c": {
+        "cold_survival_c": -20.0,
+        "min_turn_on_c": -20.0,
+        "hot_operating_c": 60.0
+      },
+      "surfaces": [
+        {
+          "id": "lens_swir_front",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.025, 0.135],
+          "size_m": [0.022156, 0.022156],
+          "normal": "+z",
+          "optical_override": {
+            "absorptance": 0.7,
+            "emittance": 0.855,
+            "reason": "Optical lens glass cannot carry thermal paint or silver Teflon tape (owner decision pending)",
+            "tag": "ASSUMED"
+          },
+          "tag": "ASSUMED",
+          "note": "Square equivalent to 25 mm diameter circular aperture"
+        },
+        {
+          "id": "swir_barrel_py",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.05, 0.111],
+          "size_m": [0.07, 0.048],
+          "normal": "+y",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "swir_barrel_mx",
+          "exposure": "cavity",
+          "center_m": [-0.02875, 0.025, 0.111],
+          "size_m": [0.05, 0.048],
+          "normal": "-x",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "swir_barrel_px",
+          "exposure": "cavity",
+          "center_m": [0.04125, 0.025, 0.111],
+          "size_m": [0.05, 0.048],
+          "normal": "+x",
+          "tag": "ASSUMED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "INPUTS.md 5.1; single-node SWIR lens"
+    },
+    {
+      "id": "vis_camera",
+      "group": "imaging",
+      "mass": [
+        {"item": "vis_camera", "mass_kg": 0.065, "material": "electronics", "tag": "GIVEN"}
+      ],
+      "limits_c": {
+        "cold_survival_c": -25.0,
+        "min_turn_on_c": -5.0,
+        "hot_operating_c": 45.0
+      },
+      "surfaces": [
+        {
+          "id": "vis_cam_my",
+          "exposure": "cavity",
+          "center_m": [0.00625, -0.05, 0.072],
+          "size_m": [0.07, 0.03],
+          "normal": "-y",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "vis_cam_mx",
+          "exposure": "cavity",
+          "center_m": [-0.02875, -0.025, 0.072],
+          "size_m": [0.05, 0.03],
+          "normal": "-x",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "vis_cam_px",
+          "exposure": "cavity",
+          "center_m": [0.04125, -0.025, 0.072],
+          "size_m": [0.05, 0.03],
+          "normal": "+x",
+          "tag": "ASSUMED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "INPUTS.md 5.1-5.3; 5 W imaging; middle 25 percent of assembly box"
+    },
+    {
+      "id": "swir_camera",
+      "group": "imaging",
+      "mass": [
+        {"item": "swir_camera", "mass_kg": 0.035, "material": "electronics", "tag": "GIVEN"}
+      ],
+      "limits_c": {
+        "cold_survival_c": -50.0,
+        "min_turn_on_c": -20.0,
+        "hot_operating_c": 85.0
+      },
+      "surfaces": [
+        {
+          "id": "swir_cam_py",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.05, 0.072],
+          "size_m": [0.07, 0.03],
+          "normal": "+y",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "swir_cam_mx",
+          "exposure": "cavity",
+          "center_m": [-0.02875, 0.025, 0.072],
+          "size_m": [0.05, 0.03],
+          "normal": "-x",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "swir_cam_px",
+          "exposure": "cavity",
+          "center_m": [0.04125, 0.025, 0.072],
+          "size_m": [0.05, 0.03],
+          "normal": "+x",
+          "tag": "ASSUMED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "INPUTS.md 5.1-5.3; 5 W imaging; uncooled"
+    },
+    {
+      "id": "camera_mount",
+      "group": "imaging",
+      "mass": [
+        {"item": "camera_mount_al", "mass_kg": 0.2, "material": "al_6061", "tag": "GIVEN"},
+        {"item": "hood_and_brackets", "mass_kg": 0.231, "material": "al_6061", "tag": "ASSUMED"},
+        {"item": "motor_rotor_share", "mass_kg": 0.1467, "material": "motor", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [
+        {
+          "id": "assembly_front",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.0, 0.135],
+          "size_m": [0.07, 0.1],
+          "normal": "+z",
+          "masked_by": ["lens_vis_front", "lens_swir_front"],
+          "tag": "ASSUMED",
+          "note": "Assembly front face around the two lens apertures"
+        },
+        {
+          "id": "assembly_back",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.0, 0.015],
+          "size_m": [0.07, 0.1],
+          "normal": "-z",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "assembly_rear_mx",
+          "exposure": "cavity",
+          "center_m": [-0.02875, 0.0, 0.036],
+          "size_m": [0.1, 0.042],
+          "normal": "-x",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "assembly_rear_px",
+          "exposure": "cavity",
+          "center_m": [0.04125, 0.0, 0.036],
+          "size_m": [0.1, 0.042],
+          "normal": "+x",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "assembly_rear_my",
+          "exposure": "cavity",
+          "center_m": [0.00625, -0.05, 0.036],
+          "size_m": [0.07, 0.042],
+          "normal": "-y",
+          "tag": "ASSUMED"
+        },
+        {
+          "id": "assembly_rear_py",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.05, 0.036],
+          "size_m": [0.07, 0.042],
+          "normal": "+y",
+          "tag": "ASSUMED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "Mount + hood + 30 percent motor rotor lumped; rear 35 percent of assembly box"
+    },
+    {
+      "id": "end_fitting",
+      "group": "imaging",
+      "mass": [
+        {"item": "cu_end_fitting", "mass_kg": 0.1, "material": "copper", "tag": "GIVEN"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [],
+      "tag": "GIVEN",
+      "note": "Copper thermal end fitting compressing gap pads on camera bodies; internal-only node"
+    },
+    {
+      "id": "motor_stator",
+      "group": "structure",
+      "mass": [
+        {"item": "motor_stator_share", "mass_kg": 0.3423, "material": "motor", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": -30.0,
+        "min_turn_on_c": -20.0,
+        "hot_operating_c": 70.0
+      },
+      "surfaces": [
+        {
+          "id": "motor_outer",
+          "exposure": "exterior",
+          "center_m": [0.0, 0.075, 0.075],
+          "size_m": [0.07, 0.07],
+          "normal": "+y",
+          "optical_override": {
+            "absorptance": 0.7,
+            "emittance": 0.855,
+            "reason": "Commercial motor housing in starboard cut-out (owner decision pending)",
+            "tag": "ASSUMED"
+          },
+          "tag": "GIVEN",
+          "note": "INPUTS.md 3.2; 70 mm x 70 mm cut-out on starboard kickplate"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "70 percent of 0.489 kg GIVEN motor mass; 10 W while slewing/imaging, 0 W holding"
+    },
+    {
+      "id": "kick_stbd",
+      "group": "structure",
+      "mass": [
+        {"item": "plate_al", "mass_kg": 1.0125, "material": "al_6061", "tag": "DERIVED"},
+        {"item": "strap_cu_share", "mass_kg": 0.0725, "material": "copper", "tag": "ASSUMED"},
+        {"item": "fasteners_share", "mass_kg": 0.075, "material": "fasteners", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [
+        {
+          "id": "stbd_outer",
+          "exposure": "exterior",
+          "center_m": [0.0, 0.075, 0.075],
+          "size_m": [0.2, 0.15],
+          "normal": "+y",
+          "masked_by": ["motor_outer"],
+          "tag": "GIVEN",
+          "note": "0.200 m x 0.150 m outer face minus motor cut-out (net 0.0251 m^2)"
+        },
+        {
+          "id": "stbd_inner",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.0625, 0.075],
+          "size_m": [0.1875, 0.15],
+          "normal": "-y",
+          "tag": "DERIVED",
+          "note": "Inner cavity face forward of 12.5 mm backstop"
+        },
+        {
+          "id": "stbd_edge_z",
+          "exposure": "exterior",
+          "center_m": [0.0, 0.06875, 0.15],
+          "size_m": [0.2, 0.0125],
+          "normal": "+z",
+          "tag": "DERIVED"
+        },
+        {
+          "id": "stbd_edge_xp",
+          "exposure": "exterior",
+          "center_m": [0.1, 0.06875, 0.075],
+          "size_m": [0.0125, 0.15],
+          "normal": "+x",
+          "tag": "DERIVED"
+        },
+        {
+          "id": "stbd_edge_xm",
+          "exposure": "exterior",
+          "center_m": [-0.1, 0.06875, 0.075],
+          "size_m": [0.0125, 0.15],
+          "normal": "-x",
+          "tag": "DERIVED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "Starboard kickplate (0.200 x 0.150 x 0.0125 m Al 6061)"
+    },
+    {
+      "id": "kick_port_jetson",
+      "group": "structure",
+      "mass": [
+        {"item": "plate_footprint_al", "mass_kg": 0.30375, "material": "al_6061", "tag": "DERIVED"},
+        {"item": "strap_cu_share", "mass_kg": 0.0725, "material": "copper", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": 80.0
+      },
+      "surfaces": [],
+      "tag": "DERIVED",
+      "note": "30 percent of port kickplate under Jetson footprint (INPUTS.md 5.3: 80 C cooled surface)"
+    },
+    {
+      "id": "kick_port_rest",
+      "group": "structure",
+      "mass": [
+        {"item": "plate_rest_al", "mass_kg": 0.70875, "material": "al_6061", "tag": "DERIVED"},
+        {"item": "fasteners_share", "mass_kg": 0.075, "material": "fasteners", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [
+        {
+          "id": "port_outer",
+          "exposure": "exterior",
+          "center_m": [0.0, -0.075, 0.075],
+          "size_m": [0.2, 0.15],
+          "normal": "-y",
+          "masked_by": ["jetson_outer"],
+          "tag": "GIVEN",
+          "note": "0.200 m x 0.150 m outer face minus Jetson footprint (net 0.0210 m^2)"
+        },
+        {
+          "id": "port_inner",
+          "exposure": "cavity",
+          "center_m": [0.00625, -0.0625, 0.075],
+          "size_m": [0.1875, 0.15],
+          "normal": "+y",
+          "tag": "DERIVED"
+        },
+        {
+          "id": "port_edge_z",
+          "exposure": "exterior",
+          "center_m": [0.0, -0.06875, 0.15],
+          "size_m": [0.2, 0.0125],
+          "normal": "+z",
+          "tag": "DERIVED"
+        },
+        {
+          "id": "port_edge_xp",
+          "exposure": "exterior",
+          "center_m": [0.1, -0.06875, 0.075],
+          "size_m": [0.0125, 0.15],
+          "normal": "+x",
+          "tag": "DERIVED"
+        },
+        {
+          "id": "port_edge_xm",
+          "exposure": "exterior",
+          "center_m": [-0.1, -0.06875, 0.075],
+          "size_m": [0.0125, 0.15],
+          "normal": "-x",
+          "tag": "DERIVED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "70 percent of port kickplate outside Jetson footprint"
+    },
+    {
+      "id": "jetson",
+      "group": "structure",
+      "mass": [
+        {"item": "jetson_module", "mass_kg": 0.4, "material": "electronics", "tag": "GIVEN"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": -20.0,
+        "hot_operating_c": 90.0
+      },
+      "surfaces": [
+        {
+          "id": "jetson_outer",
+          "exposure": "exterior",
+          "center_m": [0.0, -0.075, 0.075],
+          "size_m": [0.1, 0.09],
+          "normal": "-y",
+          "optical_override": {
+            "absorptance": 0.7,
+            "emittance": 0.855,
+            "reason": "Conformal-coated PCB underside; remove override if covered by a coated shield (owner decision pending)",
+            "tag": "ASSUMED"
+          },
+          "tag": "GIVEN",
+          "note": "INPUTS.md 3.2; 100 mm x 90 mm footprint on port kickplate outer face"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "INPUTS.md 5.1-5.3; 25 W tracking, 10 W idle"
+    },
+    {
+      "id": "backstop",
+      "group": "structure",
+      "mass": [
+        {"item": "backstop_al", "mass_kg": 0.6328125, "material": "al_6061", "tag": "DERIVED"},
+        {"item": "strap_cu_share", "mass_kg": 0.145, "material": "copper", "tag": "ASSUMED"},
+        {"item": "fasteners_share", "mass_kg": 0.075, "material": "fasteners", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [
+        {
+          "id": "backstop_outer",
+          "exposure": "exterior",
+          "center_m": [-0.1, 0.0, 0.075],
+          "size_m": [0.125, 0.15],
+          "normal": "-x",
+          "tag": "GIVEN",
+          "note": "INPUTS.md 3.2; 0.125 m x 0.150 m x 0.0125 m wake radiator"
+        },
+        {
+          "id": "backstop_inner",
+          "exposure": "cavity",
+          "center_m": [-0.0875, 0.0, 0.075],
+          "size_m": [0.125, 0.15],
+          "normal": "+x",
+          "tag": "DERIVED"
+        },
+        {
+          "id": "backstop_edge_z",
+          "exposure": "exterior",
+          "center_m": [-0.09375, 0.0, 0.15],
+          "size_m": [0.0125, 0.125],
+          "normal": "+z",
+          "tag": "DERIVED"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "Backstop spanning gap between kickplates"
+    },
+    {
+      "id": "plate",
+      "group": "structure",
+      "mass": [
+        {"item": "plate_al_remainder", "mass_kg": 0.5788125, "material": "al_6061", "tag": "DERIVED"},
+        {"item": "fasteners_share", "mass_kg": 0.075, "material": "fasteners", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [
+        {
+          "id": "plate_inner",
+          "exposure": "cavity",
+          "center_m": [0.00625, 0.0, 0.0],
+          "size_m": [0.1875, 0.125],
+          "normal": "+z",
+          "tag": "DERIVED",
+          "note": "Floor of cavity; add an exterior +z surface here to model exposed mounting plate area"
+        }
+      ],
+      "tag": "DERIVED",
+      "note": "Mounting plate mass is remainder of 6.1 kg total payload mass"
+    },
+    {
+      "id": "eps",
+      "group": "structure",
+      "mass": [
+        {"item": "eps_board", "mass_kg": 0.3, "material": "electronics", "tag": "ASSUMED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [],
+      "tag": "ASSUMED",
+      "note": "Power conversion board mounted on plate; 5 W at full power; internal-only node"
+    },
+    {
+      "id": "cover",
+      "group": "structure",
+      "mass": [
+        {"item": "cover_al", "mass_kg": 0.084375, "material": "al_6061", "tag": "DERIVED"}
+      ],
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [
+        {
+          "id": "cover_outer",
+          "exposure": "exterior",
+          "center_m": [0.1, 0.0, 0.075],
+          "size_m": [0.1, 0.05],
+          "normal": "+x",
+          "tag": "GIVEN",
+          "note": "INPUTS.md 3.2; 0.100 m (y) x 0.050 m (z) x 0.00625 m Al lens cover"
+        },
+        {
+          "id": "cover_inner",
+          "exposure": "cavity",
+          "center_m": [0.1, 0.0, 0.075],
+          "size_m": [0.1, 0.05],
+          "normal": "-x",
+          "tag": "GIVEN"
+        }
+      ],
+      "tag": "GIVEN",
+      "note": "Fixed aluminum lens cover blocking stowed lenses on +x face"
+    }
+  ],
+  "conductors": [
+    {
+      "id": "vis_front_barrel",
+      "node_a": "vis_lens_front",
+      "node_b": "vis_lens_barrel",
+      "g_w_per_k": 0.05,
+      "tag": "ASSUMED",
+      "note": "Conduction review nominal (front glass element to barrel)"
+    },
+    {
+      "id": "vis_cmount",
+      "node_a": "vis_lens_barrel",
+      "node_b": "vis_camera",
+      "g_w_per_k": 0.15,
+      "tag": "ASSUMED",
+      "note": "C-mount threaded interface, conduction review nominal"
+    },
+    {
+      "id": "swir_cmount",
+      "node_a": "swir_lens",
+      "node_b": "swir_camera",
+      "g_w_per_k": 0.15,
+      "tag": "ASSUMED",
+      "note": "C-mount threaded interface, conduction review nominal"
+    },
+    {
+      "id": "vis_camera_mount",
+      "node_a": "vis_camera",
+      "node_b": "camera_mount",
+      "g_w_per_k": 0.4,
+      "tag": "ASSUMED",
+      "note": "Steel mounting bolts to aluminum camera mount"
+    },
+    {
+      "id": "swir_camera_mount",
+      "node_a": "swir_camera",
+      "node_b": "camera_mount",
+      "g_w_per_k": 0.4,
+      "tag": "ASSUMED",
+      "note": "Steel mounting bolts to aluminum camera mount"
+    },
+    {
+      "id": "pad_vis",
+      "node_a": "vis_camera",
+      "node_b": "end_fitting",
+      "g_w_per_k": 9.0,
+      "tag": "DERIVED",
+      "note": "TIM-GAP-HTC-16 pad 50 mm x 30 mm on top face of visible camera body"
+    },
+    {
+      "id": "pad_swir",
+      "node_a": "swir_camera",
+      "node_b": "end_fitting",
+      "g_w_per_k": 4.5,
+      "tag": "DERIVED",
+      "note": "TIM-GAP-HTC-16 pad 25 mm x 30 mm on top face of SWIR camera body"
+    },
+    {
+      "id": "mount_end_fitting",
+      "node_a": "camera_mount",
+      "node_b": "end_fitting",
+      "g_w_per_k": 0.8,
+      "tag": "ASSUMED",
+      "note": "Steel clamping bolts holding copper end fitting to camera mount"
+    },
+    {
+      "id": "motor_path",
+      "node_a": "camera_mount",
+      "node_b": "motor_stator",
+      "g_w_per_k": 0.02,
+      "tag": "ASSUMED",
+      "note": "Rotor-to-stator bearing path, conduction review nominal"
+    },
+    {
+      "id": "stator_kick",
+      "node_a": "motor_stator",
+      "node_b": "kick_stbd",
+      "g_w_per_k": 1.0,
+      "tag": "ASSUMED",
+      "note": "4x M3 motor flange bolts to starboard kickplate"
+    },
+    {
+      "id": "jetson_tim",
+      "node_a": "jetson",
+      "node_b": "kick_port_jetson",
+      "g_w_per_k": 5.0,
+      "tag": "ASSUMED",
+      "note": "Thermal interface between Jetson die/heatsink and port kickplate"
+    },
+    {
+      "id": "port_spread",
+      "node_a": "kick_port_jetson",
+      "node_b": "kick_port_rest",
+      "g_w_per_k": 5.0,
+      "tag": "DERIVED",
+      "note": "In-plane Al 6061 spreading from Jetson footprint to rest of port kickplate"
+    },
+    {
+      "id": "backstop_port",
+      "node_a": "backstop",
+      "node_b": "kick_port_rest",
+      "g_w_per_k": 0.7395,
+      "tag": "DERIVED",
+      "note": "2x M4 bolts (1.2 W/K) in series with backstop + kickplate in-plane conduction"
+    },
+    {
+      "id": "backstop_stbd",
+      "node_a": "backstop",
+      "node_b": "kick_stbd",
+      "g_w_per_k": 0.7395,
+      "tag": "DERIVED",
+      "note": "2x M4 bolts (1.2 W/K) in series with backstop + kickplate in-plane conduction"
+    },
+    {
+      "id": "port_plate",
+      "node_a": "kick_port_rest",
+      "node_b": "plate",
+      "g_w_per_k": 0.9872,
+      "tag": "DERIVED",
+      "note": "2x M4 bolts (1.2 W/K) in series with kickplate vertical in-plane conduction"
+    },
+    {
+      "id": "stbd_plate",
+      "node_a": "kick_stbd",
+      "node_b": "plate",
+      "g_w_per_k": 0.9872,
+      "tag": "DERIVED",
+      "note": "2x M4 bolts (1.2 W/K) in series with kickplate vertical in-plane conduction"
+    },
+    {
+      "id": "eps_plate",
+      "node_a": "eps",
+      "node_b": "plate",
+      "g_w_per_k": 1.0,
+      "tag": "ASSUMED",
+      "note": "4x M3 mounting bolts to mounting plate"
+    },
+    {
+      "id": "cover_plate",
+      "node_a": "cover",
+      "node_b": "plate",
+      "g_w_per_k": 0.5,
+      "tag": "ASSUMED",
+      "note": "Lens cover bracket bolted to mounting plate"
+    },
+    {
+      "id": "strap_camera",
+      "node_a": "end_fitting",
+      "node_b": "backstop",
+      "g_w_per_k": 0.16,
+      "tag": "DERIVED",
+      "note": "TAI CuTS 0.20 W/K copper strap in series with 0.80 W/K backstop bolted joint"
+    },
+    {
+      "id": "strap_jetson",
+      "node_a": "kick_port_jetson",
+      "node_b": "kick_stbd",
+      "g_w_per_k": 0.1333,
+      "tag": "DERIVED",
+      "note": "TAI CuTS 0.20 W/K copper strap in series with two 0.80 W/K bolted joints"
+    }
+  ]
+}

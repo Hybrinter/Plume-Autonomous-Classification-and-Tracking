@@ -1,0 +1,65 @@
+{
+  "schema": "tcs-study/2",
+  "description": "Everything a run needs that is not the payload: coatings, orbit and environment, surroundings per mission phase, numerical settings, power schedules, cases and chart requests. Shared by every graph file so that runs stay comparable.",
+  "coatings": [
+    {"id": "az93", "label": "AZ-93", "absorptance": 0.16, "emittance": 0.91, "tag": "VERIFIED", "src": "INPUTS 8A.1", "note": "6-month value; upper value 0.18"},
+    {"id": "silver_teflon_10mil", "label": "Silver Teflon 10 mil", "absorptance": 0.1, "emittance": 0.85, "tag": "VERIFIED", "src": "INPUTS 8A.1", "note": "6-month value; upper value 0.11; largely specular, treated as diffuse; adhesive rated to about -40 C (INPUTS 8A.1)", "min_temp_c": -40.0},
+    {"id": "silver_teflon_5mil", "label": "Silver Teflon 5 mil", "absorptance": 0.09, "emittance": 0.78, "tag": "VERIFIED", "src": "INPUTS 8A.1", "note": "6-month value; upper value 0.10; largely specular, treated as diffuse; adhesive limit taken as for the 10 mil tape (ASSUMED; INPUTS 8A.1 states it for 10 mil only)", "min_temp_c": -40.0}
+  ],
+  "orbit": {"altitude_m": 410000.0, "albedo_sza_correction": true, "tag": "VERIFIED", "src": "INPUTS 8A.2"},
+  "environments": {
+    "hot": {"solar_w_per_m2": 1414.0, "albedo": 0.31, "olr_w_per_m2": 274.0, "tag": "VERIFIED", "src": "research/orbital_heating.md"},
+    "cold": {"solar_w_per_m2": 1322.0, "albedo": 0.16, "olr_w_per_m2": 200.0, "tag": "VERIFIED", "src": "research/orbital_heating.md"}
+  },
+  "space_temp_k": 3.0,
+  "guideline_c": {"min": -46.0, "max": 55.0, "tag": "GIVEN", "src": "INPUTS 2.3"},
+  "surroundings": {
+    "on_facility": {"description": "Bolted to the TAMU-SPIRIT carrier on ELC-3. Body frame equals LVLH in the +XVV attitude.", "mount_to": "facility",
+     "nodes": [
+       {"id": "facility", "label": "Carrier deck", "kind": "boundary", "view_xy": [6, 10], "temp_c": {"hot": 30.0, "cold": 0.0, "tag": "GIVEN", "src": "INPUTS 2.2"},
+        "surfaces": [
+          {"id": "deck", "normal": "+z", "x": [-0.225, 0.225], "y": [-0.12, 0.12], "z": 0.0, "masked_by": ["mount_footprint"], "optical_override": {"absorptance": 1.0, "emittance": 1.0, "reason": "not a payload surface; black as in the present model", "tag": "ASSUMED"}, "tag": "SNIPPET", "src": "INPUTS 3.2 (0.45 x 0.24 m carrier plate; long edge along x ASSUMED)"}
+        ]},
+       {"id": "station", "label": "Station structure, starboard", "kind": "boundary", "view_xy": [13, 5], "temp_c": {"hot": 50.0, "cold": -50.0, "tag": "ASSUMED", "src": "research/facility_boundary.md"},
+        "surfaces": [
+          {"id": "station_wall", "normal": "-y", "x": [-0.13, 0.13], "y": 0.12, "z": [0.0, 0.2], "optical_override": {"absorptance": 1.0, "emittance": 1.0, "reason": "not a payload surface; black as in the present model", "tag": "ASSUMED"}, "tag": "ASSUMED", "note": "stand-in for 'starboard blocked': a wall at the deck edge that the starboard kickplate sees with a view factor of 0.75"}
+        ]}
+     ]},
+    "off_facility_free": {"description": "Transfer or worksite, payload alone in space: no tray, no neighbours, adiabatic mount. Coldest bound.", "nodes": []},
+    "off_facility_tray": {"description": "Transfer or worksite on a tray modelled as one plate that radiates from both sides.", "mount_to": "tray",
+     "nodes": [
+       {"id": "tray", "label": "Transfer tray", "kind": "diffusion", "view_xy": [6, 10], "heat_capacity_j_per_k": 18000.0, "tag": "ASSUMED", "note": "about 20 kg of aluminum",
+        "surfaces": [
+          {"id": "tray_top", "normal": "+z", "x": [-0.5, 0.5], "y": [-0.5, 0.5], "z": 0.0, "masked_by": ["mount_footprint"], "optical_override": {"absorptance": 0.435, "emittance": 0.84, "reason": "tray is not ours to coat; clear anodize after 6 months", "tag": "ASSUMED"}, "tag": "ASSUMED", "note": "1 m^2"},
+          {"id": "tray_bottom", "normal": "-z", "x": [-0.5, 0.5], "y": [-0.5, 0.5], "z": 0.0, "optical_override": {"absorptance": 0.435, "emittance": 0.84, "reason": "tray is not ours to coat; clear anodize after 6 months", "tag": "ASSUMED"}, "tag": "ASSUMED"}
+        ]}
+     ]}
+  },
+  "numerics": {"rays_per_surface": 200000, "ray_seed": 20261125, "max_back_hit": 0.001, "visibility_directions": 2000, "visibility_points_per_edge": 6, "flux_steps_per_orbit": 360, "cyclic_dt_s": 30.0, "cyclic_tol_k": 0.02, "cyclic_max_orbits": 400, "transient_dt_s": 60.0},
+  "schedules": {
+    "off": {"kind": "constant", "mode": "off"},
+    "idle": {"kind": "constant", "mode": "idle"},
+    "heater": {"kind": "constant", "mode": "heater"},
+    "imaging": {"kind": "noon_window", "on_mode": "imaging", "off_mode": "idle", "duty": 0.5, "note": "one window per orbit centred on orbit noon, duty x period long, clipped to the sunlit arc (no imaging in eclipse, INPUTS 2.2)"}
+  },
+  "cases": [
+    {"id": "a_hot", "title": "On-facility, imaging at 50 percent duty, hot environment", "kind": "cyclic_sweep", "surroundings": "on_facility", "pose": "operating", "attitude": "XVV_POS", "env": "hot", "schedule": "imaging", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75], "time_charts": [{"beta_deg": 0}, {"pick": "min_hot_margin"}]},
+    {"id": "a_cold", "title": "On-facility, idle, cold environment", "kind": "cyclic_sweep", "surroundings": "on_facility", "pose": "operating", "attitude": "XVV_POS", "env": "cold", "schedule": "idle", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75], "time_charts": [{"pick": "min_cold_margin"}]},
+    {"id": "b_duty", "title": "On-facility, duty-cycle sweep, hot environment", "kind": "cyclic_sweep", "surroundings": "on_facility", "pose": "operating", "attitude": "XVV_POS", "env": "hot", "schedule": "imaging", "duty": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7], "beta_deg": [-75, 0, 75], "time_charts": []},
+    {"id": "c_off", "title": "Off-facility, unpowered, stowed, cold environment, payload alone", "kind": "attitude_survey", "surroundings": "off_facility_free", "pose": "stowed", "attitudes": "axis_aligned_24", "env": "cold", "schedule": "off", "beta_deg": [-75, -45, 0, 45, 75], "time_charts": [{"pick": "min_cold_margin"}]},
+    {"id": "c_off_tray", "title": "Off-facility, unpowered, stowed, cold environment, on the tray", "kind": "attitude_survey", "surroundings": "off_facility_tray", "pose": "stowed", "attitudes": "axis_aligned_24", "env": "cold", "schedule": "off", "beta_deg": [-75, -45, 0, 45, 75], "time_charts": []},
+    {"id": "c_cooldown", "title": "Off-facility cooldown from 20 C at the coldest attitude", "kind": "transient", "from": {"case": "c_off", "pick": "min_cold_margin"}, "start_uniform_c": 20.0, "schedule": "off", "duration_h": 72.0},
+    {"id": "d_unpowered", "title": "On-facility, installed and unpowered, stowed, cold environment", "kind": "cyclic_sweep", "surroundings": "on_facility", "pose": "stowed", "attitude": "XVV_POS", "env": "cold", "schedule": "off", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75], "time_charts": []},
+    {"id": "d_power_on", "title": "First power-on from the unpowered cold state, Jetson at 25 W", "kind": "transient", "from": {"case": "d_unpowered", "pick": "min_cold_margin"}, "schedule": "heater", "duration_h": 24.0},
+    {"id": "d_startup", "title": "Start of imaging at 50 percent duty from the idle state", "kind": "transient", "from": {"case": "b_duty", "where": {"duty": 0.0, "beta_deg": 75}}, "schedule": "imaging", "duration_orbits": 12}
+  ],
+  "bars": [
+    {"id": "on_facility", "title": "On-facility, powered", "hot_cases": ["a_hot"], "cold_cases": ["a_cold"]},
+    {"id": "unpowered", "title": "Unpowered", "hot_cases": [], "cold_cases": ["d_unpowered", "c_off", "c_off_tray"]}
+  ],
+  "heatflow": [
+    {"case": "a_hot", "pick": "min_hot_margin"},
+    {"case": "a_cold", "pick": "min_cold_margin"},
+    {"case": "c_off", "pick": "min_cold_margin"}
+  ]
+}

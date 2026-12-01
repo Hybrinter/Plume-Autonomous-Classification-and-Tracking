@@ -1,0 +1,250 @@
+{
+  "schema_version": 1,
+  "excerpt_note": "Illustrative excerpt of the generated resolved_graph.json format; a real run emits all 16 nodes, 20 conductors, 3 coatings, and both poses.",
+  "meta": {
+    "source_graph": "graphs/baseline.json",
+    "source_sha256": "a1b2c3d4e5f6...",
+    "generated_utc": "2026-11-30T14:20:00Z",
+    "payload_bbox_m": {
+      "x_min": -0.1,
+      "x_max": 0.1,
+      "y_min": -0.075,
+      "y_max": 0.075,
+      "z_min": 0.0,
+      "z_max": 0.15,
+      "size": [0.2, 0.15, 0.15]
+    },
+    "total_mass_kg": 6.1,
+    "reference_mass_kg": 6.1,
+    "total_capacitance_j_per_k": 4834.742,
+    "total_exterior_area_m2": 0.0973125,
+    "ray_trace": {
+      "n_rays_per_surface": 200000,
+      "seed": 20261125,
+      "max_leak": 0.001
+    }
+  },
+  "validation_summary": {
+    "passed": true,
+    "errors": 0,
+    "warnings": 0,
+    "optical_overrides": [
+      {
+        "surface": "lens_vis_front",
+        "node": "vis_lens_front",
+        "absorptance": 0.7,
+        "emittance": 0.855,
+        "reason": "Optical lens glass cannot carry thermal paint or silver Teflon tape (owner decision pending)"
+      },
+      {
+        "surface": "lens_swir_front",
+        "node": "swir_lens",
+        "absorptance": 0.7,
+        "emittance": 0.855,
+        "reason": "Optical lens glass cannot carry thermal paint or silver Teflon tape (owner decision pending)"
+      },
+      {
+        "surface": "jetson_outer",
+        "node": "jetson",
+        "absorptance": 0.7,
+        "emittance": 0.855,
+        "reason": "Conformal-coated PCB underside; remove override if covered by a coated shield (owner decision pending)"
+      },
+      {
+        "surface": "motor_outer",
+        "node": "motor_stator",
+        "absorptance": 0.7,
+        "emittance": 0.855,
+        "reason": "Commercial motor housing in starboard cut-out (owner decision pending)"
+      }
+    ],
+    "provenance_counts": {
+      "GIVEN": 12,
+      "DERIVED": 14,
+      "ASSUMED": 10,
+      "VERIFIED": 2
+    }
+  },
+  "nodes": [
+    {
+      "id": "vis_camera",
+      "group": "imaging",
+      "total_mass_kg": 0.065,
+      "capacitance_j_per_k": 52.0,
+      "limits_c": {
+        "cold_survival_c": -25.0,
+        "min_turn_on_c": -5.0,
+        "hot_operating_c": 45.0
+      },
+      "surfaces": [
+        {
+          "id": "vis_cam_my",
+          "exposure": "cavity",
+          "normal": "-y",
+          "gross_area_m2": 0.0021,
+          "net_area_m2": 0.0021,
+          "patch_count": 1,
+          "coating_source": "swept"
+        },
+        {
+          "id": "vis_cam_mx",
+          "exposure": "cavity",
+          "normal": "-x",
+          "gross_area_m2": 0.0015,
+          "net_area_m2": 0.0015,
+          "patch_count": 1,
+          "coating_source": "swept"
+        },
+        {
+          "id": "vis_cam_px",
+          "exposure": "cavity",
+          "normal": "+x",
+          "gross_area_m2": 0.0015,
+          "net_area_m2": 0.0015,
+          "patch_count": 1,
+          "coating_source": "swept"
+        }
+      ],
+      "note": "Remaining 15 nodes follow the exact same structure in the full generated file."
+    },
+    {
+      "id": "kick_port_rest",
+      "group": "structure",
+      "total_mass_kg": 0.78375,
+      "capacitance_j_per_k": 680.04,
+      "limits_c": {
+        "cold_survival_c": null,
+        "min_turn_on_c": null,
+        "hot_operating_c": null
+      },
+      "surfaces": [
+        {
+          "id": "port_outer",
+          "exposure": "exterior",
+          "normal": "-y",
+          "gross_area_m2": 0.03,
+          "net_area_m2": 0.021,
+          "masked_by": ["jetson_outer"],
+          "patch_count": 4,
+          "coating_source": "swept"
+        },
+        {
+          "id": "port_inner",
+          "exposure": "cavity",
+          "normal": "+y",
+          "gross_area_m2": 0.028125,
+          "net_area_m2": 0.028125,
+          "patch_count": 1,
+          "coating_source": "swept"
+        }
+      ]
+    }
+  ],
+  "conductors": [
+    {
+      "id": "strap_camera",
+      "node_a": "end_fitting",
+      "node_b": "backstop",
+      "kind": "fixed",
+      "g_w_per_k": 0.16,
+      "tag": "DERIVED"
+    },
+    {
+      "id": "strap_jetson",
+      "node_a": "kick_port_jetson",
+      "node_b": "kick_stbd",
+      "kind": "fixed",
+      "g_w_per_k": 0.1333,
+      "tag": "DERIVED"
+    }
+  ],
+  "poses": {
+    "operating": {
+      "vf_cache_key": "vf_8f3e9a1c02b4",
+      "vf_cache_hit": true,
+      "leak_fraction": 0.0,
+      "max_reciprocity_error": 2.4e-11,
+      "max_row_sum_error": 1.1e-16,
+      "enclosure_surfaces_m2": {
+        "port_inner": 0.028125,
+        "stbd_inner": 0.028125,
+        "backstop_inner": 0.01875,
+        "plate_inner": 0.0234375,
+        "cover_inner": 0.005,
+        "open_z": 0.0234375,
+        "open_x": 0.01375,
+        "lens_vis_front": 0.0012566,
+        "lens_swir_front": 0.0004909,
+        "vis_barrel_group": 0.00816,
+        "swir_barrel_group": 0.00816,
+        "vis_cam_group": 0.0051,
+        "swir_cam_group": 0.0051,
+        "assembly_group": 0.0265325
+      },
+      "view_factors_nonzero": [
+        {"from": "lens_vis_front", "to": "open_z", "f_ij": 0.8712},
+        {"from": "lens_vis_front", "to": "port_inner", "f_ij": 0.0715},
+        {"from": "lens_vis_front", "to": "open_x", "f_ij": 0.0284},
+        {"from": "vis_cam_group", "to": "port_inner", "f_ij": 0.5214},
+        {"from": "vis_cam_group", "to": "backstop_inner", "f_ij": 0.1632}
+      ],
+      "by_coating": {
+        "az93": {
+          "coating_optical": {"absorptance": 0.16, "emittance": 0.91},
+          "cavity_rad_links": [
+            {
+              "id": "cav:kick_port_rest:vis_camera",
+              "node_a": "kick_port_rest",
+              "node_b": "vis_camera",
+              "area_factor_m2": 0.00231,
+              "g_rad_300k_w_per_k": 0.01414
+            },
+            {
+              "id": "cav:open_z:vis_lens_front",
+              "node_a": "open_z",
+              "node_b": "vis_lens_front",
+              "area_factor_m2": 0.00095,
+              "g_rad_300k_w_per_k": 0.00582
+            }
+          ],
+          "opening_absorbed_fractions": {
+            "open_z": {
+              "solar": {"vis_lens_front": 0.032, "camera_mount": 0.098, "kick_port_rest": 0.074, "escape": 0.612},
+              "ir": {"vis_lens_front": 0.044, "camera_mount": 0.251, "kick_port_rest": 0.189, "escape": 0.104}
+            }
+          },
+          "exterior_rad_links_on_facility": [
+            {
+              "surface": "port_outer",
+              "node": "kick_port_rest",
+              "eps_area_m2": 0.01911,
+              "to_space_m2": 0.017002,
+              "to_hw_sink_m2": 0.0,
+              "to_facility_m2": 0.002108,
+              "g_rad_space_300k_w_per_k": 0.1041
+            }
+          ]
+        }
+      }
+    },
+    "stowed": {
+      "note": "Same structure as operating, after +90 deg rotation of group 'imaging' about y through [0.00625, 0.0, 0.075]."
+    }
+  },
+  "reference_env_loads_w": {
+    "description": "Orbit-average incident and absorbed environmental heat for quick sanity checks (on-facility +XVV, az93).",
+    "on_hot_beta_0": {
+      "total_absorbed_w": 17.8,
+      "by_surface": [
+        {"surface": "port_outer", "node": "kick_port_rest", "incident_solar_w": 0.0, "incident_albedo_w": 0.82, "incident_ir_w": 1.69, "absorbed_w": 1.51},
+        {"surface": "open_z", "node": "cavity", "incident_solar_w": 0.0, "incident_albedo_w": 1.65, "incident_ir_w": 5.72, "absorbed_w": 5.18}
+      ]
+    },
+    "on_hot_beta_75": {
+      "total_absorbed_w": 22.4,
+      "by_surface": [
+        {"surface": "port_outer", "node": "kick_port_rest", "incident_solar_w": 28.68, "incident_albedo_w": 1.12, "incident_ir_w": 1.69, "absorbed_w": 5.73}
+      ]
+    }
+  }
+}

@@ -14,11 +14,16 @@ flux_facets
     Flux facets (unit normal, area share) of a surface: one for a rectangle or disc, 12
     azimuth sectors for a cylinder. Sector k is centred on azimuth ``(k + 0.5) 30 deg``
     from ``e1`` of ``perpendicular_basis(axis)`` toward ``e2``.
+refine_factor
+    The refinement factor ``k`` of a point count ``36 k^2``; ValueError for any other count.
 visibility_points
-    The 36 fixed sample points of a surface for the visibility map (rectangle 6 x 6 cell
-    centres; disc 3 equal-area rings x 12 azimuths at the area centroid of each annular
-    sector cell; cylinder 12 sectors x 3 axial cells at the cell centres) with the facet
-    each belongs to. Points strictly inside a hole are dropped.
+    The ``36 k^2`` sample points of a surface for the visibility map with the facet each
+    belongs to: rectangle ``6k x 6k`` cell centres; disc ``3k`` equal-area rings x ``12k``
+    azimuths at the area centroid of each annular sector cell; cylinder ``12k`` equal
+    sectors x ``3k`` axial cells at the cell centres, sector ``s`` in flux facet ``s // k``
+    (so each of the 12 facets holds ``k`` angular x ``3k`` axial points). ``k = 1`` gives
+    the original 36-point layout bit for bit, in the same order. Points strictly inside a
+    hole are dropped.
 """
 
 import math
@@ -35,7 +40,7 @@ N_SECTORS: int = 12
 GRID_RECT: int = 6
 DISC_RINGS: int = 3
 CYL_AXIAL: int = 3
-POINTS_PER_SURFACE: int = 36
+POINTS_PER_SURFACE: int = GRID_RECT * GRID_RECT
 _MAX_REJECTION_ROUNDS: int = 1000
 
 IntArray = npt.NDArray[np.int64]
@@ -178,61 +183,86 @@ def flux_facets(surface: Surface) -> tuple[FloatArray, FloatArray]:
     return normals, np.ones(1)
 
 
-def _disc_cells(radius_m: float) -> tuple[FloatArray, FloatArray]:
-    """Return the polar coordinates of the 36 disc sample points.
+def refine_factor(points_per_surface: int) -> int:
+    """Return the refinement factor ``k`` of a visibility point count ``36 k^2``.
 
-    Inputs: radius_m (float).
-    Outputs: (rho, phi), each FloatArray (36,), m and rad.
-    Notes: ring k spans ``R sqrt(k / 3)`` to ``R sqrt((k + 1) / 3)``; the centroid of an
-    annular sector of width ``dphi`` lies at ``2 (r2^3 - r1^3) / (3 (r2^2 - r1^2))
-    sin(dphi / 2) / (dphi / 2)``.
+    Inputs: points_per_surface (int).
+    Outputs: int, ``k >= 1``.
+    Notes: raises ValueError for a count that is not ``36 k^2`` with an integer ``k >= 1``
+    (the study validation (rule S5) reports such a count as a finding first).
     """
-    dphi = 2.0 * math.pi / N_SECTORS
-    edges = radius_m * np.sqrt(np.arange(DISC_RINGS + 1) / DISC_RINGS)  # (4,)
+    k = math.isqrt(max(points_per_surface, 0) // POINTS_PER_SURFACE)
+    if k < 1 or POINTS_PER_SURFACE * k * k != points_per_surface:
+        raise ValueError(
+            f"visibility points per surface {points_per_surface}: use 36 k^2 (36, 144, 324, ...)"
+        )
+    return k
+
+
+def _disc_cells(radius_m: float, refine: int) -> tuple[FloatArray, FloatArray]:
+    """Return the polar coordinates of the disc sample points.
+
+    Inputs: radius_m (float); refine (int), factor ``k >= 1``.
+    Outputs: (rho, phi), each FloatArray (36 k^2,), m and rad, ring-major.
+    Notes: with ``n = 3k`` rings, ring i spans ``R sqrt(i / n)`` to ``R sqrt((i + 1) / n)``
+    (equal areas); the centroid of an annular sector of width ``dphi = 2 pi / (12k)`` lies
+    at ``2 (r2^3 - r1^3) / (3 (r2^2 - r1^2)) sin(dphi / 2) / (dphi / 2)``.
+    """
+    rings = DISC_RINGS * refine
+    sectors = N_SECTORS * refine
+    dphi = 2.0 * math.pi / sectors
+    edges = radius_m * np.sqrt(np.arange(rings + 1) / rings)  # np.ndarray[float64, (3k + 1,)]
     r1, r2 = edges[:-1], edges[1:]
     rho_ring = (
         2.0 * (r2**3 - r1**3) / (3.0 * (r2**2 - r1**2)) * math.sin(dphi / 2) / (dphi / 2)
-    )  # np.ndarray[float64, (3,)]
-    phi_sector = dphi * (np.arange(N_SECTORS) + 0.5)  # np.ndarray[float64, (12,)]
-    rho = np.repeat(rho_ring, N_SECTORS)  # np.ndarray[float64, (36,)]
-    phi = np.tile(phi_sector, DISC_RINGS)  # np.ndarray[float64, (36,)]
+    )  # np.ndarray[float64, (3k,)]
+    phi_sector = dphi * (np.arange(sectors) + 0.5)  # np.ndarray[float64, (12k,)]
+    rho = np.repeat(rho_ring, sectors)  # np.ndarray[float64, (36 k^2,)]
+    phi = np.tile(phi_sector, rings)  # np.ndarray[float64, (36 k^2,)]
     return rho, phi
 
 
-def visibility_points(surface: Surface) -> MapPoints:
-    """Return the fixed visibility sample points of a surface and its facets.
+def visibility_points(surface: Surface, refine: int) -> MapPoints:
+    """Return the visibility sample points of a surface and its facets.
 
-    Inputs: surface (Surface).
+    Inputs: surface (Surface); refine (int), factor ``k >= 1`` (``36 k^2`` points before
+    holes; see ``refine_factor``).
     Outputs: MapPoints.
-    Notes: points strictly inside a hole are dropped; a facet that loses all its points
-    keeps its share and gets zero visibility in the map.
+    Notes: the layouts are listed in the module notes; the cylinder keeps its 12 flux
+    facets for every ``k``. Points strictly inside a hole are dropped; a facet that loses
+    all its points keeps its share and gets zero visibility in the map.
     """
+    if refine < 1:
+        raise ValueError(f"surface {surface.id}: visibility refinement must be >= 1")
     shape = surface.shape
     facet_normals, facet_shares = flux_facets(surface)
     if shape.kind is ShapeKind.RECT:
-        c = (np.arange(GRID_RECT) + 0.5) / GRID_RECT  # np.ndarray[float64, (6,)]
+        n_grid = GRID_RECT * refine
+        c = (np.arange(n_grid) + 0.5) / n_grid  # np.ndarray[float64, (6k,)]
         uu, vv = np.meshgrid(c, c, indexing="ij")
         points: FloatArray = (
             shape.corner + uu.reshape(-1, 1) * shape.edge_u + vv.reshape(-1, 1) * shape.edge_v
-        )  # np.ndarray[float64, (36, 3)]
-        facet = np.zeros(points.shape[0], dtype=np.int64)  # np.ndarray[int64, (36,)]
+        )  # np.ndarray[float64, (36 k^2, 3)]
+        facet = np.zeros(points.shape[0], dtype=np.int64)  # np.ndarray[int64, (36 k^2,)]
     elif shape.kind is ShapeKind.DISC:
         e1, e2 = perpendicular_basis(shape.normal)
-        rho, phi = _disc_cells(shape.radius_m)
+        rho, phi = _disc_cells(shape.radius_m, refine)
         points = (
             shape.center + (rho * np.cos(phi))[:, None] * e1 + (rho * np.sin(phi))[:, None] * e2
         )
         facet = np.zeros(points.shape[0], dtype=np.int64)
     else:
-        phi = 2.0 * math.pi * (np.arange(N_SECTORS) + 0.5) / N_SECTORS  # (12,)
-        along = ((np.arange(CYL_AXIAL) + 0.5) / CYL_AXIAL - 0.5) * shape.length_m  # (3,)
-        radial = _radial(shape.axis, phi)  # np.ndarray[float64, (12, 3)]
+        sectors = N_SECTORS * refine
+        axial = CYL_AXIAL * refine
+        phi = 2.0 * math.pi * (np.arange(sectors) + 0.5) / sectors  # (12k,)
+        along = ((np.arange(axial) + 0.5) / axial - 0.5) * shape.length_m  # (3k,)
+        radial = _radial(shape.axis, phi)  # np.ndarray[float64, (12k, 3)]
         points = (
             shape.center
-            + shape.radius_m * np.repeat(radial, CYL_AXIAL, axis=0)
-            + np.tile(along, N_SECTORS)[:, None] * shape.axis
+            + shape.radius_m * np.repeat(radial, axial, axis=0)
+            + np.tile(along, sectors)[:, None] * shape.axis
         )
-        facet = np.repeat(np.arange(N_SECTORS, dtype=np.int64), CYL_AXIAL)
+        facet = np.repeat(np.arange(N_SECTORS, dtype=np.int64), refine * axial)
     if surface.holes:
         keep = ~in_any_hole(surface, points)  # np.ndarray[bool, (P,)]
         points, facet = points[keep], facet[keep]

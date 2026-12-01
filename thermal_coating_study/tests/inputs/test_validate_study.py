@@ -61,3 +61,21 @@ def test_s4_schedule_mode(example: dict[str, Any], new_findings: Mutate) -> None
     found = new_findings(example)
     assert rules(found) == {"S4"}
     assert found[0].obj == "study.json:schedules.idle"
+
+
+def test_s5_visibility_points_allowed(example: dict[str, Any], new_findings: Mutate) -> None:
+    """36 and 144 visibility points per surface give no finding."""
+    for points in (36, 144):
+        example["study"]["numerics"]["visibility_points_per_surface"] = points
+        assert rules(new_findings(example)) == set()
+
+
+def test_s5_visibility_points_not_36_k2(example: dict[str, Any], new_findings: Mutate) -> None:
+    """100 and 0 visibility points per surface are S5 naming the allowed values."""
+    for points, near in ((100, "36 and 144."), (0, ": 36.")):
+        example["study"]["numerics"]["visibility_points_per_surface"] = points
+        found = new_findings(example)
+        assert [(f.rule, f.obj) for f in found] == [
+            ("S5", "study.json:numerics.visibility_points_per_surface")
+        ]
+        assert "36 k^2" in found[0].message and found[0].message.endswith(near)

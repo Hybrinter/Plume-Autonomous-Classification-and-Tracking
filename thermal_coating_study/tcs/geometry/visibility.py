@@ -6,12 +6,17 @@ Functions
 fibonacci_directions
     A deterministic Fibonacci sphere: point i at ``z = 1 - (2 i + 1) / n`` and azimuth
     ``i`` times the golden angle. Each point stands for the solid angle ``4 pi / n``.
+point_blocks
+    Consecutive point ranges whose rays (above-horizon directions per point) add up to at
+    most ``chunk_rays`` each (a single point with more rays is a block of its own).
 compute_visibility
     For every surface (emitting or receive-only) and every map direction above a facet's
     horizon (``n . d > 0``), one ray from each of the facet's sample points; the
     visibility is the share of those rays that strike nothing (front or back). Directions
     at or below the horizon get 0. Rays start on the surface; the surface itself is
-    excluded except a cylinder of side IN (as in the trace).
+    excluded except a cylinder of side IN (as in the trace). Work arrays are bounded by
+    ``chunk_rays`` rays (plus one ``(F, D)`` tally per surface), not by points x
+    directions; the counts are integers, so the result does not depend on the chunking.
 surface_facets
     The facet slice of one surface.
 map_escaped_fraction
@@ -39,7 +44,7 @@ from scipy.spatial import cKDTree
 
 from ..types import FloatArray
 from .raycast import build_scene, cast
-from .sampling import visibility_points
+from .sampling import POINTS_PER_SURFACE, refine_factor, visibility_points
 from .shapes import Surface
 
 IntArray = npt.NDArray[np.int64]
@@ -80,19 +85,47 @@ def fibonacci_directions(n: int) -> FloatArray:
     return out
 
 
+def point_blocks(rays_per_point: IntArray, chunk_rays: int) -> list[tuple[int, int]]:
+    """Split the sample points into consecutive blocks of about ``chunk_rays`` rays.
+
+    Inputs: rays_per_point (IntArray, (P,)), rays of each point, >= 0; chunk_rays (int),
+    >= 1.
+    Outputs: list[tuple[int, int]], half-open point ranges covering ``0:P`` in order.
+    Notes: greedy: each block takes as many points as fit in ``chunk_rays`` rays, and at
+    least one point.
+    """
+    csum = np.cumsum(rays_per_point)  # np.ndarray[int64, (P,)]
+    n_p = int(rays_per_point.shape[0])
+    blocks: list[tuple[int, int]] = []
+    lo, done = 0, 0
+    while lo < n_p:
+        hi = max(int(np.searchsorted(csum, done + chunk_rays, side="right")), lo + 1)
+        blocks.append((lo, hi))
+        done = int(csum[hi - 1])
+        lo = hi
+    return blocks
+
+
 def compute_visibility(
-    surfaces: tuple[Surface, ...], n_directions: int, chunk_rays: int = 8192
+    surfaces: tuple[Surface, ...],
+    n_directions: int,
+    points_per_surface: int = POINTS_PER_SURFACE,
+    chunk_rays: int = 8192,
 ) -> VisibilityMap:
     """Compute the visibility map of a placed geometry.
 
     Inputs: surfaces (tuple[Surface, ...]); n_directions (int), size of the Fibonacci
-    direction set; chunk_rays (int), rays per cast.
+    direction set; points_per_surface (int), ``36 k^2`` sample points per surface before
+    holes; chunk_rays (int), rays per cast.
     Outputs: VisibilityMap.
     Notes: deterministic (no random numbers). A facet whose sample points all lie in
-    holes keeps visibility 0.
+    holes keeps visibility 0. Raises ValueError for a point count that is not ``36 k^2``.
+    Points are cast in blocks (``point_blocks``) of at most ``chunk_rays`` rays, split
+    again by ``chunk_rays`` when one point alone has more rays.
     """
     if chunk_rays < 1:
         raise ValueError("chunk_rays must be >= 1")
+    refine = refine_factor(points_per_surface)
     scene = build_scene(surfaces)
     dirs = fibonacci_directions(n_directions)  # np.ndarray[float64, (D, 3)]
     n_d = dirs.shape[0]
@@ -102,17 +135,20 @@ def compute_visibility(
     vis_blocks: list[FloatArray] = []
     used_blocks: list[IntArray] = []
     for i, surf in enumerate(surfaces):
-        mp = visibility_points(surf)
+        mp = visibility_points(surf, refine)
         n_f = mp.facet_normals.shape[0]
-        up = (mp.facet_normals[mp.point_facet] @ dirs.T) > 0.0  # (P, D)
-        p_idx, d_idx = np.nonzero(up)  # np.ndarray[int64, (R,)] each
-        escaped = np.zeros(p_idx.size, dtype=np.float64)  # np.ndarray[float64, (R,)]
-        for a in range(0, p_idx.size, chunk_rays):
-            b = min(p_idx.size, a + chunk_rays)
-            hit, _ = cast(scene, mp.points[p_idx[a:b]], dirs[d_idx[a:b]], i)
-            escaped[a:b] = hit < 0
-        flat = mp.point_facet[p_idx] * n_d + d_idx  # np.ndarray[int64, (R,)]
-        tally = np.bincount(flat, weights=escaped, minlength=n_f * n_d)  # (F * D,)
+        facet_up = (mp.facet_normals @ dirs.T) > 0.0  # np.ndarray[bool, (F, D)]
+        per_point = np.count_nonzero(facet_up, axis=1)[mp.point_facet]  # (P,) int64
+        tally = np.zeros(n_f * n_d, dtype=np.int64)  # np.ndarray[int64, (F * D,)]
+        for lo, hi in point_blocks(per_point.astype(np.int64), chunk_rays):
+            p_idx, d_idx = np.nonzero(facet_up[mp.point_facet[lo:hi]])  # (R,) each
+            p_idx += lo
+            for a in range(0, p_idx.size, chunk_rays):
+                b = min(p_idx.size, a + chunk_rays)
+                hit, _ = cast(scene, mp.points[p_idx[a:b]], dirs[d_idx[a:b]], i)
+                esc = hit < 0  # np.ndarray[bool, (b - a,)]
+                flat = mp.point_facet[p_idx[a:b][esc]] * n_d + d_idx[a:b][esc]  # (E,)
+                tally += np.bincount(flat, minlength=n_f * n_d)
         used = np.bincount(mp.point_facet, minlength=n_f).astype(np.int64)  # (F,)
         vis = tally.reshape(n_f, n_d) / np.maximum(used, 1)[:, None]  # (F, D)
         normals.append(mp.facet_normals)

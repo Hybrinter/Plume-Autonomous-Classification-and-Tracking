@@ -2,12 +2,16 @@
 
 Non-obvious behaviour:
     - S5 requires both a ``bol`` and an ``eol`` absorptance on every coating.
+    - S5 requires ``numerics.visibility_points_per_surface`` to be ``36 k^2`` for an
+      integer ``k >= 1``; the message names the nearest allowed values.
     - ``validate_graph_study`` checks that every schedule names modes of the graph's
       power rows or ``off``; it is separate from ``validate_combination`` so that it
       runs once per run, not once per environment.
 
 Satisfies: spec 5.14 rules S3-S6 for the study file.
 """
+
+import math
 
 from ..types import Finding
 from .graph_schema import Graph
@@ -28,6 +32,25 @@ def _not_negative(out: Out, path: str, values: list[tuple[str, float]]) -> None:
     for name, value in values:
         if value < 0.0:
             out.add("S5", f"{path}.{name}", f"{name} must be 0 or more.")
+
+
+def _check_points(out: Out, points: int) -> None:
+    """S5: the visibility point count is ``36 k^2``, ``k >= 1``.
+
+    Inputs: out (Out); points (int). Outputs: None.
+    Notes: the nearest allowed values are ``36 k^2`` and ``36 (k + 1)^2`` with
+    ``k = isqrt(points / 36)``; below 36 only 36 is named.
+    """
+    k = math.isqrt(max(points, 0) // 36)
+    if k >= 1 and 36 * k * k == points:
+        return
+    near = "36" if k < 1 else f"{36 * k * k} and {36 * (k + 1) ** 2}"
+    out.add(
+        "S5",
+        "numerics.visibility_points_per_surface",
+        "visibility_points_per_surface must be 36 k^2 for an integer k >= 1 "
+        f"(36, 144, 324, 576, ...); the nearest allowed: {near}.",
+    )
 
 
 def validate_study(study: Study) -> list[Finding]:
@@ -88,6 +111,7 @@ def validate_study(study: Study) -> list[Finding]:
             ("transient_dt_s", n.transient_dt_s),
         ],
     )
+    _check_points(out, n.visibility_points_per_surface)
     if n.ray_seed < 0:
         out.add("S5", "numerics.ray_seed", "ray_seed must be 0 or more.")
     check_tags(out, [(r.path, r.prov.tag, r.required) for r in study_prov(study)])

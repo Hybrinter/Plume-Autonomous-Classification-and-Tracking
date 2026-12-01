@@ -5,10 +5,10 @@ Key: SHA-256 (hex) over the canonical text of the placed geometry and the settin
 change the numbers. Per surface, in order: id, shape kind, every shape number rounded to
 1e-9 m (as an integer count of nanometres; unit vectors as integers of 1e-9), cylinder
 side, holes in order with the same rounding, the ``receive_only`` flag. Then rays per
-surface, seed, direction count, points per surface (36, fixed by the sampling layout),
-sectors per cylinder and ``TRACE_VERSION``. ``chunk_rays`` is not in the key (the result
-does not depend on it), nor is anything that is not geometry (masses, finishes, sky
-regions, coatings).
+surface, seed, direction count, visibility points per surface (the setting; 36 gives the
+same text, and so the same key, as before it was a setting), sectors per cylinder and
+``TRACE_VERSION``. ``chunk_rays`` is not in the key (the result does not depend on it),
+nor is anything that is not geometry (masses, finishes, sky regions, coatings).
 
 Files are written to ``geometry_<key>.tmp-<pid>.npz`` and renamed into place
 (``os.replace``), so a crash never leaves a half-written file under the final name. A
@@ -40,12 +40,14 @@ class GeometrySettings:
     """Settings of one geometry computation.
 
     Fields: rays_per_surface (int); seed (int); visibility_directions (int);
-    chunk_rays (int), not part of the key.
+    visibility_points (int), ``36 k^2`` sample points per surface; chunk_rays (int), not
+    part of the key.
     """
 
     rays_per_surface: int
     seed: int
     visibility_directions: int
+    visibility_points: int = POINTS_PER_SURFACE
     chunk_rays: int = 8192
 
 
@@ -99,7 +101,7 @@ def canonical_text(surfaces: tuple[Surface, ...], settings: GeometrySettings) ->
         lines.append(f"{s.id}|{_shape_text(s.shape)}|holes[{holes}]|ro={int(s.receive_only)}")
     lines.append(
         f"rays={settings.rays_per_surface};seed={settings.seed};"
-        f"dirs={settings.visibility_directions};points={POINTS_PER_SURFACE};"
+        f"dirs={settings.visibility_directions};points={settings.visibility_points};"
         f"sectors={N_SECTORS};version={TRACE_VERSION}"
     )
     return "\n".join(lines)
@@ -123,7 +125,12 @@ def compute_geometry(surfaces: tuple[Surface, ...], settings: GeometrySettings) 
     tr = trace(
         surfaces, TraceSettings(settings.rays_per_surface, settings.seed, settings.chunk_rays)
     )
-    vm = compute_visibility(surfaces, settings.visibility_directions, settings.chunk_rays)
+    vm = compute_visibility(
+        surfaces,
+        settings.visibility_directions,
+        settings.visibility_points,
+        settings.chunk_rays,
+    )
     return GeometryResult(key=geometry_key(surfaces, settings), trace=tr, visibility=vm)
 
 

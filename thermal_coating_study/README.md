@@ -59,7 +59,7 @@ Options of `run` and where each writes (`<name>` is the `name` of the graph):
 | (none) | every environment in `environments/`, both coating lives, every case | `runs/<name>/` |
 | `--env a,b` | only these environments | replaces only `runs/<name>/<environment>/` of each |
 | `--life bol` or `eol` | only this coating life (default both) | replaces only `runs/<name>/<environment>/<life>/` |
-| `--quick` | 20,000 rays per surface, 500 visibility directions, the first, middle and last value of each `beta_deg` and `duty` list | `runs/<name>__quick/` |
+| `--quick` | 20,000 rays per surface, 500 visibility directions, 36 visibility points per surface, the first, middle and last value of each `beta_deg` and `duty` list | `runs/<name>__quick/` |
 | `--steady` | steady states only | `runs/<name>__steady/` |
 | `--only a,b` | these cases and every case they depend on through `at` | `runs/<name>__partial/` |
 
@@ -86,20 +86,22 @@ uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q
 
 Measured on an idle 4-core machine with the example (`graphs/baseline.json`, three
 environments, four coatings, both coating lives) and the settings of `study.json`
-(800,000 rays per surface, 8000 visibility directions, 1440 flux samples per orbit, orbit
-time step 5 s, repeat tolerance 0.001 K).
+(800,000 rays per surface, 8000 visibility directions, 576 visibility points per surface,
+1440 flux samples per orbit, orbit time step 5 s, repeat tolerance 0.001 K).
 
 | Command | Geometry cached |
 |---|---|
 | `check` | 3 s |
-| `run` | 488 s |
-| `run --steady` | 45 s |
-| `run --quick` | 218 s |
+| `run` | 406 s |
+| `run --steady` | 40 s |
+| `run --quick` | 192 s |
 
-The trace of the three environments takes about 184 s more when the geometry is not cached
-(`check --no-cache`: 186 s). `--quick` has its own geometry (20,000 rays, 500 directions,
-traced in about 10 s) and solves fewer points with the same solver settings. The run
-folder of a full run is about 310 MB; most of it is the history tables.
+The trace of the three environments takes about 550 s when the geometry is not cached
+(measured with `check`: 549 s); it is needed once after every change of a surface, a pose
+or a geometry setting. With 144 visibility points per surface it takes about 270 s.
+`--quick` has its own geometry (20,000 rays, 500 directions, 36 points, traced in about
+10 s) and solves fewer points with the same solver settings. The run folder of a full run
+is about 310 MB; most of it is the history tables.
 
 ## Numerical accuracy
 
@@ -109,19 +111,21 @@ is refined, and the last two lines the same for the repeating orbits of `on_faci
 
 | Setting | Value | Compared with | Largest | RMS |
 |---|---|---|---|---|
-| `visibility_directions` | 8000 | 32,000 | 0.24 K | 0.05 K |
+| `visibility_points_per_surface` | 576 | 1296 | 0.37 K | 0.09 K |
+| `visibility_directions` | 8000 | 16,000 (at 144 points) | 0.20 K | 0.04 K |
 | `flux_steps_per_orbit` | 1440 | 5760 | 0.06 K | 0.01 K |
 | `rays_per_surface` | 200,000 | 800,000 | 0.13 K | 0.03 K |
 | `ray_seed` | another seed at 200,000 rays | | 0.07 K | 0.01 K |
 | `cyclic_dt_s` | 5 s | 1 s | 0.008 K | |
 | `cyclic_tol_k` | 0.02 K | 0.0001 K | 0.03 K | |
 
-With 2000 directions the largest change was 1.1 K, with 360 flux samples 0.29 K, with a
-15 s step 0.04 K. The change from 16,000 to 32,000 directions is still 0.23 K, so more
-directions do not help; the 36 visibility sample points per surface (fixed in the code)
-are the likely limit. These are errors of the numerical method only. The assumed inputs
-(station temperatures, attachment conductances, sky regions) move the temperatures by far
-more.
+The visibility points per surface are the largest of these errors. Against 1296 points
+the largest and the RMS change are 3.3 K and 0.73 K with 36 points, 0.50 K and 0.12 K with
+144, 0.38 K and 0.14 K with 324, 0.37 K and 0.09 K with 576. The error falls slowly and
+not evenly above 144 points. With 2000 directions the largest change was 1.1 K, with 360
+flux samples 0.29 K, with a 15 s step 0.04 K. These are errors of the numerical method
+only. The assumed inputs (station temperatures, attachment conductances, sky regions) move
+the temperatures by far more.
 
 The steady solve is a Newton iteration on the node energy balance; it stops at a residual
 of 1e-6 W. The `energy_imbalance` column of the tables is at most 3e-7 for a steady state.
@@ -202,10 +206,10 @@ Physics:
 - Sun and Earth loads are sampled at 1440 steps per orbit. The direct solar of a sample at
   the eclipse edge is weighted by the sunlit fraction of its interval, so the orbit-mean
   direct solar load does not depend on where the edge falls between two samples.
-- Shaded Sun loads agree with an exact per-ray reference within 0.5 W per surface at the
-  settings of the example (worst case 0.45 W on a face with a clear load of 28.7 W). The
-  sum over the flat payload surfaces is within 3.3 percent at beta 0 and 1.0 percent at
-  beta 75.
+- Shaded Sun loads agree with an exact per-ray reference within 0.1 W per surface at the
+  settings of the example (worst case 0.09 W on a face with a clear load of 5.7 W). The
+  sum over the flat payload surfaces is within 1.0 percent at beta 0 and 0.2 percent at
+  beta 75. With 36 visibility points the worst case was 0.45 W.
 - Surfaces are diffuse and gray in two bands (solar and infrared). Silver Teflon is about
   90 percent specular; the tool treats it as diffuse. There is no specular reflection.
 - Each node has one temperature.
@@ -213,8 +217,9 @@ Physics:
   6378.14 km; Earth infrared and albedo come from a sphere 30 km higher. The umbra is a
   cylinder of the Earth radius; there is no penumbra.
 - Shadow edges are resolved to about 2 deg (the spacing of the 8000 visibility
-  directions) and to 36 sample points per surface. The Sun and Earth directions use the
-  nearest map direction.
+  directions) and to the `visibility_points_per_surface` sample points per surface (576;
+  the value must be 36, 144, 324, 576, ...). The Sun and Earth directions use the nearest
+  map direction.
 - Objects farther than about 1 m are treated as directions (view error 0.05 at 1 m,
   0.013 at 4 m). A near surface farther than 5 m gives a warning (rule K4).
 - Near surfaces of an environment only receive. They do not exchange heat with each
@@ -222,7 +227,10 @@ Physics:
   escaped. For this reason rule G7 is applied to payload surfaces only.
 - Cylinders are the curved surface only, without end caps and without holes. A cylinder
   uses 12 flux facets around its axis; its Sun load is within about -2.3 to +1.2 percent
-  of the exact value. Close an open barrel with disc surfaces, or the trace reports back
+  of the exact value. With more than 36 visibility points, the points of a facet lie on
+  the true circle; a ray from a point near the edge of a facet can pass through the
+  inside of the cylinder, so the visibility of a cylinder near its horizon depends on
+  what is inside it (at most about 0.6 percent of its Sun load). Close an open barrel with disc surfaces, or the trace reports back
   hits (rule G5).
 - Shapes are rectangles, discs and cylinders. Holes are written in the file (`masked_by`);
   there is no automatic contact detection. Rules G3 and G5 find most mistakes.

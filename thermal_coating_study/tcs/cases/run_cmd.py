@@ -4,11 +4,11 @@ notes R1, R2, R16, R17, R19, R26, R30, R32).
 Steps:
     1. Leftovers of a crashed run are removed (R26). ``check`` runs into the temporary
        folder ``<target>.tmp-<pid>`` (``check_cmd.check_inputs`` / ``check_geometry``), with
-       the ``--quick`` reduction (R1: 20,000 rays, 500 directions, beta and duty lists
-       reduced, G6/G7 threshold 0.03) applied after validation. The point references
-       (S4) and the start files (I1) are checked too. With an ERROR, ``validation.md``
-       and ``view.html`` go to the target as ``check`` writes them and nothing is solved
-       (exit code 1).
+       the ``--quick`` reduction (R1: 20,000 rays, 500 directions, 36 visibility points,
+       beta and duty lists reduced, G6/G7 threshold 0.03) applied after validation. The
+       point references (S4) and the start files (I1) are checked too. With an ERROR,
+       ``validation.md`` and ``view.html`` go to the target as ``check`` writes them and
+       nothing is solved (exit code 1).
     2. The cases are solved (``runner.solve_all``), level by level, in a spawn pool of
        ``--workers`` processes (default: the number of CPUs).
     3. Per environment and life: tables, histories, states, flow tables
@@ -88,6 +88,7 @@ from .work import DrawJob, Executor
 
 QUICK_RAYS: int = 20000
 QUICK_DIRECTIONS: int = 500
+QUICK_POINTS: int = 36
 QUICK_TOL: float = 0.03
 FULL_TOL: float = 0.01
 
@@ -97,13 +98,19 @@ class QuickAdjust:
     """The ``--quick`` change of the loaded inputs (R1); a ``check_cmd.InputsHook``."""
 
     def apply(self, inputs: Inputs) -> Inputs:
-        """Fewer rays and directions; reduced grids. Inputs: inputs. Outputs: Inputs."""
+        """Fewer rays, directions and visibility points; reduced grids.
+
+        Inputs: inputs (Inputs). Outputs: Inputs.
+        """
         study = inputs.study
         if study is not None:
             numerics = replace(
                 study.numerics,
                 rays_per_surface=min(study.numerics.rays_per_surface, QUICK_RAYS),
                 visibility_directions=min(study.numerics.visibility_directions, QUICK_DIRECTIONS),
+                visibility_points_per_surface=min(
+                    study.numerics.visibility_points_per_surface, QUICK_POINTS
+                ),
             )
             study = replace(study, numerics=numerics)
         envs = tuple(quick_env(env) for env in inputs.environments)

@@ -14,6 +14,7 @@ from tcs.geometry.visibility import (
     compute_visibility,
     fibonacci_directions,
     map_escaped_fraction,
+    point_blocks,
     surface_facets,
 )
 from tcs.radiation import parallel_rect_view_factor
@@ -98,3 +99,66 @@ def test_disc_map_has_one_facet() -> None:
     vm = compute_visibility((Surface("d", make_disc(np.zeros(3), -Z, 0.1)),), 200)
     assert vm.facet_normals.shape == (1, 3) and vm.points_used[0] == 36
     assert np.allclose(vm.facet_normals[0], -Z)
+
+
+def _clip(poly: list[np.ndarray], w: np.ndarray, c: float) -> list[np.ndarray]:
+    """Part of a convex polygon (2D) with w . p <= c (Sutherland-Hodgman)."""
+    out: list[np.ndarray] = []
+    for i, p in enumerate(poly):
+        q = poly[(i + 1) % len(poly)]
+        fp, fq = float(w @ p) - c, float(w @ q) - c
+        if fp <= 0.0:
+            out.append(p)
+        if fp * fq < 0.0:
+            out.append(p + fp / (fp - fq) * (q - p))
+    return out
+
+
+def _area(poly: list[np.ndarray]) -> float:
+    """Shoelace area of a 2D polygon."""
+    x, y = np.array([p[0] for p in poly]), np.array([p[1] for p in poly])
+    return 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+
+
+def test_shadow_edge_converges_with_points() -> None:
+    """A half-plane blocker's oblique shadow edge: 144 points beat 36; 576 within 0.002.
+
+    The blocker is a 20 m square 1 m above the unit plate, its edge at 0.3 rad to x,
+    placed so that along map direction 5 of 50 the shadow edge passes through
+    (0.47, 0.53). The exact visible share is the clipped area of the unit square.
+    Measured errors: 0.0115 (36), -0.0024 (144), -0.0007 (576).
+    """
+    a, j = 0.3, 5
+    d = fibonacci_directions(50)[j]
+    shift = d[:2] / d[2]
+    u = np.array([math.cos(a), math.sin(a), 0.0])
+    w = np.array([math.sin(a), -math.cos(a), 0.0])
+    b = np.array([0.47 + shift[0], 0.53 + shift[1], 1.0])
+    plate = Surface("e", make_rect(np.zeros(3), np.array([1.0, 0, 0]), np.array([0, 1.0, 0])))
+    blocker = Surface("b", make_rect(b - 10 * u, 20 * u, 20 * w), receive_only=True)
+    square = [np.array(p, dtype=float) for p in ((0, 0), (1, 0), (1, 1), (0, 1))]
+    exact = _area(_clip(square, w[:2], float(w[:2] @ (b[:2] - shift))))
+    err = {
+        n: abs(float(compute_visibility((plate, blocker), 50, n).vis[0, j]) - exact)
+        for n in (36, 144, 576)
+    }
+    assert 0.3 < exact < 0.7
+    assert err[144] < err[36]
+    assert err[576] < 0.002
+
+
+def test_map_does_not_depend_on_chunking() -> None:
+    """144 points: one ray per cast and 8192 rays per cast give the same map."""
+    faces = (_plate(0.0, True, "a"), _plate(0.7, False, "b"))
+    vm1 = compute_visibility(faces, 100, 144, chunk_rays=1)
+    vm2 = compute_visibility(faces, 100, 144, chunk_rays=8192)
+    assert np.array_equal(vm1.vis, vm2.vis)
+    assert vm1.points_used.tolist() == [144, 144]
+
+
+def test_point_blocks_bound_rays() -> None:
+    """Blocks cover all points in order with at most chunk rays (or one point) each."""
+    rays = np.array([3, 2, 5, 9, 1, 1, 4], dtype=np.int64)
+    blocks = point_blocks(rays, 6)
+    assert blocks == [(0, 2), (2, 3), (3, 4), (4, 7)]
+    assert point_blocks(np.zeros(0, dtype=np.int64), 6) == []

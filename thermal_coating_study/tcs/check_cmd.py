@@ -132,7 +132,9 @@ def _geometry(
     Outputs: GeometryResult.
     """
     n = study.numerics
-    settings = GeometrySettings(n.rays_per_surface, n.ray_seed, n.visibility_directions)
+    settings = GeometrySettings(
+        n.rays_per_surface, n.ray_seed, n.visibility_directions, n.visibility_points_per_surface
+    )
     surfaces = placed.kernel()
     key = geometry_key(surfaces, settings)
     if key in state.memo:

@@ -46,6 +46,14 @@ def test_key_changes_with_what_matters() -> None:
     assert geometry_key(tuple(reversed(_geom())), SET) != k0
 
 
+def test_key_of_36_points_is_unchanged() -> None:
+    """36 points give the key pinned before the point count was a setting; 144 do not."""
+    assert SET.visibility_points == 36
+    k0 = geometry_key(_geom(), SET)
+    assert k0 == "0ef7ab73a076a54c4d08153753e6da6be327453dc89f193055067f21524b4e9b"
+    assert geometry_key(_geom(), replace(SET, visibility_points=144)) != k0
+
+
 def test_key_changes_with_version(monkeypatch: pytest.MonkeyPatch) -> None:
     """A new trace version gives a new key."""
     k0 = geometry_key(_geom(), SET)

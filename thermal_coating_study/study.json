@@ -20,5 +20,5 @@
     "heater": {"kind": "constant", "mode": "heater"},
     "imaging": {"kind": "noon_window", "on_mode": "imaging", "off_mode": "idle", "duty": 0.5, "note": "one window per orbit centred on orbit noon, duty x period long, clipped to the sunlit arc (no imaging in eclipse, INPUTS 2.2)"}
   },
-  "numerics": {"rays_per_surface": 800000, "ray_seed": 20261125, "max_back_hit": 0.001, "visibility_directions": 8000, "flux_steps_per_orbit": 1440, "cyclic_dt_s": 5.0, "cyclic_tol_k": 0.001, "cyclic_max_orbits": 2000, "transient_dt_s": 15.0}
+  "numerics": {"rays_per_surface": 800000, "ray_seed": 20261125, "max_back_hit": 0.001, "visibility_directions": 8000, "visibility_points_per_surface": 576, "flux_steps_per_orbit": 1440, "cyclic_dt_s": 5.0, "cyclic_tol_k": 0.001, "cyclic_max_orbits": 2000, "transient_dt_s": 15.0}
 }

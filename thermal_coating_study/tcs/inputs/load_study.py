@@ -69,6 +69,7 @@ def _read_numerics(f: Fields) -> Numerics:
         ray_seed=f.integer("ray_seed"),
         max_back_hit=f.number("max_back_hit"),
         visibility_directions=f.integer("visibility_directions"),
+        visibility_points_per_surface=f.integer("visibility_points_per_surface"),
         flux_steps_per_orbit=f.integer("flux_steps_per_orbit"),
         cyclic_dt_s=f.number("cyclic_dt_s"),
         cyclic_tol_k=f.number("cyclic_tol_k"),

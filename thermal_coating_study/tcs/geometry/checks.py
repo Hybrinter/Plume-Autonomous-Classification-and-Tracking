@@ -15,7 +15,9 @@ Static rules (``static_checks``, per environment and every pose used):
       1e-6 m^2. A net area of zero or less is an ERROR under G4 (the trace cannot start a
       ray on it).
     - K4 (WARN): a near surface whose sample points all lie farther than 5 m from the box
-      around the payload surfaces.
+      around the payload surfaces. It uses the base 36-point layout (refinement 1) and the
+      corners whatever ``visibility_points_per_surface`` is, so the warning does not
+      depend on a numerical setting.
 
 Overlap areas and the coplanar test are in ``overlap.py``.
 
@@ -227,7 +229,7 @@ def _g4_k4(graph: Graph, env: Environment, pose: str) -> list[Finding]:
         for s in env_node.surfaces:
             pts = np.concatenate(
                 [
-                    visibility_points(Surface(s.id, shapes[s.id])).points,
+                    visibility_points(Surface(s.id, shapes[s.id]), 1).points,
                     corner_points(shapes[s.id]),
                 ]
             )

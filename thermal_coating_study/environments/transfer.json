@@ -1,0 +1,37 @@
+{
+  "schema": "tcs-env/1",
+  "name": "transfer",
+  "description": "Off-facility, on the transfer tray held by the robotic arm, away from the station: open sky, unknown orientation. The tray floats (the arm is only weakly connected and is left out). Installed as environments/transfer.json.",
+  "frame": "Tray frame, metres. Origin at the centre of the mount footprint on the tray surface; +z away from the tray.",
+  "attitude": {"kind": "free", "set": "axis_aligned_24", "note": "orientation is not known (INPUTS 2.1): the 24 axis-aligned orientations of the tray frame in LVLH are an axis of every sweep"},
+  "placement": {"origin_m": [0.0, 0.0, 0.0], "rotate": [], "tag": "ASSUMED"},
+  "mount": {"to": "tray", "g_w_per_k": 1.0, "tag": "ASSUMED", "src": "research/conduction_network.md", "note": "plain bolts on the tray"},
+  "finishes": {
+    "tray_anodize": {"absorptance": 0.435, "emittance": 0.84, "tag": "ASSUMED", "note": "clear anodize, aged; the tray is not ours to coat. The tray finish is the largest unknown of this phase"}
+  },
+  "nodes": [
+    {"id": "tray", "label": "Transfer tray", "kind": "diffusion", "view_xy": [6, 10], "heat_capacity_j_per_k": 18000.0, "tag": "ASSUMED", "note": "about 20 kg of aluminum",
+     "surfaces": [
+       {"id": "tray_top", "normal": "+z", "x_m": [-0.5, 0.5], "y_m": [-0.5, 0.5], "z_m": 0.0, "masked_by": ["mount_footprint"], "finish": "tray_anodize", "tag": "ASSUMED", "note": "1 m^2"},
+       {"id": "tray_bottom", "normal": "-z", "x_m": [-0.5, 0.5], "y_m": [-0.5, 0.5], "z_m": 0.0, "finish": "tray_anodize", "tag": "ASSUMED"}
+     ]}
+  ],
+  "conductors": [],
+  "sky": [],
+  "reference_loads": {"attitude": 0, "flux": "cold", "beta_deg": [0, 75]},
+  "cases": [
+    {"id": "steady_cold", "title": "Steady state, unpowered, stowed, cold flux set, all orientations", "kind": "steady_sweep", "pose": "stowed", "flux": "cold", "schedule": "off", "beta_deg": [-75, -45, 0, 45, 75]},
+    {"id": "steady_hot", "title": "Steady state, unpowered, stowed, hot flux set, all orientations", "kind": "steady_sweep", "pose": "stowed", "flux": "hot", "schedule": "off", "beta_deg": [-75, -45, 0, 45, 75]},
+    {"id": "orbit_cold", "title": "Repeating orbit at the coldest steady point", "kind": "cyclic_sweep", "at": [{"case": "steady_cold", "pick": "min_cold_margin"}], "time_charts": [{"pick": "min_cold_margin"}]},
+    {"id": "orbit_hot", "title": "Repeating orbit at the warmest steady point", "kind": "cyclic_sweep", "at": [{"case": "steady_hot", "pick": "min_hot_margin"}], "time_charts": [{"pick": "min_hot_margin"}]},
+    {"id": "cooldown", "title": "Cooldown from 20 C at the coldest steady point", "kind": "transient", "at": {"case": "steady_cold", "pick": "min_cold_margin"}, "start": {"uniform_c": 20.0}, "schedule": "off", "duration_h": 72.0}
+  ],
+  "bars": [
+    {"id": "steady", "title": "Transfer, unpowered, steady states over all orientations", "hot_cases": ["steady_hot"], "cold_cases": ["steady_cold"]},
+    {"id": "orbit", "title": "Transfer, unpowered, repeating orbit at the extreme points", "hot_cases": ["orbit_hot"], "cold_cases": ["orbit_cold"]}
+  ],
+  "heatflow": [
+    {"case": "steady_cold", "pick": "min_cold_margin"},
+    {"case": "steady_hot", "pick": "min_hot_margin"}
+  ]
+}

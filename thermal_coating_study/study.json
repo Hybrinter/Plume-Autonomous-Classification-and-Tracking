@@ -1,0 +1,24 @@
+{
+  "schema": "tcs-study/1",
+  "description": "What is the same for every payload and every environment: the candidate coatings, the orbit, the hot and cold flux sets, the power schedules and the numerical settings. Installed as study.json.",
+  "coatings": [
+    {"id": "az93", "label": "AZ-93", "color": "#0072b2", "absorptance": {"bol": 0.15, "eol": 0.16}, "emittance": 0.87, "tag": "DERIVED", "src": "INPUTS 8A.1; research/coating_values_check.md", "note": "eol = 6 months (upper 0.18). Emittance is hemispherical: 0.91 normal (VERIFIED) x 0.955 (textbook ratio, ASSUMED). Nonspecular; meets the 10 percent specular limit (research/coating_requirements.md)"},
+    {"id": "azw_la2", "label": "AZW/LA-II", "color": "#cc79a7", "absorptance": {"bol": 0.09, "eol": 0.1}, "emittance": 0.87, "tag": "DERIVED", "src": "research/coating_requirements.md 4.2", "note": "vendor values: absorptance 0.09 +/- 0.02 at 10 mil or more; eol = 6 months, taken from +0.03 after 4 years (upper 0.12). Emittance is hemispherical: 0.91 normal x 0.955. Nonspecular. To confirm: price, lead time, adhesion of the thick film (7 to 13 mil) at edges and in thermal cycling"},
+    {"id": "silver_teflon_10mil", "label": "Silver Teflon 10 mil", "color": "#e69f00", "absorptance": {"bol": 0.08, "eol": 0.1}, "emittance": 0.81, "min_temp_c": -40.0, "tag": "DERIVED", "src": "INPUTS 8A.1; research/coating_values_check.md", "note": "eol is the specification limit, conservative for the hot case (0.09 expected at 6 months, upper 0.11). Emittance is hemispherical, from 0.85 to 0.88 normal. Limitations: about 90 percent specular (treated as diffuse here), over the 10 percent specular limit as written, so it needs agreement from NASA through Aegis; a flammability analysis (0.31 mm with adhesive); adhesive: 3M service rating -40 C, Sheldahl continuous -60 C, untested for this use below -45 C, so a cold-soak coupon test"},
+    {"id": "silver_teflon_5mil", "label": "Silver Teflon 5 mil", "color": "#009e73", "absorptance": {"bol": 0.075, "eol": 0.09}, "emittance": 0.76, "min_temp_c": -40.0, "tag": "VERIFIED", "src": "INPUTS 8A.1; research/coating_values_check.md", "note": "eol is the specification limit, conservative for the hot case (0.08 expected at 6 months, upper 0.10). Emittance is hemispherical (calorimetric 0.76; 0.78 to 0.81 normal). Limitations: about 90 percent specular (treated as diffuse here), over the 10 percent specular limit as written, so it needs agreement from NASA through Aegis; adhesive rating as for the 10 mil tape (independent of film thickness), so a cold-soak coupon test"}
+  ],
+  "orbit": {"altitude_m": 410000.0, "albedo_sza_correction": true, "tag": "VERIFIED", "src": "INPUTS 8A.2"},
+  "flux_sets": {
+    "hot": {"solar_w_per_m2": 1414.0, "albedo": 0.31, "olr_w_per_m2": 274.0, "tag": "VERIFIED", "src": "research/orbital_heating.md"},
+    "cold": {"solar_w_per_m2": 1322.0, "albedo": 0.16, "olr_w_per_m2": 200.0, "tag": "VERIFIED", "src": "research/orbital_heating.md"}
+  },
+  "space_temp_k": 3.0,
+  "guideline_c": {"min": -46.0, "max": 55.0, "tag": "GIVEN", "src": "INPUTS 2.3", "note": "the provider's design recommendation for unpowered hardware; not a hard requirement. Drawn on charts in grey"},
+  "schedules": {
+    "off": {"kind": "constant", "mode": "off"},
+    "idle": {"kind": "constant", "mode": "idle"},
+    "heater": {"kind": "constant", "mode": "heater"},
+    "imaging": {"kind": "noon_window", "on_mode": "imaging", "off_mode": "idle", "duty": 0.5, "note": "one window per orbit centred on orbit noon, duty x period long, clipped to the sunlit arc (no imaging in eclipse, INPUTS 2.2)"}
+  },
+  "numerics": {"rays_per_surface": 800000, "ray_seed": 20261125, "max_back_hit": 0.001, "visibility_directions": 8000, "visibility_points_per_surface": 576, "flux_steps_per_orbit": 1440, "cyclic_dt_s": 5.0, "cyclic_tol_k": 0.001, "cyclic_max_orbits": 2000, "transient_dt_s": 15.0}
+}

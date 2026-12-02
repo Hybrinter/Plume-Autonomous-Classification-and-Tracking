@@ -681,7 +681,7 @@ reuse the cached trace.
    other analyses report. Which quantities are wanted for a comparison (for example the
    load totals of section 3.1, or an equivalent sink temperature per face)? A fact for
    this point (section 13, item 16): the hot bound of the installed baseline is far
-   above the repeating orbit (reduced trace, not the full-accuracy run).
+   above the repeating orbit (34 K or more on `on_facility` in the full-accuracy run).
 4. Specular Silver Teflon. The diffuse treatment is now a limit of the main result,
    not of one candidate.
 5. Documents. `design/DESIGN.md` (revision 5) specifies the coating trade. Options: a
@@ -751,11 +751,14 @@ and `README.md` describe the result.
     `cases/baseline.json` is `{"x": "ram", "z": "nadir"}`, index 0, the identity, as a
     placeholder (open point 2). The LVLH convention of the tool is +x ram, +y starboard,
     +z nadir.
-16. Hot bound of the installed baseline. With a reduced trace, not the full-accuracy run,
-    the hot bound of `on_facility` is 31 K or more above the repeating-orbit peak on every
-    node. The envelope loads sum to 36.6 W against 27.4 W for the largest total load of a
-    single instant (flux set `high_combined`), and the bound has the constant power of
-    the imaging mode. This bears on open point 3.
+16. Hot bound of the installed baseline. In the full-accuracy run of the installed case
+    file (2026-12-02, `margins.csv`), the hot bound of `on_facility` in the operating
+    regime is 34 K to 48 K above the highest repeating-orbit peak of each node, and the
+    cold bound is 5 K to 7 K below the lowest peak. The envelope loads sum to 36.4 W
+    against 26.4 W for the largest total load of a single instant (flux set
+    `high_combined`), and the bound has the constant power of the imaging mode. Rule B1
+    reports no violation. The bracket holds, but the hot bound is loose. This bears on
+    open point 3.
 17. `duty`. Section 4.1 lists one value for each point field. `duty` is optional: left
     out, the case takes the duty of its schedule. A `constant` schedule takes no duty
     (S5).

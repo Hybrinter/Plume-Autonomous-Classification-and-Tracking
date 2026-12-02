@@ -1,14 +1,14 @@
 """Incident Sun, albedo and Earth infrared per surface of a placed geometry, with the
 visibility map and the sky regions (spec 5.6 step 7, notes R6, R9, R10).
 
-Two steps, so a sweep is cheap:
+Two steps, so many betas (the beta search of a hot bound) are cheap:
 
 1. ``prepare_view`` (once per geometry, frame pair and region set): facet normals in LVLH,
    and the weight of every Earth-cap element of ``env.earth_cap`` for every facet:
    ``vis_f(d_i) * (share of element i outside every region)``; the share is tested on
    8 x 8 area-weighted sub-points of the element (``env.earth_cap_samples``), because a
    ring of the kept grid spans about 3.3 deg of nadir angle near nadir. Nothing here
-   depends on beta or the flux set, so it serves every beta of a sweep.
+   depends on beta or the flux set, so it serves every beta of a beta search.
 2. ``incident_loads`` (per beta and flux set): the Sun weight of every facet at every time
    step, then one call of the kept ``env.face_fluxes`` with the facet normals and both
    weights; facets are summed into surfaces with their area shares (R6). With

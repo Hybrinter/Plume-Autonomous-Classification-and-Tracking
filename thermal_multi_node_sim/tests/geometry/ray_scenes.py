@@ -3,7 +3,8 @@
 Every shape kind, holes on emitters and on targets, parts set into holes, two faces in
 one plane back to back, tiles that share an edge, cylinders of both sides (the bore
 sees itself), sizes from 1e-3 m to 30 m, turned and moved copies, and rays that lie in
-a target plane (zero denominator) or end on a shared edge or a hole rim.
+a target plane (zero denominator) or end on a shared edge or a hole rim. For the pruning
+of the visibility map: a closed box and targets set on the thresholds of its tests.
 """
 
 import math
@@ -168,6 +169,72 @@ def all_scenes() -> list[tuple[str, tuple[Surface, ...]]]:
     out.append(("box_1mm", scaled(box_with_parts(), 1e-3)))
     out.append(("tiles_30m", scaled(tiles(), 30.0)))
     out.append(("cylinders_1mm_moved", moved(scaled(cylinders(), 1e-3), 2.2, (0.01, 0.0, -0.02))))
+    return out
+
+
+def closed_box() -> tuple[Surface, ...]:
+    """Closed inward unit box with a plate, a disc and a shelf inside: every ray from
+    every surface strikes something."""
+    return (
+        Surface("floor", rect((0, 0, 0), (1, 0, 0), (0, 1, 0))),
+        Surface("lid", rect((0, 0, 1), (0, 1, 0), (1, 0, 0))),
+        Surface("x0", rect((0, 0, 0), (0, 1, 0), (0, 0, 1))),
+        Surface("x1", rect((1, 0, 0), (0, 0, 1), (0, 1, 0))),
+        Surface("y0", rect((0, 0, 0), (0, 0, 1), (1, 0, 0))),
+        Surface("y1", rect((0, 1, 0), (1, 0, 0), (0, 0, 1))),
+        Surface("plate", rect((0.3, 0.3, 0.4), (0.4, 0, 0), (0, 0.4, 0))),
+        Surface("disc", make_disc(np.array([0.5, 0.5, 0.7]), -Z, 0.2)),
+        Surface("shelf", rect((0.0, 0.0, 0.5), (0.3, 0, 0), (0, 1.0, 0))),
+    )
+
+
+def threshold_scene() -> tuple[Surface, ...]:
+    """Targets on the thresholds of the pruning tests for the unit plate ``base``: a
+    plate whose edges the base corners reach exactly along ``(1, 0, 1) / sqrt 2``, a
+    coplanar plate and a wall that touch the base along an edge, a disc whose rim is
+    above a base edge, and a plate with a hole above the base."""
+    hole = rect((0.25, 0.25, 0.6), (0.5, 0, 0), (0, 0.5, 0))
+    return (
+        Surface("base", rect((0, 0, 0), (1, 0, 0), (0, 1, 0))),
+        Surface("edge_on", rect((1, 0, 1), (0, 1, 0), (1, 0, 0))),
+        Surface("beside", rect((-1, 0, 0), (1, 0, 0), (0, 1, 0))),
+        Surface("wall", rect((0, 1, 0), (1, 0, 0), (0, 0, 1))),
+        Surface("rim", make_disc(np.array([-0.5, 0.5, 1.0]), -Z, 0.5)),
+        Surface("holed", rect((0, 0, 0.6), (0, 1, 0), (1, 0, 0)), holes=(hole,)),
+        Surface("under", rect((0, 0, -0.5), (1, 0, 0), (0, 1, 0))),
+    )
+
+
+def threshold_directions() -> np.ndarray:
+    """Directions that put corners of ``threshold_scene``'s base on target edges, and
+    directions in the base plane."""
+    d = np.array(
+        [
+            (1, 0, 1),
+            (0, 0, 1),
+            (-1, 0, 1),
+            (0, 1, 1),
+            (1, 1, 1),
+            (-1, 0, 0),
+            (1, 0, 0),
+            (0, -1, 1),
+            (1, 0, 0.4),
+            (0, 1, -1),
+        ],
+        dtype=float,
+    )
+    out: np.ndarray = d / np.linalg.norm(d, axis=1, keepdims=True)
+    return out
+
+
+def prune_scenes() -> list[tuple[str, tuple[Surface, ...]]]:
+    """Scenes for the pruning: every scene of ``all_scenes``, the closed box, the
+    threshold scene, and the base scenes scaled by 1e-3 and by 30."""
+    extra = [("closed_box", closed_box()), ("threshold", threshold_scene())]
+    base = [*all_scenes()[:5], *extra]
+    out = [*all_scenes(), *extra, ("threshold_moved", moved(threshold_scene(), 0.7, (0, 1, 2)))]
+    for factor, tag in ((1e-3, "x1e-3"), (30.0, "x30")):
+        out += [(f"{name}_{tag}", scaled(surfs, factor)) for name, surfs in base]
     return out
 
 

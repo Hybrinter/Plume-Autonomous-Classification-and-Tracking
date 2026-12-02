@@ -16,7 +16,7 @@ from tcs.geometry import kernels
 from tcs.geometry.packed import candidate_lists, pack_scene
 from tcs.geometry.raycast import build_scene, cast, hit_distances
 from tcs.geometry.rows import warm_up
-from tcs.geometry.sampling import cosine_directions
+from tcs.geometry.sampling import cosine_directions, visibility_points
 from tcs.geometry.shapes import Surface
 from tcs.geometry.trace import (
     TraceSettings,
@@ -25,6 +25,8 @@ from tcs.geometry.trace import (
     trace_row_numpy,
 )
 from tcs.geometry.visibility import (
+    emitter_corners,
+    fibonacci_directions,
     prepare_visibility,
     visibility_row_compiled,
     visibility_row_numpy,
@@ -35,6 +37,7 @@ NEEDS_NUMBA = pytest.mark.skipif(
     not accel.numba_available(), reason=f"Numba is not available: {accel.fallback_reason()}"
 )
 SCENES = ray_scenes.all_scenes()
+PRUNE_SCENES = ray_scenes.prune_scenes()
 TOOL_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -144,6 +147,50 @@ def test_any_hit_equals_cast_escapes(name: str, surfs: tuple[Surface, ...]) -> N
         up = (normals @ g.T) > 0.0
         esc_c = kernels.cast_any(packed, p, g, cands[i], i)
         assert np.array_equal(esc_c[up], esc[up]), (name, i)
+
+
+@NEEDS_NUMBA
+@pytest.mark.parametrize(("name", "surfs"), PRUNE_SCENES, ids=[n for n, _ in PRUNE_SCENES])
+def test_pruned_escapes_equal_unpruned_escapes(name: str, surfs: tuple[Surface, ...]) -> None:
+    """Per ray, the visibility kernel gives the same escapes with and without pruning,
+    over all surfaces and over the candidate lists, in every direction (also below the
+    horizon and on the threshold directions)."""
+    packed = pack_scene(build_scene(surfs))
+    cands = candidate_lists(surfs)
+    every = np.arange(len(surfs), dtype=np.int64)
+    dirs = np.concatenate([fibonacci_directions(400), ray_scenes.threshold_directions()])
+    for i, surf in enumerate(surfs):
+        pts = visibility_points(surf, 2).points
+        corners = emitter_corners(surf)
+        for cand in (every, cands[i]):
+            plain = kernels.cast_any(packed, pts, dirs, cand, i)
+            pruned = kernels.cast_any(packed, pts, dirs, cand, i, corners)
+            assert np.array_equal(plain, pruned), (name, i)
+
+
+@NEEDS_NUMBA
+def test_pruning_decides_cells() -> None:
+    """The pruning is used: in the closed box whole directions of the inner plate and
+    disc are decided blocked; a plate facing away from the only other plate is left with
+    no target in some directions; a cylinder gets no corners."""
+
+    def stats(surfs: tuple[Surface, ...], i: int) -> np.ndarray:
+        packed = pack_scene(build_scene(surfs))
+        dirs = fibonacci_directions(300)
+        tally = np.zeros(300, dtype=np.int64)
+        pts = visibility_points(surfs[i], 1).points
+        up = np.ones(300, dtype=np.bool_)
+        cand = candidate_lists(surfs)[i]
+        out: np.ndarray = kernels.run_visibility_facet(
+            packed, pts, dirs, up, cand, i, emitter_corners(surfs[i]), tally
+        )
+        return out
+
+    box = ray_scenes.closed_box()
+    assert stats(box, 6)[2] > 0 and stats(box, 7)[2] > 0
+    lone = (*ray_scenes.back_to_back()[:1], ray_scenes.back_to_back()[3])
+    assert stats(lone, 1)[3] > 0
+    assert emitter_corners(ray_scenes.cylinders()[0]).shape == (0, 3)
 
 
 def test_candidate_lists() -> None:

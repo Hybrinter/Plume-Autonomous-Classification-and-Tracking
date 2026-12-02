@@ -28,7 +28,12 @@ visibility_row, visibility_row_numpy, visibility_row_compiled
     is the loop body of the map before the compiled kernels, unchanged (``chunk_rays``
     acts on it only). The compiled one computes the sample points and the horizon mask
     in numpy as before and calls ``kernels.visibility_facet`` once per facet; it imports
-    the kernel module at its first call. Rows share no mutable state.
+    the kernel module at its first call. Rows share no mutable state. With
+    ``plan.prune`` (the default) it passes the corners of a flat surface so that the
+    kernel prunes targets per direction (see ``kernels``); the rows are equal with and
+    without it.
+emitter_corners
+    Four corners of a flat region that holds the sample points of a flat surface.
 visibility_candidates
     Number of candidate surfaces of a row, a cost measure.
 assemble_visibility
@@ -52,7 +57,7 @@ DirectionLookup
 VisibilityPlan, VisibilityRow
     What the rows of one map share, and the result of one surface.
 
-Satisfies: speed-up spec 4.1, 4.2 items 1, 5 and 6.
+Satisfies: speed-up spec 4.1, 4.2 items 1, 5 and 6; 9.2 item 1.
 """
 
 import math
@@ -68,7 +73,7 @@ from ..types import FloatArray
 from .packed import PackedScene, candidate_lists, pack_scene
 from .raycast import Scene, build_scene, cast
 from .sampling import POINTS_PER_SURFACE, refine_factor, visibility_points
-from .shapes import Surface
+from .shapes import ShapeKind, Surface, perpendicular_basis
 
 IntArray = npt.NDArray[np.int64]
 
@@ -135,7 +140,9 @@ class VisibilityPlan:
 
     Fields: surfaces (tuple[Surface, ...]); refine (int), point refinement ``k``;
     chunk_rays (int), rays per numpy cast; scene (Scene); dirs (FloatArray, (D, 3)), map
-    directions; packed (PackedScene); candidates (tuple[IntArray, ...]), per surface.
+    directions; packed (PackedScene); candidates (tuple[IntArray, ...]), per surface;
+    prune (bool), the compiled rows prune the targets of a flat facet (the rows are
+    equal either way; False is for the tests).
     """
 
     surfaces: tuple[Surface, ...]
@@ -145,6 +152,7 @@ class VisibilityPlan:
     dirs: FloatArray  # np.ndarray[float64, (D, 3)]
     packed: PackedScene
     candidates: tuple[IntArray, ...]
+    prune: bool = True
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -167,10 +175,11 @@ def prepare_visibility(
     n_directions: int,
     points_per_surface: int = POINTS_PER_SURFACE,
     chunk_rays: int = 8192,
+    prune: bool = True,
 ) -> VisibilityPlan:
     """Check the inputs of a map and build what its rows share.
 
-    Inputs: as ``compute_visibility``.
+    Inputs: as ``compute_visibility``; prune (bool), see VisibilityPlan.
     Outputs: VisibilityPlan.
     Notes: raises the ValueErrors of ``compute_visibility`` in the same order
     (``chunk_rays``, the point count, ``build_scene``, the direction count).
@@ -188,7 +197,28 @@ def prepare_visibility(
         dirs=dirs,
         packed=pack_scene(scene),
         candidates=candidate_lists(surfaces),
+        prune=prune,
     )
+
+
+def emitter_corners(surface: Surface) -> FloatArray:
+    """Corners of a flat region of the plane of a surface that holds its sample points.
+
+    Inputs: surface (Surface).
+    Outputs: FloatArray, (4, 3): the four corners of a rectangle, or of the square
+    ``centre +- r e1 +- r e2`` around a disc (``e1``, ``e2`` of ``perpendicular_basis``,
+    as in ``visibility_points``); (0, 3) for a cylinder (no pruning).
+    Notes: holes of the surface are ignored: they only remove points.
+    """
+    sh = surface.shape
+    if sh.kind is ShapeKind.RECT:
+        c, u, v = sh.corner, sh.edge_u, sh.edge_v
+        return np.array([c, c + u, c + v, (c + u) + v])
+    if sh.kind is ShapeKind.DISC:
+        e1, e2 = perpendicular_basis(sh.normal)
+        r = sh.radius_m
+        return np.array([sh.center + (a * r) * e1 + (b * r) * e2 for a in (-1, 1) for b in (-1, 1)])
+    return np.zeros((0, 3), dtype=np.float64)
 
 
 def visibility_row_numpy(plan: VisibilityPlan, i: int) -> VisibilityRow:
@@ -230,7 +260,9 @@ def visibility_row_compiled(plan: VisibilityPlan, i: int) -> VisibilityRow:
     Outputs: VisibilityRow.
     Notes: the sample points and the horizon mask ``facet_normals @ dirs.T > 0`` are
     computed in numpy as in ``visibility_row_numpy``; the kernel tests the candidates of
-    surface i only. Imports ``kernels`` (and so Numba) at the first call.
+    surface i only. Imports ``kernels`` (and so Numba) at the first call. With
+    ``plan.prune`` the kernel gets ``emitter_corners`` of the surface (none for a
+    cylinder) and prunes; the result is the same.
     """
     from . import kernels  # lazy: only the compiled path imports Numba
 
@@ -240,12 +272,14 @@ def visibility_row_compiled(plan: VisibilityPlan, i: int) -> VisibilityRow:
     n_f = mp.facet_normals.shape[0]
     facet_up = (mp.facet_normals @ dirs.T) > 0.0  # np.ndarray[bool, (F, D)]
     tally = np.zeros((n_f, n_d), dtype=np.int64)  # np.ndarray[int64, (F, D)]
+    corners = emitter_corners(plan.surfaces[i]) if plan.prune else np.zeros((0, 3))  # (4, 3)
     for f in range(n_f):
         pts = np.ascontiguousarray(mp.points[mp.point_facet == f])  # (P_f, 3)
         if pts.shape[0] == 0:
             continue
         up = np.ascontiguousarray(facet_up[f])  # np.ndarray[bool, (D,)]
-        kernels.run_visibility_facet(plan.packed, pts, dirs, up, plan.candidates[i], i, tally[f])
+        cand = plan.candidates[i]
+        kernels.run_visibility_facet(plan.packed, pts, dirs, up, cand, i, corners, tally[f])
     used = np.bincount(mp.point_facet, minlength=n_f).astype(np.int64)  # (F,)
     return VisibilityRow(
         facet_normals=mp.facet_normals,

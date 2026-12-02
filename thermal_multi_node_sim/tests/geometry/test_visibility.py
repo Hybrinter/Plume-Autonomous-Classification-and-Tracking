@@ -5,6 +5,7 @@ Monte Carlo: 36 sample points per surface and a Fibonacci set of D directions. M
 errors are quoted next to each bound.
 """
 
+import dataclasses
 import math
 from concurrent.futures import ThreadPoolExecutor
 
@@ -17,6 +18,7 @@ from tcs.geometry.shapes import CylinderSide, Surface, make_cylinder, make_disc,
 from tcs.geometry.visibility import (
     DirectionLookup,
     VisibilityMap,
+    VisibilityRow,
     assemble_visibility,
     compute_visibility,
     fibonacci_directions,
@@ -262,6 +264,38 @@ def test_compiled_rows_equal_numpy_rows() -> None:
             assert np.array_equal(a.points_used, b.points_used)
             assert np.array_equal(a.facet_normals, b.facet_normals)
             assert np.array_equal(a.facet_shares, b.facet_shares)
+
+
+def _same_row(a: VisibilityRow, b: VisibilityRow) -> bool:
+    """Every field of two rows is equal."""
+    fields = ("facet_normals", "facet_shares", "tally", "points_used")
+    return all(np.array_equal(getattr(a, f), getattr(b, f)) for f in fields)
+
+
+@pytest.mark.skipif(not accel.numba_available(), reason="Numba is not available")
+def test_pruned_rows_equal_unpruned_rows() -> None:
+    """Compiled rows with and without pruning are equal on every pruning scene (with
+    cylinders, a closed box, threshold cases, sizes 1e-3 m and 30 m)."""
+    for name, surfs in ray_scenes.prune_scenes():
+        plan = prepare_visibility(surfs, 300, 144)
+        assert plan.prune
+        off = dataclasses.replace(plan, prune=False)
+        for i in range(len(surfs)):
+            assert _same_row(visibility_row_compiled(plan, i), visibility_row_compiled(off, i))
+
+
+@pytest.mark.skipif(not accel.numba_available(), reason="Numba is not available")
+def test_pruned_rows_equal_numpy_rows() -> None:
+    """Pruned compiled rows equal the numpy rows on the scenes added for the pruning;
+    in the closed box no point sees out."""
+    scenes = ray_scenes.prune_scenes()
+    for name, surfs in scenes[len(ray_scenes.all_scenes()) :]:
+        plan = prepare_visibility(surfs, 200, 36)
+        for i in range(len(surfs)):
+            row = visibility_row_compiled(plan, i)
+            assert _same_row(row, visibility_row_numpy(plan, i)), (name, i)
+            if name.startswith("closed_box"):
+                assert not np.any(row.tally), (name, i)
 
 
 def test_rows_from_two_threads_equal_rows_in_order(kernel: str) -> None:

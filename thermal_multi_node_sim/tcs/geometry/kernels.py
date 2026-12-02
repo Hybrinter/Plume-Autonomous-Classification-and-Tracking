@@ -53,8 +53,35 @@ Non-obvious behaviour:
   direction, the rectangles without holes are tested for all points at once (candidate
   by candidate, without branches); the other candidates, and every point whose
   rectangle test was not proven, go through the scalar test. The targets of a
-  direction are listed in ``active`` before the point loops; that is where a pruning
-  step can drop targets per direction.
+  direction are listed in ``active`` before the point loops, after the pruning.
+- Pruning (``visibility_facet`` with ``corners``, a flat emitter and a flat target).
+  For one direction, the distance ``T(p) = (an - p.n) / (d.n)`` and the edge
+  coordinates ``S(p) = ((p.u - c.u) + T(p) d.u) / (u.u)`` are affine in the start
+  point, so over the rectangle of the four corners their extremes are at the corners.
+  Every sample point lies in that rectangle: the emitter rectangle itself, or for a
+  disc the square ``centre +- r e1 +- r e2`` with the ``e1``, ``e2`` of its points;
+  holes of the emitter only remove points. All miss: ``T <= t_min`` at every corner,
+  or one coordinate of a rectangle target outside ``[_EDGE_LO, _EDGE_HI]`` on the same
+  side at every corner; the target leaves the list of the direction. A hole of the
+  target only removes hits, so this holds with holes; a disc target takes the distance
+  test only. All hit: a rectangle target without holes with ``T > t_min`` and both
+  coordinates inside at every corner; every point is blocked and the direction is
+  skipped (tally 0, no ray). The emitter is excluded before the tests (a flat surface
+  never strikes itself), and any side counts as a hit in the map, so the back-face rule
+  does not enter. Cylinder emitters (no corners) and cylinder targets are not pruned.
+- Margin of the pruning: every comparison is widened by ``_PRUNE`` = 1e-9 times the
+  magnitude of what it compares, so that a value within rounding of a threshold is
+  not pruned. Distance: ``1e-9 ((|an| + p_max) / |d.n| + max |T|)``, with ``p_max``
+  the largest 1-norm of a point or corner; coordinate: ``1e-9 (((|c.u| + p_max
+  sum|u|) + |d.u| T_scale) / (u.u) + 1)``. These bound the terms summed in ``T`` and
+  ``S`` (unit normal, |p.u| <= p_max sum|u|), so the rounding of a point's value
+  (numpy's or this kernel's, a few ulp of them), the rounding of the corners and a
+  point that lies outside the rectangle by rounding together stay about 1e6 times
+  below the margin. Being relative, the margin keeps that ratio at every scene size
+  and position; the ``+ 1`` keeps at least 1e-9 on a unit coordinate. With the margin
+  every point's computed decision is the corner decision, so the pruned rows equal the
+  rows without pruning. A non-finite corner value prunes nothing (the comparisons are
+  False).
 - Holes: a hit strictly inside a hole of the struck surface is removed, with the test
   of ``holes.inside_flat(strict=True)`` on the hit point ``p + t d``.
 - Division guards as in numpy (``denom != 0``, ``q != 0``); the jit uses the numpy error
@@ -62,7 +89,7 @@ Non-obvious behaviour:
 - The hit test is written inside the loops of each kernel; only the scalar ``_fma`` and
   ``_dot`` are shared, and LLVM inlines them. No array is allocated per ray.
 
-Satisfies: speed-up spec 4.1 item 2, 4.2 items 4, 5 and 6; 4.3.
+Satisfies: speed-up spec 4.1 item 2, 4.2 items 4, 5 and 6; 4.3; 9.1, 9.2 items 1 and 2.
 """
 
 import math
@@ -81,6 +108,7 @@ _EDGE_HI: float = 1.0 + 1e-12
 _SPLIT: float = 134217729.0
 _TWO_PI: float = 2.0 * math.pi
 _SCREEN: float = 1e-13  # error factor of the plain-arithmetic screen (about 900 ulp)
+_PRUNE: float = 1e-9  # relative margin of the pruning tests (about 9e6 ulp)
 
 
 @accel.jit
@@ -729,6 +757,7 @@ def visibility_facet(
     up: BoolArray,
     cand: IntArray,
     emitter: int,
+    corners: FloatArray,
     kind: IntArray,
     first: IntArray,
     vec: FloatArray,
@@ -753,13 +782,16 @@ def visibility_facet(
         points (FloatArray, (P, 3)): sample points of the facet; dirs (FloatArray,
             (D, 3)): map directions; up (BoolArray, (D,)): horizon mask of the facet
             (``n . d > 0`` from numpy); cand (IntArray, (C,)): candidate surfaces;
-            emitter (int): the surface of the facet (excluded unless ``self_hit``).
+            emitter (int): the surface of the facet (excluded unless ``self_hit``);
+            corners (FloatArray, (4, 3) or (0, 3)): corners of a flat region of the
+            emitter plane that holds every sample point, or empty for no pruning.
         kind ... hole_sc, t_min: the fields of a PackedScene (``inner`` is not needed:
             any side counts as a hit).
         tally (IntArray, (D,)): escapes per direction, added to; escape (BoolArray,
             (P, D) or (0, 0)): per-ray output (tests), True where the ray escapes.
-        stats (IntArray, (2,)): added to: rectangle tests decided with the exact
-            division; hole tests decided with the exact emulation.
+        stats (IntArray, (4,)): added to: rectangle tests decided with the exact
+            division; hole tests decided with the exact emulation; directions decided
+            all blocked by the pruning; directions left with no target (with corners).
     Outputs: None.
     Notes: see the module notes. Per point and candidate it stores the point parts of
     the hit test (rectangle: ``an - p.n``, ``p.u - c.u``, ``p.v - c.v``; disc:
@@ -767,12 +799,28 @@ def visibility_facet(
     ``|w|^2 - (w.a)^2 - r^2``), per direction and candidate the direction parts, all
     exact. A rectangle test then uses ``1 / (d . n)`` and ``1 / (u . u)`` in place of
     the divisions, with an error bound; a decision the bound does not prove is made
-    with the divisions of numpy.
+    with the divisions of numpy. The pruning with ``corners`` is described in the
+    module notes.
     """
     n_p = points.shape[0]
     n_d = dirs.shape[0]
     n_c = cand.shape[0]
     record = escape.shape[0] > 0
+    n_k = corners.shape[0]
+    p_max = 0.0  # largest 1-norm of a sample point or a corner, m
+    for pi in range(n_p):
+        p_max = max(p_max, (abs(points[pi, 0]) + abs(points[pi, 1])) + abs(points[pi, 2]))
+    cn = np.zeros((n_k, n_c, 3), dtype=np.float64)  # corner parts, as the point parts
+    for k in range(n_k):
+        x0 = corners[k, 0]
+        x1 = corners[k, 1]
+        x2 = corners[k, 2]
+        p_max = max(p_max, (abs(x0) + abs(x1)) + abs(x2))
+        for ci in range(n_c):
+            j = cand[ci]
+            for m in range(3):
+                g = (x0 * vec[j, m + 1, 0] + x1 * vec[j, m + 1, 1]) + x2 * vec[j, m + 1, 2]
+                cn[k, ci, m] = sc[j, 0] - g if m == 0 else g - sc[j, m]
     pt = np.zeros((n_p, n_c, 3), dtype=np.float64)  # point parts per candidate
     for pi in range(n_p):
         p0 = points[pi, 0]
@@ -841,6 +889,7 @@ def visibility_facet(
         n_act = 0
         n_pl = 0
         n_ot = 0
+        full = False
         for ci in range(n_c):
             j = cand[ci]
             if j == emitter and not self_hit[j]:
@@ -867,6 +916,38 @@ def visibility_facet(
                 dq[ci, 0] = da
                 dq[ci, 1] = _dot(d0, d1, d2, dh0, dh1, dh2, dl0, dl1, dl2, vec, hi, lo, j, 0, f)
                 dq[ci, 2] = aa
+            if n_k > 0 and kj != 2:
+                dn = dq[ci, 0]
+                t_lo = np.inf
+                t_hi = -np.inf
+                for k in range(n_k):
+                    t_lo = min(t_lo, cn[k, ci, 0] / dn)
+                    t_hi = max(t_hi, cn[k, ci, 0] / dn)
+                t_sc = (abs(sc[j, 0]) + p_max) / abs(dn) + max(abs(t_lo), abs(t_hi))
+                if t_hi + _PRUNE * t_sc <= t_min:
+                    continue
+                gone = False
+                every = kj == 0 and t_lo - _PRUNE * t_sc > t_min and t_sc < np.inf
+                every = every and hole_start[j] == hole_start[j + 1]
+                for m in range(1, 3 if kj == 0 else 1):
+                    s_lo = np.inf
+                    s_hi = -np.inf
+                    for k in range(n_k):
+                        s_k = (cn[k, ci, m] + (cn[k, ci, 0] / dn) * dq[ci, m]) * sc[j, 10 + m]
+                        s_lo = min(s_lo, s_k)
+                        s_hi = max(s_hi, s_k)
+                    m_s = _PRUNE * (
+                        ((abs(sc[j, m]) + p_max * sc[j, 8 + m]) + abs(dq[ci, m]) * t_sc)
+                        * sc[j, 10 + m]
+                        + 1.0
+                    )
+                    gone = gone or s_hi + m_s < _EDGE_LO or s_lo - m_s > _EDGE_HI
+                    every = every and s_lo - m_s >= _EDGE_LO and s_hi + m_s <= _EDGE_HI
+                if gone:
+                    continue
+                if every:
+                    full = True
+                    break
             active[n_act] = ci
             n_act += 1
             if kj == 0 and hole_start[j] == hole_start[j + 1]:
@@ -875,6 +956,11 @@ def visibility_facet(
             else:
                 act_ot[n_ot] = ci
                 n_ot += 1
+        if full:
+            stats[2] += 1
+            continue
+        if n_act == 0 and n_k > 0:
+            stats[3] += 1
         for pi in range(n_p):
             blocked[pi] = False
             unsure[pi] = False
@@ -1103,6 +1189,7 @@ _NO_BOOL: BoolArray = np.zeros(0, dtype=np.bool_)  # np.ndarray[bool, (0,)]
 _NO_FLOAT: FloatArray = np.zeros(0, dtype=np.float64)  # np.ndarray[float64, (0,)]
 _NO_UNI: FloatArray = np.zeros((0, 2), dtype=np.float64)  # np.ndarray[float64, (0, 2)]
 _NO_ESCAPE: BoolArray = np.zeros((0, 0), dtype=np.bool_)  # np.ndarray[bool, (0, 0)]
+NO_CORNERS: FloatArray = np.zeros((0, 3), dtype=np.float64)  # np.ndarray[float64, (0, 3)]
 
 
 def run_trace_rays(
@@ -1171,18 +1258,21 @@ def run_visibility_facet(
     up: BoolArray,
     cand: IntArray,
     emitter: int,
+    corners: FloatArray,
     tally: IntArray,
 ) -> IntArray:
     """Run ``visibility_facet`` for one facet without per-ray outputs.
 
     Inputs: packed (PackedScene); points (FloatArray, (P, 3)); dirs (FloatArray,
-    (D, 3)); up (BoolArray, (D,)); cand (IntArray, (C,)); emitter (int); tally
-    (IntArray, (D,)), added to.
-    Outputs: IntArray, (2,): rectangle tests and hole tests decided exactly.
+    (D, 3)); up (BoolArray, (D,)); cand (IntArray, (C,)); emitter (int); corners
+    (FloatArray, (4, 3) or (0, 3)), empty for no pruning; tally (IntArray, (D,)),
+    added to.
+    Outputs: IntArray, (4,): rectangle tests and hole tests decided exactly, directions
+    pruned as all blocked, directions left with no target.
     """
-    stats = np.zeros(2, dtype=np.int64)  # np.ndarray[int64, (2,)]
+    stats = np.zeros(4, dtype=np.int64)  # np.ndarray[int64, (4,)]
     visibility_facet(
-        points, dirs, up, cand, emitter,
+        points, dirs, up, cand, emitter, corners,
         packed.kind, packed.first, packed.vec, packed.hi, packed.lo, packed.sc,
         packed.self_hit, packed.hole_start, packed.hole_kind, packed.hole_vec,
         packed.hole_hi, packed.hole_lo, packed.hole_sc, packed.t_min, tally, _NO_ESCAPE,
@@ -1259,11 +1349,13 @@ def cast_any(
     dirs: FloatArray,
     cand: IntArray,
     emitter: int,
+    corners: FloatArray = NO_CORNERS,
 ) -> BoolArray:
     """Escapes of every (point, direction) through the production ``visibility_facet``.
 
     Inputs: packed (PackedScene); points (FloatArray, (P, 3)); dirs (FloatArray,
-    (D, 3)); cand (IntArray, (C,)); emitter (int).
+    (D, 3)); cand (IntArray, (C,)); emitter (int); corners (FloatArray, (4, 3) or
+    (0, 3)), for the pruning (default: none).
     Outputs: BoolArray, (P, D), True where the ray strikes nothing (every direction is
     tested: the horizon mask is all True).
     """
@@ -1273,9 +1365,10 @@ def cast_any(
         np.ascontiguousarray(points, dtype=np.float64),
         np.ascontiguousarray(dirs, dtype=np.float64), np.ones(n_d, dtype=np.bool_),
         np.ascontiguousarray(cand, dtype=np.int64), emitter,
+        np.ascontiguousarray(corners, dtype=np.float64),
         packed.kind, packed.first, packed.vec, packed.hi, packed.lo, packed.sc,
         packed.self_hit, packed.hole_start, packed.hole_kind, packed.hole_vec,
         packed.hole_hi, packed.hole_lo, packed.hole_sc, packed.t_min,
-        np.zeros(n_d, dtype=np.int64), escape, np.zeros(2, dtype=np.int64),
+        np.zeros(n_d, dtype=np.int64), escape, np.zeros(4, dtype=np.int64),
     )  # fmt: skip
     return escape

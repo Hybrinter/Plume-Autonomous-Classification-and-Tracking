@@ -26,3 +26,11 @@ def synthetic_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
     run_dir = tmp_path_factory.mktemp("runs") / GRAPH / CASES
     build_run(run_dir)
     return run_dir
+
+
+@pytest.fixture(scope="session")
+def synthetic_run_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The synthetic run folder with the installed inputs copied in; do not write into it."""
+    run_dir = tmp_path_factory.mktemp("runs_inputs") / GRAPH / CASES
+    build_run(run_dir, inputs=True)
+    return run_dir

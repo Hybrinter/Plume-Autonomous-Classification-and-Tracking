@@ -1,185 +1,211 @@
-"""What every chart kind shares: the chart context, panel choice, limit lines, legend.
+"""What every chart kind shares: the run view, panel choice, labels, limit lines, legend.
 
 Non-obvious behaviour:
-    - Panels (``panel_nodes``): the graph nodes that have a limit (``limits.has_limit``),
-      in graph-file order. With ``all_nodes`` every graph node, then every other node
-      the data holds (environment diffusion nodes such as the tray), in data order.
-      A node with no data is left out either way.
-    - ``add_limits`` draws every limit the node has (spec 5.7: time and sweep charts),
-      and the provider guideline (both its minimum and maximum) only when
-      ``schedule_off`` is True (notes R15).
-    - Every line a test needs to find carries a ``gid`` (see ``style``).
-    - Coatings are drawn in ``study.json`` order; a coating that has no data in a chart
-      is not drawn and not in its legend.
+    - ``RunView`` holds what the charts read besides the per-case tables: the names of
+      the graph and the case file, the input copies that loaded (each may be None: the
+      charts then fall back to ids), the settle tolerance and the rows of ``summary.csv``.
+    - Panels (``panel_nodes``): the nodes of the data that have a limit, graph nodes in
+      graph-file order first, then the others in data order. A node has a limit when its
+      graph node has one (``limits.has_limit``) or when a summary row of the node holds a
+      limit cell, so the rule also works without the graph copy. With ``all_nodes`` every
+      node of the data. A node with no data is left out either way.
+    - Labels: the graph label, else the label of an environment node of that id (the
+      tray), else the id.
+    - ``add_limit_lines`` draws the two limits that apply in the regime of a case
+      (``limit_cold_c``, ``limit_hot_c`` of its summary row), not every limit the node has.
+      The provider guideline (both its ends) is drawn only in the survival regime.
+    - gids: ``limit:cold``, ``limit:hot``, ``guideline:min``, ``guideline:max``.
 
-Satisfies: spec 5.7, 5.11, notes R15 (thermal tool redesign).
+Classes: RunView, PanelNode. Functions: node_label, case_line, has_limit_cells,
+panel_nodes, case_rows, add_limit_lines, add_guideline, line_proxy, patch_proxy,
+add_legend.
+
+Satisfies: spec 3.4, 6 charts (thermal tool redesign).
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
+from matplotlib.artist import Artist
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
-from ..inputs.env_schema import Case, Environment
-from ..inputs.graph_schema import Graph, Limits
+from ..inputs.graph_schema import Graph
 from ..inputs.study_schema import Study
 from ..types import k_to_c
-from .limits import all_limits, has_limit
-from .style import (
-    LABEL_SIZE,
-    LIMIT_WIDTH,
-    LineStyle,
-    Stat,
-    coating_color,
-    coating_label,
-    guideline_style,
-    limit_style,
-    stat_linestyle,
-)
+from .limits import Regime, has_limit
+from .style import LABEL_SIZE, LIMIT_WIDTH, LineStyle, guideline_style, limit_color
+from .table_rows import SummaryRow
 
 
 @dataclass(slots=True, frozen=True)
-class ChartContext:
-    """Inputs every chart of one environment and coating life needs.
+class RunView:
+    """What the charts of one run folder read besides the case tables.
 
-    Inputs: graph (Graph); study (Study); environment (Environment); life (str);
-        quick (bool): run made with ``--quick``; all_nodes (bool): every node a panel.
+    Inputs:
+        graph_name, cases_name (str): names of the graph and the case file;
+        graph (Graph | None), study (Study | None): input copies, None when absent;
+        env_labels (dict[str, str]): labels of the environment nodes, by node id;
+        case_titles (dict[str, str]): case titles by case id (empty without the copy);
+        case_order (tuple[str, ...]): case ids in case-file order (empty without it);
+        settle_tol_k (float | None): ``transient.settle_tol_k``, None without the copy;
+        summary (tuple[SummaryRow, ...]): rows of ``summary.csv``;
+        all_nodes (bool): every node a panel.
     """
 
-    graph: Graph
-    study: Study
-    environment: Environment
-    life: str
-    quick: bool
+    graph_name: str
+    cases_name: str
+    graph: Graph | None
+    study: Study | None
+    env_labels: dict[str, str]
+    case_titles: dict[str, str]
+    case_order: tuple[str, ...]
+    settle_tol_k: float | None
+    summary: tuple[SummaryRow, ...]
     all_nodes: bool
 
 
 @dataclass(slots=True, frozen=True)
 class PanelNode:
-    """One panel. Inputs: id (str); label (str); limits (Limits | None)."""
+    """One node as drawn. Inputs: id (str); label (str)."""
 
     id: str
     label: str
-    limits: Limits | None
 
 
-@dataclass(slots=True, frozen=True)
-class CoatingStyle:
-    """A coating as drawn. Inputs: id, label, color (str)."""
-
-    id: str
-    label: str
-    color: str
-
-
-def case_label(case: Case) -> str:
-    """Name of a case in a title. Inputs: case (Case). Outputs: str: title, else id."""
-    return case.title if case.title is not None else case.id
+def node_label(view: RunView, node_id: str) -> str:
+    """Label of a node. Inputs: view (RunView); node_id (str). Outputs: str."""
+    if view.graph is not None:
+        for node in view.graph.nodes:
+            if node.id == node_id and node.label is not None:
+                return node.label
+    return view.env_labels.get(node_id, node_id)
 
 
-def coating_styles(study: Study, present: Sequence[str]) -> list[CoatingStyle]:
-    """Coatings to draw, in study order.
+def case_line(view: RunView, case_id: str) -> str:
+    """Case line of a title. Inputs: view (RunView); case_id (str).
 
-    Inputs: study (Study); present (Sequence[str]): coating ids found in the data.
-    Outputs: list[CoatingStyle]; a coating id not in the study is drawn after the
-        study's coatings with a colour-cycle colour and its id as label.
+    Outputs: str: ``<id>: <title>``, or the id without the case-file copy.
     """
-    wanted = set(present)
-    out: list[CoatingStyle] = []
-    known: set[str] = set()
-    for index, coating in enumerate(study.coatings):
-        known.add(coating.id)
-        if coating.id in wanted:
-            out.append(
-                CoatingStyle(coating.id, coating_label(coating), coating_color(coating, index))
-            )
-    extra = [cid for cid in dict.fromkeys(present) if cid not in known]
-    for offset, cid in enumerate(extra):
-        out.append(CoatingStyle(cid, cid, f"C{(len(study.coatings) + offset) % 10}"))
-    return out
+    title = view.case_titles.get(case_id)
+    return case_id if title is None else f"{case_id}: {title}"
 
 
-def panel_nodes(ctx: ChartContext, data_nodes: Sequence[str]) -> list[PanelNode]:
-    """Nodes that get a panel.
+def has_limit_cells(view: RunView, node_id: str) -> bool:
+    """True when a summary row of the node holds a limit cell.
 
-    Inputs: ctx (ChartContext); data_nodes (Sequence[str]): node ids the data holds.
+    Inputs: view (RunView); node_id (str). Outputs: bool.
+    """
+    return any(
+        row.node == node_id and (row.limit_cold_c is not None or row.limit_hot_c is not None)
+        for row in view.summary
+    )
+
+
+def panel_nodes(view: RunView, data_nodes: Sequence[str]) -> list[PanelNode]:
+    """Nodes that get a panel or a position, in drawing order.
+
+    Inputs: view (RunView); data_nodes (Sequence[str]): node ids the data holds.
     Outputs: list[PanelNode]; see the module docstring.
     """
-    have = set(data_nodes)
+    present = list(dict.fromkeys(data_nodes))
+    graph_limited: dict[str, bool] = {}
+    if view.graph is not None:
+        graph_limited = {node.id: has_limit(node.limits) for node in view.graph.nodes}
+    ordered = [node for node in graph_limited if node in present]
+    ordered += [node for node in present if node not in graph_limited]
     out: list[PanelNode] = []
-    for node in ctx.graph.nodes:
-        if node.id in have and (ctx.all_nodes or has_limit(node.limits)):
-            label = node.label if node.label is not None else node.id
-            out.append(PanelNode(node.id, label, node.limits))
-    if not ctx.all_nodes:
-        return out
-    graph_ids = {node.id for node in ctx.graph.nodes}
-    env_labels = {node.id: node.label for node in ctx.environment.nodes}
-    for node_id in dict.fromkeys(data_nodes):
-        if node_id not in graph_ids:
-            env_label = env_labels.get(node_id)
-            out.append(PanelNode(node_id, env_label if env_label is not None else node_id, None))
+    for node_id in ordered:
+        if view.all_nodes or graph_limited.get(node_id, False) or has_limit_cells(view, node_id):
+            out.append(PanelNode(node_id, node_label(view, node_id)))
     return out
 
 
-def add_limits(ax: Axes, limits: Limits | None, schedule_off: bool, study: Study) -> list[Line2D]:
-    """Draw every limit of a node, and the guideline in an ``off`` case.
+def case_rows(view: RunView, case_id: str) -> dict[str, SummaryRow]:
+    """Summary rows of a case by node (the first row of a node).
 
-    Inputs: ax (Axes); limits (Limits | None); schedule_off (bool); study (Study).
+    Inputs: view (RunView); case_id (str). Outputs: dict[str, SummaryRow].
+    Notes: an orbit or a transient has one flux set, so one row per node.
+    """
+    out: dict[str, SummaryRow] = {}
+    for row in view.summary:
+        if row.case == case_id and row.node not in out:
+            out[row.node] = row
+    return out
+
+
+def add_limit_lines(ax: Axes, cold_c: float | None, hot_c: float | None) -> list[Line2D]:
+    """Draw the cold and the hot limit that apply as horizontal lines.
+
+    Inputs: ax (Axes); cold_c, hot_c (float | None): deg C; None draws nothing.
     Outputs: list[Line2D]: the lines drawn.
     """
     lines: list[Line2D] = []
-    for limit in all_limits(limits):
-        color, style = limit_style(limit.kind)
-        line = ax.axhline(
-            k_to_c(limit.value_k), color=color, linestyle=style, linewidth=LIMIT_WIDTH
-        )
-        line.set_gid(f"limit:{limit.kind.value}")
+    for name, value, hot in (("cold", cold_c, False), ("hot", hot_c, True)):
+        if value is None:
+            continue
+        line = ax.axhline(value, color=limit_color(hot), linestyle="-", linewidth=LIMIT_WIDTH)
+        line.set_gid(f"limit:{name}")
         lines.append(line)
-    guide = study.guideline
-    if schedule_off and guide is not None:
-        color, style = guideline_style()
-        for name, value_k in (("min", guide.min_k), ("max", guide.max_k)):
-            line = ax.axhline(k_to_c(value_k), color=color, linestyle=style, linewidth=LIMIT_WIDTH)
-            line.set_gid(f"guideline:{name}")
-            lines.append(line)
     return lines
 
 
-def _proxy(color: str, style: LineStyle, width: float) -> Line2D:
-    """Legend handle not attached to any axes. Inputs: color, style (str); width (float)."""
-    return Line2D([], [], color=color, linestyle=style, linewidth=width)
+def add_guideline(ax: Axes, study: Study | None, regime: Regime, vertical: bool) -> bool:
+    """Draw the provider guideline in the survival regime.
 
-
-def add_legend(
-    fig: Figure, coatings: Sequence[CoatingStyle], stats: Sequence[Stat], show_guideline: bool
-) -> None:
-    """Figure legend under the panels: coatings, value styles, limit styles.
-
-    Inputs: fig (Figure); coatings (Sequence[CoatingStyle]); stats (Sequence[Stat]):
-        value line styles used (``VALUE`` is not listed); show_guideline (bool).
-    Outputs: None.
+    Inputs: ax (Axes); study (Study | None); regime (Regime); vertical (bool): draw
+        vertical lines (temperature on the x axis) instead of horizontal ones.
+    Outputs: bool: True when the guideline was drawn.
     """
-    handles = [_proxy(c.color, "-", 2.0) for c in coatings]
-    labels = [c.label for c in coatings]
-    names = {Stat.MAX: "orbit maximum", Stat.MIN: "orbit minimum", Stat.STEADY: "steady value"}
-    for stat in stats:
-        if stat is not Stat.VALUE:
-            handles.append(_proxy("#000000", stat_linestyle(stat), 1.0))
-            labels.append(names[stat])
-    handles += [_proxy("#000000", "-", LIMIT_WIDTH), _proxy("#000000", "--", LIMIT_WIDTH)]
-    labels += ["operating limit (red hot, blue cold)", "survival limit"]
-    if show_guideline:
-        color, style = guideline_style()
-        handles.append(_proxy(color, style, LIMIT_WIDTH))
-        labels.append("provider guideline")
+    guide = None if study is None else study.guideline
+    if guide is None or regime is not Regime.SURVIVAL:
+        return False
+    color, style = guideline_style()
+    for name, value_k in (("min", guide.min_k), ("max", guide.max_k)):
+        value = k_to_c(value_k)
+        if vertical:
+            line = ax.axvline(value, color=color, linestyle=style, linewidth=LIMIT_WIDTH)
+        else:
+            line = ax.axhline(value, color=color, linestyle=style, linewidth=LIMIT_WIDTH)
+        line.set_gid(f"guideline:{name}")
+    return True
+
+
+def line_proxy(
+    color: str,
+    style: LineStyle | Literal["None"],
+    width: float,
+    marker: str = "",
+    size: float = 6.0,
+) -> Line2D:
+    """Legend handle of a line or a marker, not attached to any axes.
+
+    Inputs: color (str); style (LineStyle | ``"None"``): ``"None"`` for a marker alone;
+        width (float); marker (str); size (float): marker size. Outputs: Line2D.
+    """
+    return Line2D([], [], color=color, linestyle=style, linewidth=width, marker=marker,
+                  markersize=size)  # fmt: skip
+
+
+def patch_proxy(color: str, alpha: float = 1.0) -> Patch:
+    """Legend handle of a filled area. Inputs: color (str); alpha (float). Outputs: Patch."""
+    return Patch(facecolor=color, edgecolor="none", alpha=alpha)
+
+
+def add_legend(fig: Figure, handles: Sequence[Artist], labels: Sequence[str]) -> None:
+    """Figure legend under the panels.
+
+    Inputs: fig (Figure); handles (Sequence[Artist]); labels (Sequence[str]).
+    Outputs: None. Notes: at most four entries per legend row.
+    """
     fig.legend(
-        handles,
-        labels,
+        list(handles),
+        list(labels),
         loc="lower center",
-        ncol=min(len(labels), 5),
+        ncol=max(1, min(len(labels), 4)),
         fontsize=LABEL_SIZE,
         frameon=False,
     )

@@ -11,6 +11,7 @@ Every number is rounded to the precision of its table cell, so the rows of
 
 import json
 import math
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from tcs.report.tables import (
     SummaryRow,
     case_dir,
     history_path,
+    input_dir,
     margin_rows,
     margins_path,
     peaks_path,
@@ -33,6 +35,7 @@ from tcs.report.tables import (
     write_summary,
 )
 
+ROOT = Path(__file__).resolve().parents[2]
 GRAPH = "synthetic"
 CASES = "synthetic_cases"
 ENVIRONMENT = "on_facility"
@@ -296,9 +299,27 @@ def run_record() -> dict[str, object]:
     return {"schema": "tcs-run/2", "graph": {"name": GRAPH}, "cases": {"name": CASES}}
 
 
-def build_run(run_dir: Path) -> None:
-    """Write the synthetic run folder into ``run_dir`` (``runs/<graph>/<cases>/``)."""
+def copy_inputs(run_dir: Path) -> None:
+    """Copy the installed graph, study, case file, environments and configs into ``input/``."""
+    folder = input_dir(run_dir)
+    (folder / "environments").mkdir(parents=True, exist_ok=True)
+    (folder / "configs").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "graphs" / "baseline.json", folder / "graph.json")
+    shutil.copyfile(ROOT / "study.json", folder / "study.json")
+    shutil.copyfile(ROOT / "cases" / "baseline.json", folder / "cases.json")
+    for sub in ("environments", "configs"):
+        for path in sorted((ROOT / sub).glob("*.json")):
+            shutil.copyfile(path, folder / sub / path.name)
+
+
+def build_run(run_dir: Path, inputs: bool = False) -> None:
+    """Write the synthetic run folder into ``run_dir`` (``runs/<graph>/<cases>/``).
+
+    With ``inputs`` the installed input files are copied into ``input/`` as well.
+    """
     run_dir.mkdir(parents=True, exist_ok=True)
+    if inputs:
+        copy_inputs(run_dir)
     (run_dir / "run.json").write_text(json.dumps(run_record(), indent=2) + "\n", encoding="utf-8")
     summary = summary_rows()
     write_summary(summary_path(run_dir), summary)

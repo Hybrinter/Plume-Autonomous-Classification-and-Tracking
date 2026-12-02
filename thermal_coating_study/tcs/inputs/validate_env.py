@@ -1,38 +1,30 @@
-"""Static rules on one environment file: S3 to S7, T1, T4, K1 to K3, O2, O3.
+"""Static rules on one environment file: S3 to S7, T1, T4, K1 to K3, O3.
 
 Non-obvious behaviour:
-    - Node, surface, conductor and sky-region ids share one namespace (S3); case ids and
-      bar ids are unique among themselves.
+    - Node, surface, conductor and sky-region ids share one namespace (S3).
     - ``masked_by`` of a near surface names another near surface or ``mount_footprint``
       (whether the graph has a footprint is checked on the combination).
-    - Cases (S4): ``at``, ``bars`` and ``heatflow`` name cases of this file; ``at``
-      chains must not loop; every case must state or inherit (through ``at``) a pose,
-      a flux set, a schedule and, in a ``station`` environment, an attitude.
+    - ``temp_c`` of a boundary node has exactly the keys ``high`` and ``low`` (S4).
+    - ``poses``, when written, is not empty and names no pose twice (S5); whether each
+      is a pose of the graph is checked on the combination.
+    - A near surface without ``finish`` is an S2 ERROR of the loader; here S4 checks
+      that the finish is in this file's ``finishes``.
     - K3 estimates the overlap of two regions with a Fibonacci set of directions
       (``K3_DIRECTIONS``); the share is of the full sphere, the region listed first
       owns the overlap. Directions use station axes: azimuth from +x toward +y,
       elevation positive toward -z.
 
-Satisfies: spec 5.14 rules S3-S7, T1, T4, K1-K3, O2, O3 for environment files.
+Functions: directions, inside, validate_env.
+
+Satisfies: spec 5.1, 5.14 rules S3-S7, T1, T4, K1-K3, O3 for environment files.
 """
 
 import math
 
 import numpy as np
 
-from ..types import Finding
-from .env_schema import (
-    AttitudeKind,
-    Case,
-    CaseKind,
-    Environment,
-    EnvNodeKind,
-    PointWhere,
-    SkyCap,
-    SkyPatch,
-    SkyShape,
-    StartKind,
-)
+from ..types import Finding, Side
+from .env_schema import AttitudeKind, Environment, EnvNode, EnvNodeKind, SkyCap, SkyPatch, SkyShape
 from .validate_common import FOOTPRINT_ID, Out, check_id, check_unique, env_prov
 from .validate_graph import G_LIMIT_W_PER_K, check_conductors, check_finishes, check_tags
 
@@ -92,101 +84,9 @@ def _check_region_shape(out: Out, path: str, region: SkyShape) -> None:
             out.add("K1", f"{path}.el_deg", "el_deg must be [lo, hi] with -90 <= lo < hi <= 90.")
 
 
-def _check_where(out: Out, path: str, where: PointWhere) -> None:
-    """S5 of a point named by value. Inputs: out; path; where. Outputs: None."""
-    if where.beta_deg is not None and not -90.0 <= where.beta_deg <= 90.0:
-        out.add("S5", f"{path}.beta_deg", "beta_deg must be in [-90, 90].")
-    if where.duty is not None and not 0.0 <= where.duty <= 1.0:
-        out.add("S5", f"{path}.duty", "duty must be in [0, 1].")
-    if where.orientation is not None and not 0 <= where.orientation < ORIENTATIONS:
-        out.add("S5", f"{path}.orientation", "orientation must be in 0 to 23.")
-
-
-def _check_case_values(out: Out, path: str, case: Case, free: bool) -> None:
-    """S5 of a case's own values. Inputs: out; path; case; free (bool). Outputs: None."""
-    if any(not -90.0 <= b <= 90.0 for b in case.beta_deg):
-        out.add("S5", f"{path}.beta_deg", "every beta_deg must be in [-90, 90].")
-    if any(not 0.0 <= d <= 1.0 for d in case.duty):
-        out.add("S5", f"{path}.duty", "every duty must be in [0, 1].")
-    if any(not 0 <= o < ORIENTATIONS for o in case.orientations):
-        out.add("S5", f"{path}.orientations", "every orientation must be in 0 to 23.")
-    if case.orientations and not free:
-        out.add("S5", f"{path}.orientations", "orientations apply only to a free environment.")
-    if case.duration_s is not None and case.duration_s <= 0.0:
-        out.add("S5", f"{path}.duration_h", "duration_h must be above 0.")
-    if case.duration_orbits is not None and case.duration_orbits < 1:
-        out.add("S5", f"{path}.duration_orbits", "duration_orbits must be 1 or more.")
-    for name, value in (("uniform_c", case.start.uniform_k), ("default_c", case.start.default_k)):
-        if value is not None and value <= 0.0:
-            out.add("S5", f"{path}.start.{name}", f"{name} must be above -273.15 C.")
-    for i, ref in enumerate(case.at):
-        if ref.sel.where is not None:
-            _check_where(out, f"{path}.at[{i}].where", ref.sel.where)
-    for i, chart in enumerate(case.time_charts):
-        if chart.where is not None:
-            _check_where(out, f"{path}.time_charts[{i}]", chart.where)
-
-
-def _check_cases(out: Out, env: Environment) -> None:
-    """S3, S4 and S5 of cases, bars and heatflow. Inputs: out; env. Outputs: None."""
-    by_id = {case.id: case for case in env.cases}
+def _check_reference(out: Out, env: Environment) -> None:
+    """S4 and S5 of ``reference_loads``. Inputs: out; env. Outputs: None."""
     free = env.attitude.kind is AttitudeKind.FREE
-    check_unique(out, [(c.id, f"cases[{c.id}]") for c in env.cases], "case id")
-    check_unique(out, [(b.id, f"bars[{b.id}]") for b in env.bars], "bar id")
-    for case in env.cases:
-        path = f"cases[{case.id}]"
-        check_id(out, path, case.id, "case id")
-        _check_case_values(out, path, case, free)
-        for i, ref in enumerate(case.at):
-            if ref.case not in by_id or ref.case == case.id:
-                out.add(
-                    "S4",
-                    f"{path}.at[{i}].case",
-                    f"'{ref.case}' is not another case of this file; correct the name.",
-                )
-        if (
-            case.kind is CaseKind.TRANSIENT
-            and case.start.kind is StartKind.END_OF_AT
-            and not case.at
-        ):
-            out.add("S4", f"{path}.start", "start 'end_of_at' needs an 'at' point; add one.")
-        chain: list[str] = []
-        current: Case | None = case
-        needs = {"pose": True, "flux": True, "schedule": True, "attitude": not free}
-        while current is not None and current.id not in chain:
-            chain.append(current.id)
-            stated = {
-                "pose": current.pose,
-                "flux": current.flux,
-                "schedule": current.schedule,
-                "attitude": current.attitude,
-            }
-            for key, value in stated.items():
-                if value is not None:
-                    needs[key] = False
-            current = by_id.get(current.at[0].case) if current.at else None
-        if current is not None:
-            out.add(
-                "S4", f"{path}.at", f"the 'at' chain loops back to '{current.id}'; break the loop."
-            )
-        for key, missing in needs.items():
-            if missing:
-                out.add(
-                    "S4",
-                    path,
-                    f"the case states no '{key}' and inherits none through 'at'; add it.",
-                )
-    for bar in env.bars:
-        check_id(out, f"bars[{bar.id}]", bar.id, "bar id")
-        for key, names in (("hot_cases", bar.hot_cases), ("cold_cases", bar.cold_cases)):
-            for name in names:
-                if name not in by_id:
-                    out.add("S4", f"bars[{bar.id}].{key}", f"case '{name}' does not exist.")
-    for i, ref in enumerate(env.heatflow):
-        if ref.case not in by_id:
-            out.add("S4", f"heatflow[{i}].case", f"case '{ref.case}' does not exist.")
-        if ref.sel.where is not None:
-            _check_where(out, f"heatflow[{i}].where", ref.sel.where)
     reference = env.reference_loads
     if reference is not None:
         if free and reference.attitude is not None:
@@ -205,6 +105,40 @@ def _check_cases(out: Out, env: Environment) -> None:
             out.add("S5", "reference_loads.attitude", "the orientation must be in 0 to 23.")
         if any(not -90.0 <= b <= 90.0 for b in reference.beta_deg):
             out.add("S5", "reference_loads.beta_deg", "every beta_deg must be in [-90, 90].")
+
+
+def _check_poses(out: Out, env: Environment) -> None:
+    """S5 of ``poses``: not empty, no pose twice. Inputs: out; env. Outputs: None."""
+    if env.poses is None:
+        return
+    if not env.poses:
+        out.add("S5", "poses", "poses is empty; name at least one pose or leave the key out.")
+    seen: set[str] = set()
+    for pose in env.poses:
+        if pose in seen:
+            out.add("S5", "poses", f"pose '{pose}' is named twice; name each pose once.")
+        seen.add(pose)
+
+
+def _check_temps(out: Out, base: str, node: EnvNode) -> None:
+    """S4 and S5 of ``temp_c`` of a boundary node. Inputs: out; base; node. Outputs: None.
+
+    Notes: both sides must be present and no other key; every value above 0 K.
+    """
+    if node.temp is None:
+        return
+    if any(t <= 0.0 for t in node.temp.temps_k.values()):
+        out.add("S5", f"{base}.temp_c", "every temperature must be above -273.15 C.")
+    for side in Side:
+        if side not in node.temp.temps_k:
+            word = side.value.lower()
+            out.add("S4", f"{base}.temp_c", f"no temperature for side '{word}'; add it.")
+    for key in node.temp.other_keys:
+        out.add(
+            "S4",
+            f"{base}.temp_c.{key}",
+            f"'{key}' is not a side; temp_c has exactly the keys 'high' and 'low'.",
+        )
 
 
 def _check_sky(out: Out, env: Environment, kinds: dict[str, EnvNodeKind]) -> None:
@@ -240,7 +174,7 @@ def validate_env(env: Environment) -> list[Finding]:
     """Static rules on one environment (no graph, no study).
 
     Inputs: env (Environment).
-    Outputs: list[Finding] of rules S3-S7, T1, T4, K1-K3, O2, O3.
+    Outputs: list[Finding] of rules S3-S7, T1, T4, K1-K3, O3.
     """
     out = Out(env.source)
     kinds = {node.id: node.kind for node in env.nodes}
@@ -266,21 +200,14 @@ def validate_env(env: Environment) -> list[Finding]:
         base = f"nodes[{node.id}]"
         check_id(out, base, node.id, "node id")
         space.append((node.id, base))
-        if node.temp is not None and any(t <= 0.0 for t in node.temp.temps_k.values()):
-            out.add("S5", f"{base}.temp_c", "every temperature must be above -273.15 C.")
+        _check_temps(out, base, node)
         if node.heat_capacity_j_per_k is not None and node.heat_capacity_j_per_k <= 0.0:
             out.add("S5", f"{base}.heat_capacity_j_per_k", "heat capacity must be above 0.")
         for surface in node.surfaces:
             spath = f"{base}.surfaces[{surface.id}]"
             check_id(out, spath, surface.id, "surface id")
             space.append((surface.id, spath))
-            if surface.finish is None:
-                out.add(
-                    "O2",
-                    spath,
-                    "a near surface needs a 'finish' from this file's 'finishes'; add one.",
-                )
-            elif surface.finish not in env.finishes:
+            if surface.finish not in env.finishes:
                 out.add(
                     "S4",
                     f"{spath}.finish",
@@ -311,7 +238,8 @@ def validate_env(env: Environment) -> list[Finding]:
     check_unique(out, space, "id")
     check_conductors(out, env.conductors, set(kinds), {})
     _check_sky(out, env, kinds)
-    _check_cases(out, env)
+    _check_reference(out, env)
+    _check_poses(out, env)
     used = {s.finish for node in env.nodes for s in node.surfaces}
     for fid in env.finishes:
         if fid not in used:

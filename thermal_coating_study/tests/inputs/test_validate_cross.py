@@ -7,7 +7,6 @@ from tcs.types import Finding
 
 Mutate = Callable[[Any], list[Finding]]
 Node = Callable[[dict[str, Any], str], dict[str, Any]]
-Item = Callable[[list[dict[str, Any]], str], dict[str, Any]]
 
 
 def rules(findings: list[Finding]) -> set[str]:
@@ -23,16 +22,19 @@ def test_s3_id_clash(example: dict[str, Any], new_findings: Mutate, get_node: No
     assert found[0].obj == "transfer.json:nodes[tray].surfaces[plate]"
 
 
-def test_s4_pose(example: dict[str, Any], new_findings: Mutate, get_item: Item) -> None:
-    """A case naming a pose the graph does not have is S4."""
-    get_item(example["envs"]["transfer"]["cases"], "steady_hot")["pose"] = "folded"
-    assert rules(new_findings(example)) == {"S4"}
+def test_s4_unknown_pose(example: dict[str, Any], new_findings: Mutate) -> None:
+    """An environment pose the graph does not have is S4."""
+    example["envs"]["transfer"]["poses"] = ["stowed", "folded"]
+    found = new_findings(example)
+    assert [(f.rule, f.obj) for f in found] == [("S4", "transfer.json:poses")]
+    assert "folded" in found[0].message
 
 
-def test_s4_flux_temperature(example: dict[str, Any], new_findings: Mutate, get_node: Node) -> None:
-    """A boundary node without a temperature for a flux set is S4."""
-    del get_node(example["envs"]["worksite"], "station")["temp_c"]["cold"]
-    assert rules(new_findings(example)) == {"S4"}
+def test_s4_reference_flux(example: dict[str, Any], new_findings: Mutate) -> None:
+    """Reference loads naming a flux set the study does not have (an old name) are S4."""
+    example["envs"]["on_facility"]["reference_loads"]["flux"] = "hot"
+    found = new_findings(example)
+    assert [(f.rule, f.obj) for f in found] == [("S4", "on_facility.json:reference_loads.flux")]
 
 
 def test_s4_footprint(example: dict[str, Any], new_findings: Mutate) -> None:

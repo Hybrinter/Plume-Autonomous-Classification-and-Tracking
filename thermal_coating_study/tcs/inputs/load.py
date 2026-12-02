@@ -12,7 +12,7 @@ Non-obvious behaviour:
     - Rules done here because they need the file itself: S1, S2, S8 (layout differs
       from ``fmt``; WARN) and S9 (``name`` differs from the file stem; graph and
       environment files only).
-    - ``*_c`` values become kelvin; ``max_rate_c_per_min`` K/s; ``duration_h`` seconds.
+    - ``*_c`` values become kelvin; ``max_rate_c_per_min`` K/s.
 
 Satisfies: spec 5.2, rules S1, S2, S8, S9 (thermal tool redesign).
 """

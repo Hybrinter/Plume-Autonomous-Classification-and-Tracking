@@ -56,13 +56,13 @@ def test_operating_pose_is_as_written() -> None:
 
 
 def test_near_surfaces_are_receive_only_with_finish() -> None:
-    """Near surfaces come last, receive only, with their finish; payload finish None = swept."""
+    """Near surfaces come last, receive only, with their finish; payload surfaces keep theirs."""
     placed = place(_graph(), _env("on_facility"), "operating")
     kinds = [p.kind for p in placed.surfaces]
     assert kinds[-2:] == [SurfaceKind.NEAR, SurfaceKind.NEAR]
     plate = placed.surfaces[placed.index("pc_plate")]
     assert plate.surface.receive_only and plate.finish == "pc_plate" and plate.node == "facility"
-    assert placed.surfaces[placed.index("port_outer")].finish is None
+    assert placed.surfaces[placed.index("port_outer")].finish == "silver_teflon_10mil"
     assert placed.surfaces[placed.index("jetson_outer")].finish == "pcb_conformal"
     assert not any(p.surface.receive_only for p in placed.surfaces if p.kind is SurfaceKind.PAYLOAD)
 

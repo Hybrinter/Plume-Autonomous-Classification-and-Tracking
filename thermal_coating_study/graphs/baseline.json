@@ -13,6 +13,7 @@
     "fasteners": {"cp_j_per_kg_k": 600.0, "tag": "ASSUMED", "note": "steel fasteners and harness"}
   },
   "finishes": {
+    "silver_teflon_10mil": {"absorptance": {"bol": 0.08, "eol": 0.1}, "emittance": 0.81, "min_temp_c": -40.0, "tag": "DERIVED", "src": "INPUTS 8A.1; research/coating_values_check.md", "note": "eol is the specification limit, conservative for the hot case (0.09 expected at 6 months, upper 0.11). Emittance is hemispherical, from 0.85 to 0.88 normal. Limitations: about 90 percent specular (treated as diffuse here), over the 10 percent specular limit as written, so it needs agreement from NASA through Aegis; a flammability analysis (0.31 mm with adhesive); adhesive: 3M service rating -40 C, Sheldahl continuous -60 C, untested for this use below -45 C, so a cold-soak coupon test"},
     "lens_glass_vis": {"absorptance": 0.9, "emittance": 0.84, "tag": "DERIVED", "src": "research/uncoated_surface_optics.md", "note": "effective values for an opaque lens front: sunlight that passes the glass is absorbed inside the black lens and camera (range 0.80 to 0.95); glass emittance 0.90 normal, 0.84 hemispherical"},
     "lens_glass_swir": {"absorptance": 0.85, "emittance": 0.84, "tag": "DERIVED", "src": "research/uncoated_surface_optics.md", "note": "as the visible lens; SWIR coating and glasses (range 0.75 to 0.95)"},
     "camera_body_vis": {"absorptance": 0.65, "emittance": 0.81, "tag": "ASSUMED", "src": "research/uncoated_surface_optics.md", "note": "JAI housing: green top and sides, black front, rear and base; anodize or paint not published (range 0.45 to 0.90 / 0.76 to 0.86)"},
@@ -48,9 +49,9 @@
      ],
      "limits": {"cold_survival_c": -20.0, "hot_survival_c": 70.0, "max_rate_c_per_min": 2.0, "tag": "GIVEN", "src": "INPUTS 5.3 (manufacturer survival range and ramp rate; no operating range published)"},
      "surfaces": [
-       {"id": "vis_barrel_port", "normal": "-y", "x_m": [-0.02875, 0.04125], "y_m": -0.05, "z_m": [0.087, 0.135], "tag": "ASSUMED"},
-       {"id": "vis_barrel_xm", "normal": "-x", "x_m": -0.02875, "y_m": [-0.05, 0.0], "z_m": [0.087, 0.135], "tag": "ASSUMED"},
-       {"id": "vis_barrel_xp", "normal": "+x", "x_m": 0.04125, "y_m": [-0.05, 0.0], "z_m": [0.087, 0.135], "tag": "ASSUMED"}
+       {"id": "vis_barrel_port", "normal": "-y", "x_m": [-0.02875, 0.04125], "y_m": -0.05, "z_m": [0.087, 0.135], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "vis_barrel_xm", "normal": "-x", "x_m": -0.02875, "y_m": [-0.05, 0.0], "z_m": [0.087, 0.135], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "vis_barrel_xp", "normal": "+x", "x_m": 0.04125, "y_m": [-0.05, 0.0], "z_m": [0.087, 0.135], "finish": "silver_teflon_10mil", "tag": "ASSUMED"}
      ]},
     {"id": "swir_lens", "label": "SWIR lens", "group": "imaging", "view_xy": [7, 1],
      "mass": [
@@ -59,9 +60,9 @@
      "limits": {"cold_survival_c": -20.0, "hot_survival_c": 60.0, "max_rate_c_per_min": 2.0, "tag": "VERIFIED", "src": "INPUTS 5.3 (storage -20 to +60 C; ramp rate GIVEN; no operating range published)"},
      "surfaces": [
        {"id": "swir_front", "shape": "disc", "center_m": [0.00625, 0.025, 0.135], "normal": "+z", "radius_m": 0.0125, "finish": "lens_glass_swir", "tag": "ASSUMED", "note": "0.025 m aperture"},
-       {"id": "swir_barrel_stbd", "normal": "+y", "x_m": [-0.02875, 0.04125], "y_m": 0.05, "z_m": [0.087, 0.135], "tag": "ASSUMED"},
-       {"id": "swir_barrel_xm", "normal": "-x", "x_m": -0.02875, "y_m": [0.0, 0.05], "z_m": [0.087, 0.135], "tag": "ASSUMED"},
-       {"id": "swir_barrel_xp", "normal": "+x", "x_m": 0.04125, "y_m": [0.0, 0.05], "z_m": [0.087, 0.135], "tag": "ASSUMED"}
+       {"id": "swir_barrel_stbd", "normal": "+y", "x_m": [-0.02875, 0.04125], "y_m": 0.05, "z_m": [0.087, 0.135], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "swir_barrel_xm", "normal": "-x", "x_m": -0.02875, "y_m": [0.0, 0.05], "z_m": [0.087, 0.135], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "swir_barrel_xp", "normal": "+x", "x_m": 0.04125, "y_m": [0.0, 0.05], "z_m": [0.087, 0.135], "finish": "silver_teflon_10mil", "tag": "ASSUMED"}
      ]},
     {"id": "vis_camera", "label": "Visible camera", "group": "imaging", "view_xy": [5, 2],
      "mass": [
@@ -90,12 +91,12 @@
        {"what": "motor rotor, 30 percent of the 0.489 kg motor", "material": "motor", "mass_kg": 0.1467, "tag": "ASSUMED"}
      ],
      "surfaces": [
-       {"id": "asm_front", "normal": "+z", "x_m": [-0.02875, 0.04125], "y_m": [-0.05, 0.05], "z_m": 0.135, "masked_by": ["vis_front", "swir_front"], "tag": "ASSUMED"},
-       {"id": "asm_back", "normal": "-z", "x_m": [-0.02875, 0.04125], "y_m": [-0.05, 0.05], "z_m": 0.015, "tag": "ASSUMED"},
-       {"id": "asm_rear_port", "normal": "-y", "x_m": [-0.02875, 0.04125], "y_m": -0.05, "z_m": [0.015, 0.057], "tag": "ASSUMED"},
-       {"id": "asm_rear_stbd", "normal": "+y", "x_m": [-0.02875, 0.04125], "y_m": 0.05, "z_m": [0.015, 0.057], "tag": "ASSUMED"},
-       {"id": "asm_rear_xm", "normal": "-x", "x_m": -0.02875, "y_m": [-0.05, 0.05], "z_m": [0.015, 0.057], "tag": "ASSUMED"},
-       {"id": "asm_rear_xp", "normal": "+x", "x_m": 0.04125, "y_m": [-0.05, 0.05], "z_m": [0.015, 0.057], "tag": "ASSUMED"}
+       {"id": "asm_front", "normal": "+z", "x_m": [-0.02875, 0.04125], "y_m": [-0.05, 0.05], "z_m": 0.135, "masked_by": ["vis_front", "swir_front"], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "asm_back", "normal": "-z", "x_m": [-0.02875, 0.04125], "y_m": [-0.05, 0.05], "z_m": 0.015, "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "asm_rear_port", "normal": "-y", "x_m": [-0.02875, 0.04125], "y_m": -0.05, "z_m": [0.015, 0.057], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "asm_rear_stbd", "normal": "+y", "x_m": [-0.02875, 0.04125], "y_m": 0.05, "z_m": [0.015, 0.057], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "asm_rear_xm", "normal": "-x", "x_m": -0.02875, "y_m": [-0.05, 0.05], "z_m": [0.015, 0.057], "finish": "silver_teflon_10mil", "tag": "ASSUMED"},
+       {"id": "asm_rear_xp", "normal": "+x", "x_m": 0.04125, "y_m": [-0.05, 0.05], "z_m": [0.015, 0.057], "finish": "silver_teflon_10mil", "tag": "ASSUMED"}
      ]},
     {"id": "end_fitting", "label": "Copper end fitting on the cameras", "group": "imaging", "view_xy": [6, 4],
      "mass": [
@@ -117,11 +118,11 @@
        {"what": "quarter of fasteners and harness (0.30 kg)", "material": "fasteners", "mass_kg": 0.075, "tag": "ASSUMED"}
      ],
      "surfaces": [
-       {"id": "stbd_outer", "normal": "+y", "x_m": [-0.1, 0.1], "y_m": 0.075, "z_m": [0.0, 0.15], "masked_by": ["motor_outer"], "tag": "GIVEN", "src": "INPUTS 3.2"},
-       {"id": "stbd_inner", "normal": "-y", "x_m": [-0.0875, 0.1], "y_m": 0.0625, "z_m": [0.0, 0.15], "tag": "GIVEN"},
-       {"id": "stbd_edge_z", "normal": "+z", "x_m": [-0.1, 0.1], "y_m": [0.0625, 0.075], "z_m": 0.15, "tag": "GIVEN"},
-       {"id": "stbd_edge_xp", "normal": "+x", "x_m": 0.1, "y_m": [0.0625, 0.075], "z_m": [0.0, 0.15], "tag": "GIVEN"},
-       {"id": "stbd_edge_xm", "normal": "-x", "x_m": -0.1, "y_m": [0.0625, 0.075], "z_m": [0.0, 0.15], "tag": "GIVEN"}
+       {"id": "stbd_outer", "normal": "+y", "x_m": [-0.1, 0.1], "y_m": 0.075, "z_m": [0.0, 0.15], "masked_by": ["motor_outer"], "finish": "silver_teflon_10mil", "tag": "GIVEN", "src": "INPUTS 3.2"},
+       {"id": "stbd_inner", "normal": "-y", "x_m": [-0.0875, 0.1], "y_m": 0.0625, "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN"},
+       {"id": "stbd_edge_z", "normal": "+z", "x_m": [-0.1, 0.1], "y_m": [0.0625, 0.075], "z_m": 0.15, "finish": "silver_teflon_10mil", "tag": "GIVEN"},
+       {"id": "stbd_edge_xp", "normal": "+x", "x_m": 0.1, "y_m": [0.0625, 0.075], "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN"},
+       {"id": "stbd_edge_xm", "normal": "-x", "x_m": -0.1, "y_m": [0.0625, 0.075], "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN"}
      ]},
     {"id": "kick_port_jetson", "label": "Port kickplate under the Jetson", "group": "structure", "view_xy": [1, 3],
      "mass": [
@@ -136,11 +137,11 @@
        {"what": "quarter of fasteners and harness (0.30 kg)", "material": "fasteners", "mass_kg": 0.075, "tag": "ASSUMED"}
      ],
      "surfaces": [
-       {"id": "port_outer", "normal": "-y", "x_m": [-0.1, 0.1], "y_m": -0.075, "z_m": [0.0, 0.15], "masked_by": ["jetson_outer"], "tag": "GIVEN", "src": "INPUTS 3.2"},
-       {"id": "port_inner", "normal": "+y", "x_m": [-0.0875, 0.1], "y_m": -0.0625, "z_m": [0.0, 0.15], "tag": "GIVEN"},
-       {"id": "port_edge_z", "normal": "+z", "x_m": [-0.1, 0.1], "y_m": [-0.075, -0.0625], "z_m": 0.15, "tag": "GIVEN"},
-       {"id": "port_edge_xp", "normal": "+x", "x_m": 0.1, "y_m": [-0.075, -0.0625], "z_m": [0.0, 0.15], "tag": "GIVEN"},
-       {"id": "port_edge_xm", "normal": "-x", "x_m": -0.1, "y_m": [-0.075, -0.0625], "z_m": [0.0, 0.15], "tag": "GIVEN"}
+       {"id": "port_outer", "normal": "-y", "x_m": [-0.1, 0.1], "y_m": -0.075, "z_m": [0.0, 0.15], "masked_by": ["jetson_outer"], "finish": "silver_teflon_10mil", "tag": "GIVEN", "src": "INPUTS 3.2"},
+       {"id": "port_inner", "normal": "+y", "x_m": [-0.0875, 0.1], "y_m": -0.0625, "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN"},
+       {"id": "port_edge_z", "normal": "+z", "x_m": [-0.1, 0.1], "y_m": [-0.075, -0.0625], "z_m": 0.15, "finish": "silver_teflon_10mil", "tag": "GIVEN"},
+       {"id": "port_edge_xp", "normal": "+x", "x_m": 0.1, "y_m": [-0.075, -0.0625], "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN"},
+       {"id": "port_edge_xm", "normal": "-x", "x_m": -0.1, "y_m": [-0.075, -0.0625], "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN"}
      ]},
     {"id": "jetson", "label": "Jetson", "group": "electronics", "view_xy": [0, 3],
      "mass": [
@@ -157,9 +158,9 @@
        {"what": "quarter of fasteners and harness (0.30 kg)", "material": "fasteners", "mass_kg": 0.075, "tag": "ASSUMED"}
      ],
      "surfaces": [
-       {"id": "backstop_outer", "normal": "-x", "x_m": -0.1, "y_m": [-0.0625, 0.0625], "z_m": [0.0, 0.15], "tag": "GIVEN", "src": "INPUTS 3.2"},
-       {"id": "backstop_inner", "normal": "+x", "x_m": -0.0875, "y_m": [-0.0625, 0.0625], "z_m": [0.0, 0.15], "tag": "GIVEN"},
-       {"id": "backstop_edge_z", "normal": "+z", "x_m": [-0.1, -0.0875], "y_m": [-0.0625, 0.0625], "z_m": 0.15, "tag": "GIVEN"}
+       {"id": "backstop_outer", "normal": "-x", "x_m": -0.1, "y_m": [-0.0625, 0.0625], "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN", "src": "INPUTS 3.2"},
+       {"id": "backstop_inner", "normal": "+x", "x_m": -0.0875, "y_m": [-0.0625, 0.0625], "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "GIVEN"},
+       {"id": "backstop_edge_z", "normal": "+z", "x_m": [-0.1, -0.0875], "y_m": [-0.0625, 0.0625], "z_m": 0.15, "finish": "silver_teflon_10mil", "tag": "GIVEN"}
      ]},
     {"id": "plate", "label": "Mounting plate", "group": "structure", "view_xy": [6, 8],
      "mass": [
@@ -167,7 +168,7 @@
        {"what": "quarter of fasteners and harness (0.30 kg)", "material": "fasteners", "mass_kg": 0.075, "tag": "ASSUMED"}
      ],
      "surfaces": [
-       {"id": "plate_floor", "normal": "+z", "x_m": [-0.0875, 0.1], "y_m": [-0.0625, 0.0625], "z_m": 0.0, "tag": "GIVEN", "note": "cavity floor; no exposed margin in the baseline"}
+       {"id": "plate_floor", "normal": "+z", "x_m": [-0.0875, 0.1], "y_m": [-0.0625, 0.0625], "z_m": 0.0, "finish": "silver_teflon_10mil", "tag": "GIVEN", "note": "cavity floor; no exposed margin in the baseline"}
      ]},
     {"id": "eps", "label": "EPS", "group": "electronics", "view_xy": [3, 8],
      "mass": [
@@ -179,8 +180,8 @@
        {"what": "cover plate", "material": "al6061", "size_m": [0.05, 0.1, 0.00625], "tag": "GIVEN", "src": "INPUTS 3.2"}
      ],
      "surfaces": [
-       {"id": "cover_inner", "normal": "-x", "x_m": 0.1, "y_m": [-0.05, 0.05], "z_m": [0.05, 0.1], "tag": "GIVEN", "src": "INPUTS 3.2"},
-       {"id": "cover_outer", "normal": "+x", "x_m": 0.1, "y_m": [-0.05, 0.05], "z_m": [0.05, 0.1], "tag": "GIVEN", "note": "thin plate: two faces in one plane, edges neglected"}
+       {"id": "cover_inner", "normal": "-x", "x_m": 0.1, "y_m": [-0.05, 0.05], "z_m": [0.05, 0.1], "finish": "silver_teflon_10mil", "tag": "GIVEN", "src": "INPUTS 3.2"},
+       {"id": "cover_outer", "normal": "+x", "x_m": 0.1, "y_m": [-0.05, 0.05], "z_m": [0.05, 0.1], "finish": "silver_teflon_10mil", "tag": "GIVEN", "note": "thin plate: two faces in one plane, edges neglected"}
      ]}
   ],
   "conductors": [

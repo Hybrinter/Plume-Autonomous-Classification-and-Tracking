@@ -1,7 +1,7 @@
 """Static validation of a run's inputs (spec 5.14): one entry point and the report type.
 
-``validate_all`` runs, in order: the loader's findings (S1, S2, S8, S9), then O1, O4
-and P1 (their tables announced first), the graph rules, the study rules, the
+``validate_all`` runs, in order: the loader's findings (S1, S2, S8, S9), then O1 and P1
+(their tables announced first), the graph rules, the study rules, the
 graph-study modes check, per environment its own rules and the combination rules
 (S3, S4, T3), and P2. Geometry rules (G, K4, K5), I1 and E rules are not here.
 
@@ -12,7 +12,7 @@ Non-obvious behaviour:
     - A file that did not load (None) is skipped; its S1/S2 findings stand alone.
     - P2 is skipped when ``sections`` is None (no ``INPUTS.md`` available).
 
-Satisfies: spec 5.14 rules S1-S9, T1-T4, M1-M3, K1-K3, O1-O4, P1, P2.
+Satisfies: spec 5.14 rules S1-S9, T1-T4, M1-M3, K1-K3, O1, O3, P1, P2.
 """
 
 from dataclasses import dataclass
@@ -24,12 +24,10 @@ from .validate_env import validate_env
 from .validate_graph import validate_graph
 from .validate_study import validate_graph_study, validate_study
 from .validate_tables import (
-    CoatingRow,
-    FixedFinishRow,
+    FinishRow,
     ProvenanceTable,
     check_sources,
-    coating_table,
-    fixed_finish_table,
+    finish_table,
     provenance_table,
     table_findings,
 )
@@ -48,15 +46,14 @@ __all__ = [
 
 @dataclass(slots=True, frozen=True)
 class ValidationReport:
-    """Findings and the tables of rules O1, O4 and P1.
+    """Findings and the tables of rules O1 and P1.
 
-    Inputs: findings (tuple[Finding, ...]); fixed_finishes (tuple[FixedFinishRow, ...]);
-        coatings (tuple[CoatingRow, ...]); provenance (ProvenanceTable).
+    Inputs: findings (tuple[Finding, ...]); finishes (tuple[FinishRow, ...]): one row
+        per payload surface; provenance (ProvenanceTable).
     """
 
     findings: tuple[Finding, ...]
-    fixed_finishes: tuple[FixedFinishRow, ...]
-    coatings: tuple[CoatingRow, ...]
+    finishes: tuple[FinishRow, ...]
     provenance: ProvenanceTable
 
 
@@ -74,12 +71,11 @@ def validate_all(inputs: Inputs, sections: frozenset[str] | None) -> ValidationR
     """
     graph, envs, study = inputs.graph, inputs.environments, inputs.study
     findings: list[Finding] = list(inputs.findings)
-    fixed = fixed_finish_table(graph) if graph is not None else ()
-    coatings = coating_table(study) if study is not None else ()
+    finishes = finish_table(graph) if graph is not None else ()
     prov = provenance_table(graph, envs, study)
     graph_source = graph.source if graph is not None else "graph"
     study_source = study.source if study is not None else "study.json"
-    findings += table_findings(fixed, coatings, prov, graph_source, study_source)
+    findings += table_findings(finishes, prov, graph_source, study_source)
     if graph is not None:
         findings += validate_graph(graph)
     if study is not None:
@@ -92,4 +88,4 @@ def validate_all(inputs: Inputs, sections: frozenset[str] | None) -> ValidationR
             findings += validate_combination(graph, env, study)
     if sections is not None:
         findings += check_sources(graph, envs, study, sections)
-    return ValidationReport(tuple(findings), fixed, coatings, prov)
+    return ValidationReport(tuple(findings), finishes, prov)

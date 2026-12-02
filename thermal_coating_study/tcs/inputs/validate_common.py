@@ -9,6 +9,8 @@ Non-obvious behaviour:
       walk these lists, so the three rules see the same records.
     - Severity of each rule is fixed in ``SEVERITY``; S5 and the other rules never pick
       a severity themselves.
+    - A tag is required on ``mission_window`` (a physical input of the study) as on the
+      orbit and the flux sets.
 
 Satisfies: spec 5.2, 5.14 (thermal tool redesign).
 """
@@ -33,8 +35,7 @@ SEVERITY: dict[str, Severity] = {
     "S9": Severity.ERROR, "T1": Severity.ERROR, "T2": Severity.ERROR, "T3": Severity.ERROR,
     "T4": Severity.INFO, "M1": Severity.WARN, "M2": Severity.WARN, "M3": Severity.WARN,
     "K1": Severity.ERROR, "K2": Severity.ERROR, "K3": Severity.INFO, "O1": Severity.INFO,
-    "O2": Severity.ERROR, "O3": Severity.INFO, "O4": Severity.INFO, "P1": Severity.INFO,
-    "P2": Severity.WARN,
+    "O3": Severity.INFO, "P1": Severity.INFO, "P2": Severity.WARN,
 }  # fmt: skip
 
 
@@ -147,16 +148,15 @@ def env_prov(env: Environment) -> list[ProvRecord]:
     records += [ProvRecord(f"sky[{r.id}]", r.prov, True) for r in env.sky]
     if env.reference_loads is not None:
         records.append(ProvRecord("reference_loads", env.reference_loads.prov, False))
-    records += [ProvRecord(f"cases[{c.id}]", c.prov, False) for c in env.cases]
-    records += [ProvRecord(f"bars[{b.id}]", b.prov, False) for b in env.bars]
-    records += [ProvRecord(f"heatflow[{h.case}]", h.prov, False) for h in env.heatflow]
     return records
 
 
 def study_prov(study: Study) -> list[ProvRecord]:
     """Every provenance-carrying record of a study file. Inputs: study. Outputs: list."""
-    records = [ProvRecord(f"coatings[{c.id}]", c.prov, True) for c in study.coatings]
-    records.append(ProvRecord("orbit", study.orbit.prov, True))
+    records = [
+        ProvRecord("orbit", study.orbit.prov, True),
+        ProvRecord("mission_window", study.mission_window.prov, True),
+    ]
     records += [ProvRecord(f"flux_sets.{k}", f.prov, True) for k, f in study.flux_sets.items()]
     if study.guideline is not None:
         records.append(ProvRecord("guideline_c", study.guideline.prov, True))

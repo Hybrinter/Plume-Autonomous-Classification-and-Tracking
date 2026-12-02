@@ -1,11 +1,13 @@
-"""Report tables and provenance rules: O1, O4, P1 (structured rows) and P2.
+"""Report tables and provenance rules: O1, P1 (structured rows) and P2.
 
 Non-obvious behaviour:
-    - The tables are data (``FixedFinishRow``, ``CoatingRow``, ``ProvenanceTable``) so the
-      validation report and the viewer render them; each also gives one INFO finding
-      that summarises it.
-    - O1 areas are net areas (holes subtracted, ``derive.net_area_m2``); the share is of
-      the summed net area of every payload surface.
+    - The tables are data (``FinishRow``, ``ProvenanceTable``) so the validation report
+      and the viewer render them; each also gives one INFO finding that summarises it.
+    - O1 lists every payload surface with its finish, both absorptances, the emittance
+      and the minimum temperature of the finish (None when the finish is not defined;
+      S4 reports that). Areas are net areas (holes subtracted, ``derive.net_area_m2``);
+      the share is of the summed net area of every payload surface. The O1 finding
+      gives the share of each finish.
     - P1 counts every record that has a tag, lists every ASSUMED and OPEN record, and
       puts every record whose ``note`` contains "Waits for Aegis" (any letter case,
       with or without a tag) in a table of its own.
@@ -13,7 +15,7 @@ Non-obvious behaviour:
       of such groups in one text) and reports a section that is not a heading of
       ``INPUTS.md``. Other text in ``src`` is ignored.
 
-Satisfies: spec 5.14 rules O1, O4, P1, P2.
+Satisfies: spec 4.3, 5.14 rules O1, P1, P2.
 """
 
 import re
@@ -33,11 +35,14 @@ _AEGIS = "waits for aegis"
 
 
 @dataclass(slots=True, frozen=True)
-class FixedFinishRow:
-    """One payload surface with a fixed finish (rule O1).
+class FinishRow:
+    """One payload surface with its finish (rule O1).
 
     Inputs: surface, node, finish (str); area_m2 (float): net area;
-        share (float): of the total net payload surface area.
+        share (float): of the total net payload surface area;
+        absorptance_bol, absorptance_eol, emittance (float | None): optics of the
+        finish; min_temp_c (float | None): minimum temperature of the finish in deg C.
+    Notes: the optics are None when the finish is not in the graph's ``finishes``.
     """
 
     surface: str
@@ -45,23 +50,10 @@ class FixedFinishRow:
     finish: str
     area_m2: float
     share: float
-
-
-@dataclass(slots=True, frozen=True)
-class CoatingRow:
-    """One coating (rule O4).
-
-    Inputs: id (str); label (str | None); absorptance_bol, absorptance_eol (float | None);
-        emittance (float); min_temp_c (float | None); note (str | None).
-    """
-
-    id: str
-    label: str | None
     absorptance_bol: float | None
     absorptance_eol: float | None
-    emittance: float
+    emittance: float | None
     min_temp_c: float | None
-    note: str | None
 
 
 @dataclass(slots=True, frozen=True)
@@ -93,34 +85,35 @@ class ProvenanceTable:
     waits_for_aegis: tuple[ProvenanceRow, ...]
 
 
-def fixed_finish_table(graph: Graph) -> tuple[FixedFinishRow, ...]:
-    """Rows of rule O1. Inputs: graph (Graph). Outputs: tuple[FixedFinishRow, ...]."""
+def finish_table(graph: Graph) -> tuple[FinishRow, ...]:
+    """Rows of rule O1. Inputs: graph (Graph). Outputs: tuple[FinishRow, ...]."""
     holes = {s.id: shape_area_m2(s.shape) for node in graph.nodes for s in node.surfaces}
     if graph.mount is not None and graph.mount.footprint is not None:
         holes[FOOTPRINT_ID] = footprint_area_m2(graph.mount.footprint)
     areas = [(node.id, s, net_area_m2(s, holes)) for node in graph.nodes for s in node.surfaces]
     total = sum(area for _node, _s, area in areas)
-    return tuple(
-        FixedFinishRow(s.id, node, s.finish, area, area / total if total > 0.0 else 0.0)
-        for node, s, area in areas
-        if s.finish is not None
-    )
-
-
-def coating_table(study: Study) -> tuple[CoatingRow, ...]:
-    """Rows of rule O4. Inputs: study (Study). Outputs: tuple[CoatingRow, ...]."""
-    return tuple(
-        CoatingRow(
-            c.id,
-            c.label,
-            c.absorptance_bol,
-            c.absorptance_eol,
-            c.emittance,
-            None if c.min_temp_k is None else k_to_c(c.min_temp_k),
-            c.prov.note,
+    rows: list[FinishRow] = []
+    for node, s, area in areas:
+        share = area / total if total > 0.0 else 0.0
+        finish = graph.finishes.get(s.finish)
+        if finish is None:
+            rows.append(FinishRow(s.id, node, s.finish, area, share, None, None, None, None))
+            continue
+        min_c = None if finish.min_temp_k is None else k_to_c(finish.min_temp_k)
+        rows.append(
+            FinishRow(
+                s.id,
+                node,
+                s.finish,
+                area,
+                share,
+                finish.absorptance_bol,
+                finish.absorptance_eol,
+                finish.emittance,
+                min_c,
+            )
         )
-        for c in study.coatings
-    )
+    return tuple(rows)
 
 
 def _all_records(
@@ -201,32 +194,32 @@ def check_sources(
 
 
 def table_findings(
-    fixed: Sequence[FixedFinishRow],
-    coatings: Sequence[CoatingRow],
+    finishes: Sequence[FinishRow],
     prov: ProvenanceTable,
     graph_source: str,
     study_source: str,
 ) -> list[Finding]:
-    """The INFO findings that announce the O1, O4 and P1 tables.
+    """The INFO findings that announce the O1 and P1 tables.
 
-    Inputs: fixed; coatings; prov; graph_source, study_source (str): file names.
-    Outputs: list[Finding] in the order O1, O4, P1.
+    Inputs: finishes (Sequence[FinishRow]); prov (ProvenanceTable);
+        graph_source, study_source (str): file names.
+    Outputs: list[Finding] in the order O1, P1.
+    Notes: the O1 message gives the share of the payload surface area of each finish,
+    largest first.
     """
     out = Out(graph_source)
-    share = sum(row.share for row in fixed)
+    shares: dict[str, float] = {}
+    for row in finishes:
+        shares[row.finish] = shares.get(row.finish, 0.0) + row.share
+    ranked = sorted(shares.items(), key=lambda item: -item[1])
+    by_finish = ", ".join(f"{fid} {share:.1%}" for fid, share in ranked)
     out.add(
         "O1",
         "(table)",
-        f"{len(fixed)} payload surfaces keep a fixed finish "
-        f"({share:.1%} of the payload surface area); see the fixed-finish table.",
+        f"{len(finishes)} payload surfaces, {len(shares)} finishes (share of the payload "
+        f"surface area: {by_finish or 'none'}); see the finish table.",
     )
     study_out = Out(study_source)
-    study_out.add(
-        "O4",
-        "(table)",
-        f"{len(coatings)} coatings; see the coating table for "
-        "absorptance at each life, emittance, minimum temperature and limitations.",
-    )
     counts = ", ".join(f"{tag} {n}" for tag, n in prov.counts.items())
     study_out.add(
         "P1",

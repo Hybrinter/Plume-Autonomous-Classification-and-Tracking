@@ -9,15 +9,19 @@ Non-obvious behaviour:
       ``g_w_per_k`` or ``material`` + ``section_m`` + ``length_m``; a mass item exactly
       one of ``mass_kg`` and ``size_m``. Breaking these is S2.
     - ``max_rate_c_per_min`` is converted to K/s; every ``*_c`` to kelvin.
+    - Every surface needs ``finish`` (a missing key is S2). A finish's ``absorptance`` is
+      a number (equal at both lives) or ``{"bol": x, "eol": y}``. In the map a key that
+      is not ``bol`` or ``eol`` is S2; a missing life is rule S5, reported here because
+      the record keeps no trace of it (the missing value reads as 0).
 
 Satisfies: spec 5.3, 5.5, rules S1 and S2 (thermal tool redesign).
 """
 
-from ..types import SwitchSense
+from ..types import Severity, SwitchSense
 from .graph_schema import (
     ConductorDef,
     ConductorPart,
-    FixedFinish,
+    Finish,
     Footprint,
     Graph,
     GraphMount,
@@ -84,7 +88,7 @@ def read_surface(sink: Sink, raw: Json, path: str) -> Surface:
     sid = f.text("id")
     shape = read_shape(f)
     masked = f.texts("masked_by")
-    finish = f.opt_text("finish")
+    finish = f.text("finish")
     surface = Surface(sid, shape, masked, finish, f.prov())
     f.done()
     return surface
@@ -95,12 +99,44 @@ def read_surfaces(f: Fields) -> tuple[Surface, ...]:
     return tuple(read_surface(f.sink, raw, path) for raw, path in f.items("surfaces"))
 
 
-def read_finishes(f: Fields) -> dict[str, FixedFinish]:
-    """Read the optional ``finishes`` map. Inputs: f. Outputs: dict[str, FixedFinish]."""
-    result: dict[str, FixedFinish] = {}
+def _read_absorptance(f: Fields) -> tuple[float, float]:
+    """Read ``absorptance`` of a finish: a number or a ``bol`` / ``eol`` map.
+
+    Inputs: f (Fields): the finish object.
+    Outputs: tuple[float, float]: (bol, eol); 0.0 for a missing or bad value.
+    Notes: a map without one of the two lives is an S5 ERROR (spec 4.3); it does not
+    stop the load.
+    """
+    value = f.raw("absorptance")
+    if not isinstance(value, dict):
+        number = f.number("absorptance")
+        return number, number
+    g = Fields(f.sink, value, f.at("absorptance"))
+    lives: list[float] = []
+    for life in ("bol", "eol"):
+        found = g.opt_number(life)
+        if found is None and life not in g.data:
+            f.sink.add(
+                "S5",
+                Severity.ERROR,
+                g.at(life),
+                f"the '{life}' absorptance is missing; write both 'bol' and 'eol', "
+                "or one number when the finish does not age.",
+            )
+        lives.append(0.0 if found is None else found)
+    g.done()
+    return lives[0], lives[1]
+
+
+def read_finishes(f: Fields) -> dict[str, Finish]:
+    """Read the optional ``finishes`` map. Inputs: f. Outputs: dict[str, Finish]."""
+    result: dict[str, Finish] = {}
     for name, raw, path in f.entries("finishes"):
         g = Fields(f.sink, raw, path)
-        result[name] = FixedFinish(name, g.number("absorptance"), g.number("emittance"), g.prov())
+        bol, eol = _read_absorptance(g)
+        result[name] = Finish(
+            name, bol, eol, g.number("emittance"), g.opt_temp("min_temp_c"), g.prov()
+        )
         g.done()
     return result
 

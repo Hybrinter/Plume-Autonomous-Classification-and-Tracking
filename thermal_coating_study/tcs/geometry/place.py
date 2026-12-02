@@ -18,8 +18,8 @@ Classes
 SurfaceKind
     PAYLOAD (emits, cast rays) or NEAR (an environment surface, receive only).
 PlacedSurface
-    The kernel ``Surface`` with its node, kind, finish (None = the swept coating) and the
-    object id used in findings.
+    The kernel ``Surface`` with its node, kind, finish id and the object id used in
+    findings.
 PlacedGeometry
     The placed surfaces of one graph, environment and pose; ``kernel()`` gives the tuple
     the trace and the visibility map take.
@@ -82,14 +82,15 @@ class PlacedSurface:
     """One placed surface.
 
     Fields: surface (Surface): kernel surface in the site frame; node (str); kind
-    (SurfaceKind); finish (str | None): fixed finish id, None for the swept coating;
-    obj (str): ``<file>:nodes[<node>].surfaces[<id>]`` for findings.
+    (SurfaceKind); finish (str): finish id (of the graph for a payload surface, of the
+    environment for a near surface); obj (str): ``<file>:nodes[<node>].surfaces[<id>]``
+    for findings.
     """
 
     surface: Surface
     node: str
     kind: SurfaceKind
-    finish: str | None
+    finish: str
     obj: str
 
 

@@ -1,45 +1,35 @@
 """Read a parsed environment file into ``Environment``.
 
 Non-obvious behaviour:
-    - A boundary node needs ``temp_c`` (one value per flux set plus provenance) and no
-      ``heat_capacity_j_per_k``; a diffusion node the reverse.
-    - ``at`` is one object or a list; ``beta_deg``, ``duty`` and ``orientations`` are one
-      value or a list. A transient may hold at most one of each and one ``at``; it needs
-      exactly one of ``duration_h`` (stored in seconds) and ``duration_orbits``. Only a
-      transient takes ``start``; only a cyclic sweep takes ``time_charts``.
-    - An ``at`` entry and a ``heatflow`` entry are ``{"case", "pick" | "where"}``; a
-      ``time_charts`` entry is ``{"pick"}`` or a flat point (``beta_deg``, ``duty``,
-      ``orientation``).
+    - A boundary node needs ``temp_c`` (one value per side, ``high`` and ``low``, plus
+      provenance) and no ``heat_capacity_j_per_k``; a diffusion node the reverse. A key
+      of ``temp_c`` that is not a side is read as a number and kept by name for rule S4
+      (``validate_env``); it does not stop the load.
+    - ``poses`` is optional: left out it is None (every graph pose can occur).
     - ``reference_loads.attitude`` is a station attitude name or an orientation number.
+    - The old keys ``cases``, ``bars`` and ``heatflow`` are unknown keys (S2) like any
+      other: the cases are in case files of their own.
 
-Satisfies: spec 5.4, 5.7, rules S1 and S2 (thermal tool redesign).
+Functions: read_environment.
+
+Satisfies: spec 5.1, 5.4, rules S1 and S2 (thermal tool redesign).
 """
 
-from ..types import Attitude
+from ..types import Attitude, Side
 from .env_schema import (
-    STEADY_START,
     AttitudeKind,
     AttitudeSpec,
-    BarSpec,
     BoundaryTemp,
-    Case,
-    CaseKind,
     Environment,
     EnvMount,
     EnvNode,
     EnvNodeKind,
-    Pick,
     Placement,
-    PointRef,
-    PointSel,
-    PointWhere,
     ReferenceLoads,
     SkyCap,
     SkyPatch,
     SkyRegion,
     SkyShape,
-    Start,
-    StartKind,
 )
 from .graph_schema import NO_PROVENANCE
 from .load_graph import check_schema, read_conductors, read_finishes, read_rotation, read_surfaces
@@ -50,123 +40,10 @@ from .shape_schema import Direction
 ENV_SCHEMA = "tcs-env/1"
 ATTITUDE_KINDS = {"station": AttitudeKind.STATION, "free": AttitudeKind.FREE}
 NODE_KINDS = {"boundary": EnvNodeKind.BOUNDARY, "diffusion": EnvNodeKind.DIFFUSION}
-CASE_KINDS = {
-    "steady_sweep": CaseKind.STEADY_SWEEP,
-    "cyclic_sweep": CaseKind.CYCLIC_SWEEP,
-    "transient": CaseKind.TRANSIENT,
-}
-PICKS = {"min_hot_margin": Pick.MIN_HOT_MARGIN, "min_cold_margin": Pick.MIN_COLD_MARGIN}
+SIDE_KEYS = {"high": Side.HIGH, "low": Side.LOW}
+_PROV_KEYS = ("tag", "src", "note")
 ATTITUDES = {member.value: member for member in Attitude}
 FREE_SET = "axis_aligned_24"
-
-
-def _read_where(f: Fields) -> PointWhere:
-    """Read point values from ``f`` (no ``done``). Inputs: f. Outputs: PointWhere."""
-    return PointWhere(f.opt_number("beta_deg"), f.opt_number("duty"), f.opt_integer("orientation"))
-
-
-def _read_point_ref(sink: Sink, raw: Json, path: str) -> PointRef:
-    """Read ``{"case", "pick" | "where"}``. Inputs: sink; raw; path. Outputs: PointRef."""
-    f = Fields(sink, raw, path)
-    case = f.text("case")
-    pick = f.word("pick", PICKS, False)
-    where_fields = f.sub("where", False)
-    where = None
-    if where_fields is not None:
-        where = _read_where(where_fields)
-        where_fields.done()
-    if (pick is None) == (where is None):
-        f.bad("pick", "given, or 'where' given instead (exactly one of the two)")
-    ref = PointRef(case, PointSel(pick, where), f.prov())
-    f.done()
-    return ref
-
-
-def _read_chart(sink: Sink, raw: Json, path: str) -> PointSel:
-    """Read a ``time_charts`` entry. Inputs: sink; raw; path. Outputs: PointSel."""
-    f = Fields(sink, raw, path)
-    pick = f.word("pick", PICKS, False)
-    where = _read_where(f)
-    named = where.beta_deg is not None or where.duty is not None or where.orientation is not None
-    if (pick is None) == (not named):
-        f.bad("pick", "given, or a point (beta_deg, duty, orientation) given instead")
-    f.done()
-    return PointSel(pick, where if named else None)
-
-
-def _read_start(f: Fields) -> Start:
-    """Read the optional ``start`` of a transient. Inputs: f (case). Outputs: Start."""
-    value = f.raw("start")
-    if value is None:
-        return STEADY_START
-    if value == "end_of_at":
-        return Start(StartKind.END_OF_AT, None, None, None)
-    if not isinstance(value, dict):
-        f.bad("start", '\'end_of_at\', {"uniform_c": ...} or {"state_file": ...}')
-        return STEADY_START
-    g = Fields(f.sink, value, f.at("start"))
-    if g.has("uniform_c"):
-        start = Start(StartKind.UNIFORM, g.temp("uniform_c"), None, None)
-    else:
-        start = Start(StartKind.STATE_FILE, None, g.text("state_file"), g.opt_temp("default_c"))
-    g.done()
-    return start
-
-
-def _read_case(sink: Sink, raw: Json, path: str) -> Case:
-    """Read one case. Inputs: sink; raw; path. Outputs: Case."""
-    f = Fields(sink, raw, path)
-    cid, title = f.text("id"), f.opt_text("title")
-    kind = f.word("kind", CASE_KINDS) or CaseKind.STEADY_SWEEP
-    pose, flux, schedule = f.opt_text("pose"), f.opt_text("flux"), f.opt_text("schedule")
-    attitude = f.word("attitude", ATTITUDES, False)
-    beta = f.numbers("beta_deg", None, False)
-    duty = f.numbers("duty", None, False)
-    orientations = f.ints("orientations")
-    at_raw = f.raw("at")
-    at: tuple[PointRef, ...]
-    if isinstance(at_raw, dict):
-        at = (_read_point_ref(sink, at_raw, f.at("at")),)
-    else:
-        at = tuple(_read_point_ref(sink, item, p) for item, p in f.items("at"))
-    charts: tuple[PointSel, ...] = ()
-    start = STEADY_START
-    duration_s: float | None = None
-    orbits: int | None = None
-    if kind is CaseKind.CYCLIC_SWEEP:
-        charts = tuple(_read_chart(sink, item, p) for item, p in f.items("time_charts"))
-    if kind is CaseKind.TRANSIENT:
-        start = _read_start(f)
-        hours = f.opt_number("duration_h")
-        duration_s = None if hours is None else hours * 3600.0
-        orbits = f.opt_integer("duration_orbits")
-        if (duration_s is None) == (orbits is None):
-            f.bad("duration_h", "given, or 'duration_orbits' given instead (exactly one)")
-        for key, size in (("beta_deg", len(beta)), ("duty", len(duty)), ("at", len(at))):
-            if size > 1:
-                f.bad(key, "a single value in a transient")
-        if len(orientations) > 1:
-            f.bad("orientations", "a single value in a transient")
-    case = Case(
-        cid,
-        title,
-        kind,
-        pose,
-        attitude,
-        flux,
-        schedule,
-        beta,
-        duty,
-        orientations,
-        at,
-        charts,
-        start,
-        duration_s,
-        orbits,
-        f.prov(),
-    )
-    f.done()
-    return case
 
 
 def _read_region(sink: Sink, raw: Json, path: str) -> SkyRegion:
@@ -187,6 +64,25 @@ def _read_region(sink: Sink, raw: Json, path: str) -> SkyRegion:
     return sky
 
 
+def _read_temps(g: Fields) -> BoundaryTemp:
+    """Read ``temp_c`` of a boundary node. Inputs: g (Fields). Outputs: BoundaryTemp.
+
+    Notes: keys other than the sides and provenance are read as temperatures and kept
+    by name in ``other_keys`` (rule S4 reports them).
+    """
+    prov = g.prov()
+    temps: dict[Side, float] = {}
+    others: list[str] = []
+    for key in [key for key in g.data if key not in _PROV_KEYS]:
+        value = g.temp(key)
+        if key in SIDE_KEYS:
+            temps[SIDE_KEYS[key]] = value
+        else:
+            others.append(key)
+    g.done()
+    return BoundaryTemp(temps, tuple(others), prov)
+
+
 def _read_node(sink: Sink, raw: Json, path: str) -> EnvNode:
     """Read one environment node. Inputs: sink; raw; path. Outputs: EnvNode."""
     f = Fields(sink, raw, path)
@@ -198,12 +94,7 @@ def _read_node(sink: Sink, raw: Json, path: str) -> EnvNode:
     if kind is EnvNodeKind.BOUNDARY:
         g = f.sub("temp_c")
         if g is not None:
-            prov = g.prov()
-            temps = {}
-            for flux in [key for key in g.data if key not in ("tag", "src", "note")]:
-                temps[flux] = g.temp(flux)
-            temp = BoundaryTemp(temps, prov)
-            g.done()
+            temp = _read_temps(g)
     else:
         capacity = f.number("heat_capacity_j_per_k")
     node = EnvNode(nid, label, kind, view, temp, capacity, read_surfaces(f), f.prov())
@@ -226,20 +117,6 @@ def _read_reference(f: Fields) -> ReferenceLoads:
     return reference
 
 
-def _read_bar(sink: Sink, raw: Json, path: str) -> BarSpec:
-    """Read one ``bars`` entry. Inputs: sink; raw; path. Outputs: BarSpec."""
-    f = Fields(sink, raw, path)
-    bar = BarSpec(
-        f.text("id"),
-        f.opt_text("title"),
-        f.texts("hot_cases", True),
-        f.texts("cold_cases", True),
-        f.prov(),
-    )
-    f.done()
-    return bar
-
-
 def read_environment(sink: Sink, raw: Json) -> Environment:
     """Read a whole parsed environment file.
 
@@ -258,6 +135,7 @@ def read_environment(sink: Sink, raw: Json) -> Environment:
             g.bad("set", f"'{FREE_SET}'")
         attitude = AttitudeSpec(kind, free_set, g.prov())
         g.done()
+    poses = f.texts("poses") if f.has("poses") else None
     placement = Placement((0.0, 0.0, 0.0), (), NO_PROVENANCE)
     g = f.sub("placement", False)
     if g is not None:
@@ -280,9 +158,6 @@ def read_environment(sink: Sink, raw: Json) -> Environment:
     sky = tuple(_read_region(sink, item, path) for item, path in f.items("sky"))
     g = f.sub("reference_loads", False)
     reference = None if g is None else _read_reference(g)
-    cases = tuple(_read_case(sink, item, path) for item, path in f.items("cases"))
-    bars = tuple(_read_bar(sink, item, path) for item, path in f.items("bars"))
-    heatflow = tuple(_read_point_ref(sink, item, path) for item, path in f.items("heatflow"))
     f.done()
     return Environment(
         sink.source,
@@ -290,6 +165,7 @@ def read_environment(sink: Sink, raw: Json) -> Environment:
         description,
         frame,
         attitude,
+        poses,
         placement,
         mount,
         finishes,
@@ -297,7 +173,4 @@ def read_environment(sink: Sink, raw: Json) -> Environment:
         conductors,
         sky,
         reference,
-        cases,
-        bars,
-        heatflow,
     )

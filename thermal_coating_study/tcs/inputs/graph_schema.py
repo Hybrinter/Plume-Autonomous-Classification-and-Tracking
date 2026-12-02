@@ -1,7 +1,7 @@
 """Data classes of a graph file (``graphs/<name>.json``, schema ``tcs-graph/1``).
 
-Also holds the records shared with environment files: provenance, surfaces, fixed
-finishes and conductors.
+Also holds the records shared with environment files: provenance, surfaces, finishes
+and conductors.
 
 Non-obvious behaviour:
     - Every value is SI. Temperatures written in deg C (``*_c``) are stored in kelvin
@@ -13,6 +13,9 @@ Non-obvious behaviour:
       bad tag is a finding, not a load failure.
     - A conductor has either ``parts`` (in series) or a ``switch``; the loader enforces
       that exactly one is present.
+    - Every surface names a finish (payload and near surfaces alike). A finish has an
+      absorptance per life; a finish that does not age has two equal values.
+      ``min_temp_c`` of a finish is stored as ``min_temp_k``.
 
 Satisfies: spec 5.3, 5.5 (thermal tool redesign).
 """
@@ -20,7 +23,7 @@ Satisfies: spec 5.3, 5.5 (thermal tool redesign).
 import math
 from dataclasses import dataclass
 
-from ..types import SwitchSense, ThermalSwitch
+from ..types import Life, SwitchSense, ThermalSwitch
 from .shape_schema import Coord, Direction, Shape, Vec3
 
 TAGS: frozenset[str] = frozenset({"GIVEN", "DERIVED", "VERIFIED", "SNIPPET", "ASSUMED", "OPEN"})
@@ -53,29 +56,40 @@ class Surface:
         shape (Shape): the written form.
         masked_by (tuple[str, ...]): ids of coplanar surfaces (or ``mount_footprint``)
             that are holes in this one.
-        finish (str | None): id of a fixed finish; None takes the swept coating
-            (payload) and is rule O2 for a near surface.
+        finish (str): id of a finish of the same file.
         prov (Provenance): provenance.
     """
 
     id: str
     shape: Shape
     masked_by: tuple[str, ...]
-    finish: str | None
+    finish: str
     prov: Provenance
 
 
 @dataclass(slots=True, frozen=True)
-class FixedFinish:
-    """Fixed optics of a surface that does not take the swept coating.
+class Finish:
+    """Optical properties of a surface: solar absorptance per life and IR emittance.
 
-    Inputs: id (str); absorptance, emittance (float); prov (Provenance).
+    Inputs: id (str); absorptance_bol, absorptance_eol (float): solar absorptance at
+        beginning and end of life; emittance (float): hemispherical IR emittance;
+        min_temp_k (float | None): lowest allowed temperature (an adhesive rating, for
+        example), None when the finish has none; prov (Provenance).
     """
 
     id: str
-    absorptance: float
+    absorptance_bol: float
+    absorptance_eol: float
     emittance: float
+    min_temp_k: float | None
     prov: Provenance
+
+    def absorptance(self, life: Life) -> float:
+        """Solar absorptance at one life.
+
+        Inputs: life (Life). Outputs: float.
+        """
+        return self.absorptance_bol if life is Life.BOL else self.absorptance_eol
 
 
 @dataclass(slots=True, frozen=True)
@@ -333,7 +347,7 @@ class Graph:
     frame: str
     totals: Totals | None
     materials: dict[str, Material]
-    finishes: dict[str, FixedFinish]
+    finishes: dict[str, Finish]
     poses: dict[str, Pose]
     power: tuple[PowerRow, ...]
     mount: GraphMount | None

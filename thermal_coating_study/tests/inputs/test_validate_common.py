@@ -27,3 +27,4 @@ def test_severities() -> None:
     assert SEVERITY["S7"] is Severity.WARN
     assert SEVERITY["T4"] is Severity.INFO
     assert SEVERITY["K2"] is Severity.ERROR
+    assert "O2" not in SEVERITY and "O4" not in SEVERITY

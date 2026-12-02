@@ -104,6 +104,29 @@ class Attitude(enum.Enum):
     YVV_NEG = "YVV_NEG"
 
 
+class Life(enum.Enum):
+    """Life of a finish: beginning (BOL) or end (EOL, 6 months) of life.
+
+    Notes: it selects the absorptance of a finish that ages; the file words are ``bol``
+    and ``eol``.
+    """
+
+    BOL = "BOL"
+    EOL = "EOL"
+
+
+class Side(enum.Enum):
+    """Side of a flux set: HIGH or LOW.
+
+    Notes: the side selects the solar value of a flux set (window maximum or minimum)
+    and the boundary temperatures of an environment; the file words are ``high`` and
+    ``low``.
+    """
+
+    HIGH = "HIGH"
+    LOW = "LOW"
+
+
 class SwitchSense(enum.Enum):
     """Which temperature a thermal switch reads to decide its state."""
 

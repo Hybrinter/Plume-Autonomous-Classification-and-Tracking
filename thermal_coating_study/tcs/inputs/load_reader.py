@@ -15,13 +15,18 @@ Non-obvious behaviour:
 Satisfies: spec 5.2, rules S1 and S2 (thermal tool redesign).
 """
 
+import datetime
 import enum
+import re
 from dataclasses import dataclass, field
 
 from ..types import Finding, Severity, c_to_k
 from .graph_schema import Provenance
 from .load_json import AXES, Json, JsonObject
 from .shape_schema import Coord, Direction, Vec3
+
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+PLACEHOLDER_DATE = datetime.date(2000, 1, 1)
 
 
 @dataclass(slots=True)
@@ -172,6 +177,24 @@ class Fields:
         """Optional temperature in deg C. Inputs: key. Outputs: float | None (kelvin)."""
         value = self.opt_number(key)
         return None if value is None else c_to_k(value)
+
+    def date(self, key: str) -> datetime.date:
+        """Required calendar date written ``YYYY-MM-DD``.
+
+        Inputs: key (str). Outputs: datetime.date (``PLACEHOLDER_DATE`` on error).
+        Notes: a string of another form, or a day that does not exist (``2028-02-30``),
+        is S2.
+        """
+        value = self._get(key, True)
+        if value is None:
+            return PLACEHOLDER_DATE
+        if isinstance(value, str) and _DATE.fullmatch(value) is not None:
+            try:
+                return datetime.date.fromisoformat(value)
+            except ValueError:
+                pass
+        self.bad(key, "a date written YYYY-MM-DD")
+        return PLACEHOLDER_DATE
 
     def integer(self, key: str) -> int:
         """Required integer. Inputs: key (str). Outputs: int (0 on error)."""

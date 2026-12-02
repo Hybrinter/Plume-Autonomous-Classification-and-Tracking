@@ -11,15 +11,15 @@
     "facility_mix": {"absorptance": 0.5, "emittance": 0.85, "tag": "ASSUMED", "src": "research/zenith_view.md 4", "note": "neighbour carrier decks, samples and black box sides seen from below"}
   },
   "nodes": [
-    {"id": "facility", "label": "Payload carrier (PC)", "kind": "boundary", "view_xy": [6, 10], "temp_c": {"hot": 45.0, "cold": -35.0, "tag": "ASSUMED", "src": "INPUTS 8A.4 (MISSE-16 carrier extremes -34.3 to +44.8 C)"}, "note": "the PC the payload is bolted to. Aegis cannot share the station thermal model and gives no carrier temperature (INPUTS 2.4); these are the measured extremes of carriers on the same type of facility. The -46 to +50 C of Aegis is a range the payload must withstand, not a carrier temperature. The PC has only a weak thermal connection to the facility and rejects its own heat, so heat through the mount warms the PC",
+    {"id": "facility", "label": "Payload carrier (PC)", "kind": "boundary", "view_xy": [6, 10], "temp_c": {"high": 45.0, "low": -35.0, "tag": "ASSUMED", "src": "INPUTS 8A.4 (MISSE-16 carrier extremes -34.3 to +44.8 C)"}, "note": "the PC the payload is bolted to. Aegis cannot share the station thermal model and gives no carrier temperature (INPUTS 2.4); these are the measured extremes of carriers on the same type of facility. The -46 to +50 C of Aegis is a range the payload must withstand, not a carrier temperature. The PC has only a weak thermal connection to the facility and rejects its own heat, so heat through the mount warms the PC",
      "surfaces": [
        {"id": "pc_plate", "normal": "+z", "x_m": [-0.1205, 0.1205], "y_m": [-0.2225, 0.2225], "z_m": 0.0, "masked_by": ["mount_footprint"], "finish": "pc_plate", "tag": "VERIFIED", "src": "research/zenith_view.md 2.1 (facility guide: 17.5 x 9.5 in)", "note": "plate size VERIFIED; long axis along y and payload centred on the plate ASSUMED. The PC box behind the plate (z < 0) cannot be seen from the payload and is not entered"}
      ]},
-    {"id": "neighbours", "label": "Neighbour carriers and facility underside", "kind": "boundary", "view_xy": [9, 10], "temp_c": {"hot": 35.0, "cold": -10.0, "tag": "ASSUMED", "src": "research/zenith_view.md 4"}, "note": "plausible range -35 to +50 C; nadir-facing and powered up to 60 W each, so taken warmer in the cold case than the PC. Waits for Aegis: what slots N1 and N2 hold",
+    {"id": "neighbours", "label": "Neighbour carriers and facility underside", "kind": "boundary", "view_xy": [9, 10], "temp_c": {"high": 35.0, "low": -10.0, "tag": "ASSUMED", "src": "research/zenith_view.md 4"}, "note": "plausible range -35 to +50 C; nadir-facing and powered up to 60 W each, so taken warmer in the cold case than the PC. Waits for Aegis: what slots N1 and N2 hold",
      "surfaces": [
        {"id": "facility_underside", "normal": "+z", "x_m": [-0.72, 0.144], "y_m": [-0.7225, 0.2425], "z_m": -0.144, "finish": "facility_mix", "tag": "ASSUMED", "src": "INPUTS 2.4; research/site3_geometry.md 3", "note": "facility 0.864 m (34 in) along x and 0.965 m (38 in) along y, from the ExPA plate on the port side to the free end 0.02 m beyond the PC on the starboard side (dimensions GIVEN by Aegis; 34 in and not 46 in along x is ASSUMED). PC in slot N3, taken as the ram-end slot of three at a pitch of 0.288 m: the ram edge of the facility is 0.144 m from the PC centre. Neighbour decks 0.144 m behind the PC deck plane. No neighbour hardware below the mount plane is entered: if N1 or N2 holds a pallet carrier with hardware, add it as a box on its own node. Waits for Aegis: which end of the nadir face N3 is"}
      ]},
-    {"id": "station", "label": "Station structure", "kind": "boundary", "view_xy": [13, 5], "temp_c": {"hot": 50.0, "cold": -50.0, "tag": "ASSUMED", "src": "research/facility_boundary.md"}, "surfaces": []}
+    {"id": "station", "label": "Station structure", "kind": "boundary", "view_xy": [13, 5], "temp_c": {"high": 50.0, "low": -50.0, "tag": "ASSUMED", "src": "research/facility_boundary.md"}, "surfaces": []}
   ],
   "conductors": [],
   "sky": [
@@ -27,31 +27,5 @@
     {"id": "elc_wall_port", "node": "station", "shape": "cap", "toward": "-y", "half_angle_deg": 60.0, "tag": "ASSUMED", "src": "research/site3_geometry.md 2", "note": "inboard side of ELC-3 and its equipment, close on the port side. A 60 deg cone fills 0.75 of the view of a port-facing face (range 0.60 to 0.90). The Jetson faces it. Replace with the regions of the polar plots"},
     {"id": "starboard_far", "node": "station", "shape": "patch", "az_deg": [30.0, 150.0], "el_deg": [-45.0, -16.0], "tag": "ASSUMED", "src": "research/site3_geometry.md 2", "note": "truss, radiators and modules below the horizontal on the starboard side: 0.20 of the view of a starboard-facing face (range 0.10 to 0.30). It lies below the path of the Sun at beta -75 deg, so the starboard face keeps its direct Sun, and it covers a part of the Earth. Replace with the regions of the polar plots"}
   ],
-  "reference_loads": {"attitude": "XVV_POS", "flux": "hot", "beta_deg": [0, 75], "note": "points at which the resolved graph lists incident and absorbed Sun, albedo and Earth infrared per surface"},
-  "cases": [
-    {"id": "steady_hot", "title": "Steady state, imaging, hot flux set, against duty and beta", "kind": "steady_sweep", "pose": "operating", "attitude": "XVV_POS", "flux": "hot", "schedule": "imaging", "duty": [0.0, 0.25, 0.5, 0.75, 1.0], "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75]},
-    {"id": "steady_cold", "title": "Steady state, idle, cold flux set", "kind": "steady_sweep", "pose": "operating", "attitude": "XVV_POS", "flux": "cold", "schedule": "idle", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75]},
-    {"id": "steady_off_stowed", "title": "Steady state, power removed, stowed, cold flux set", "kind": "steady_sweep", "pose": "stowed", "attitude": "XVV_POS", "flux": "cold", "schedule": "off", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75]},
-    {"id": "steady_off_operating", "title": "Steady state, power removed in the operating pose, cold flux set", "kind": "steady_sweep", "pose": "operating", "attitude": "XVV_POS", "flux": "cold", "schedule": "off", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75]},
-    {"id": "hot", "title": "Imaging at 50 percent duty, hot flux set", "kind": "cyclic_sweep", "pose": "operating", "attitude": "XVV_POS", "flux": "hot", "schedule": "imaging", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75], "time_charts": [{"beta_deg": 0}, {"pick": "min_hot_margin"}]},
-    {"id": "cold", "title": "Idle, cold flux set", "kind": "cyclic_sweep", "pose": "operating", "attitude": "XVV_POS", "flux": "cold", "schedule": "idle", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75], "time_charts": [{"pick": "min_cold_margin"}]},
-    {"id": "duty", "title": "Duty-cycle sweep, hot flux set", "kind": "cyclic_sweep", "pose": "operating", "attitude": "XVV_POS", "flux": "hot", "schedule": "imaging", "duty": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], "beta_deg": [-75, 0, 75], "time_charts": []},
-    {"id": "off_stowed", "title": "Power removed for a long time, stowed, cold flux set", "kind": "cyclic_sweep", "pose": "stowed", "attitude": "XVV_POS", "flux": "cold", "schedule": "off", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75], "time_charts": [{"pick": "min_cold_margin"}]},
-    {"id": "off_operating", "title": "Power removed for a long time in the operating pose, cold flux set", "kind": "cyclic_sweep", "pose": "operating", "attitude": "XVV_POS", "flux": "cold", "schedule": "off", "beta_deg": [-75, -65, -60, -45, -30, -15, 0, 15, 30, 45, 60, 65, 75], "time_charts": [{"pick": "min_cold_margin"}]},
-    {"id": "power_loss", "title": "Power removed at the coldest idle point: cooldown", "kind": "transient", "at": {"case": "cold", "pick": "min_cold_margin"}, "start": "end_of_at", "schedule": "off", "duration_h": 72.0},
-    {"id": "power_loss_hot", "title": "Power removed at the warmest imaging point: cooldown", "kind": "transient", "at": {"case": "hot", "pick": "min_hot_margin"}, "start": "end_of_at", "schedule": "off", "duration_h": 72.0},
-    {"id": "power_on", "title": "Power restored from the coldest unpowered state, Jetson at 25 W", "kind": "transient", "at": {"case": "off_operating", "pick": "min_cold_margin"}, "start": "end_of_at", "schedule": "heater", "duration_h": 24.0},
-    {"id": "startup", "title": "Start of imaging at 50 percent duty from the idle state", "kind": "transient", "at": {"case": "duty", "where": {"duty": 0.0, "beta_deg": 75}}, "start": "end_of_at", "schedule": "imaging", "duration_orbits": 12}
-  ],
-  "bars": [
-    {"id": "powered", "title": "On-facility, powered", "hot_cases": ["hot"], "cold_cases": ["cold"]},
-    {"id": "power_removed", "title": "On-facility, power removed for a long time", "hot_cases": [], "cold_cases": ["off_stowed", "off_operating"]},
-    {"id": "steady", "title": "On-facility, steady states (hot: all duties up to 100 percent; cold: idle)", "hot_cases": ["steady_hot"], "cold_cases": ["steady_cold"]}
-  ],
-  "heatflow": [
-    {"case": "hot", "pick": "min_hot_margin"},
-    {"case": "cold", "pick": "min_cold_margin"},
-    {"case": "off_operating", "pick": "min_cold_margin"},
-    {"case": "steady_hot", "pick": "min_hot_margin"}
-  ]
+  "reference_loads": {"attitude": "XVV_POS", "beta_deg": [0, 75], "flux": "high_combined", "note": "points at which the resolved graph lists incident and absorbed Sun, albedo and Earth infrared per surface"}
 }

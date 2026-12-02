@@ -1,65 +1,67 @@
-"""Environment reader: cases, points, starts, regions and reference loads."""
+"""Environment reader: nodes, sides, poses, regions, reference loads and removed keys."""
 
 from typing import Any
 
-from tcs.inputs.env_schema import (
-    AttitudeKind,
-    CaseKind,
-    EnvNodeKind,
-    Pick,
-    SkyCap,
-    SkyPatch,
-    StartKind,
-)
+from tcs.inputs.env_schema import AttitudeKind, EnvNodeKind, SkyCap, SkyPatch
 from tcs.inputs.load_env import read_environment
 from tcs.inputs.load_reader import Sink
-from tcs.types import Attitude
+from tcs.types import Attitude, Side, c_to_k
 
 
 def test_on_facility(example: dict[str, Any]) -> None:
-    """Case kinds, at-points, starts and regions are read as written."""
+    """Boundary temperatures by side, regions and reference loads are read as written."""
     sink = Sink("on_facility.json")
     env = read_environment(sink, example["envs"]["on_facility"])
     assert sink.findings == []
     assert env.attitude.kind is AttitudeKind.STATION
-    cases = {c.id: c for c in env.cases}
-    assert cases["hot"].kind is CaseKind.CYCLIC_SWEEP and cases["hot"].attitude is Attitude.XVV_POS
-    assert cases["hot"].time_charts[1].pick is Pick.MIN_HOT_MARGIN
-    assert cases["hot"].time_charts[0].where is not None
-    startup = cases["startup"]
-    assert startup.kind is CaseKind.TRANSIENT and startup.duration_orbits == 12
-    where = startup.at[0].sel.where
-    assert where is not None and where.duty == 0.0 and where.beta_deg == 75.0
-    assert startup.start.kind is StartKind.END_OF_AT
+    assert env.poses is None
+    facility = [n for n in env.nodes if n.id == "facility"][0]
+    assert facility.temp is not None and facility.temp.other_keys == ()
+    assert facility.temp.temps_k == {Side.HIGH: c_to_k(45.0), Side.LOW: c_to_k(-35.0)}
     assert isinstance(env.sky[0].region, SkyPatch) and isinstance(env.sky[1].region, SkyCap)
     assert env.reference_loads is not None and env.reference_loads.attitude is Attitude.XVV_POS
+    assert env.reference_loads.flux == "high_combined"
 
 
 def test_transfer(example: dict[str, Any]) -> None:
-    """A free environment, a diffusion node and a uniform start."""
+    """A free environment, a diffusion node and the declared poses."""
     sink = Sink("transfer.json")
     env = read_environment(sink, example["envs"]["transfer"])
     assert sink.findings == []
     assert env.attitude.kind is AttitudeKind.FREE and env.attitude.set == "axis_aligned_24"
+    assert env.poses == ("stowed",)
     assert env.nodes[0].kind is EnvNodeKind.DIFFUSION
     assert env.nodes[0].heat_capacity_j_per_k == 18000.0
-    cooldown = [c for c in env.cases if c.id == "cooldown"][0]
-    assert cooldown.start.kind is StartKind.UNIFORM and cooldown.start.uniform_k == 293.15
     assert env.reference_loads is not None and env.reference_loads.orientation == 0
+    assert env.reference_loads.flux == "low_combined"
 
 
-def test_transient_takes_one_point(example: dict[str, Any]) -> None:
-    """A transient with a beta list is S2."""
-    cases = example["envs"]["transfer"]["cases"]
-    cases[-1]["beta_deg"] = [0, 75]
+def test_other_temp_key_is_kept_for_s4(example: dict[str, Any]) -> None:
+    """A temp_c key that is not a side does not stop the load; it is kept by name."""
+    facility = example["envs"]["on_facility"]["nodes"][0]
+    facility["temp_c"]["hot"] = 45.0
+    sink = Sink("on_facility.json")
+    env = read_environment(sink, example["envs"]["on_facility"])
+    assert sink.findings == []
+    assert env.nodes[0].temp is not None and env.nodes[0].temp.other_keys == ("hot",)
+
+
+def test_poses_must_be_strings(example: dict[str, Any]) -> None:
+    """A poses value that is not a list of strings is S2."""
+    example["envs"]["transfer"]["poses"] = "stowed"
     sink = Sink("transfer.json")
     read_environment(sink, example["envs"]["transfer"])
-    assert [f.obj for f in sink.findings] == ["transfer.json:cases[cooldown].beta_deg"]
+    assert [(f.rule, f.obj) for f in sink.findings] == [("S2", "transfer.json:poses")]
 
 
-def test_steady_sweep_has_no_start(example: dict[str, Any]) -> None:
-    """Only a transient takes 'start'."""
-    example["envs"]["transfer"]["cases"][0]["start"] = "end_of_at"
-    sink = Sink("transfer.json")
-    read_environment(sink, example["envs"]["transfer"])
-    assert [f.obj for f in sink.findings] == ["transfer.json:cases[steady_cold].start"]
+def test_old_cases_key_is_unknown(example: dict[str, Any]) -> None:
+    """An environment that still holds cases, bars or heatflow gets the unknown-key S2."""
+    for key in ("cases", "bars", "heatflow"):
+        example["envs"]["worksite"][key] = []
+    sink = Sink("worksite.json")
+    read_environment(sink, example["envs"]["worksite"])
+    assert [(f.rule, f.obj) for f in sink.findings] == [
+        ("S2", "worksite.json:cases"),
+        ("S2", "worksite.json:bars"),
+        ("S2", "worksite.json:heatflow"),
+    ]

@@ -1,40 +1,28 @@
 """Data classes of ``study.json`` (schema ``tcs-study/1``).
 
 Non-obvious behaviour:
-    - ``Coating.absorptance_bol`` / ``absorptance_eol`` are None when the file omits
-      one; rule S5 reports that, so the loader does not fail on it.
-    - ``guideline_c`` is stored in kelvin as ``Guideline.min_k`` / ``max_k``;
-      ``min_temp_c`` of a coating as ``min_temp_k``.
+    - A flux set has a ``side`` (``high`` or ``low``). Its solar value is
+      ``solar_w_per_m2`` when the file writes one (0 is allowed, for a bench case);
+      None means the window extreme of its side (largest for ``high``, smallest for
+      ``low``), computed by ``tcs.solar`` from ``solar_constant_w_per_m2`` and
+      ``mission_window``.
+    - ``mission_window`` holds two ``datetime.date`` values; both days are included.
+    - ``guideline_c`` is stored in kelvin as ``Guideline.min_k`` / ``max_k``.
     - A schedule is one data class with a kind: ``constant`` uses ``mode``;
       ``noon_window`` uses ``on_mode``, ``off_mode`` (default ``off``) and ``duty``.
+    - The numerical settings are not here; they are in ``configs/`` (``tcs.settings``).
 
-Satisfies: spec 5.8 (thermal tool redesign).
+Classes: Orbit, FluxSet, MissionWindow, Guideline, ScheduleKind, Schedule, Study.
+
+Satisfies: spec 4.2, 5.8 (thermal tool redesign).
 """
 
+import datetime
 import enum
 from dataclasses import dataclass
 
+from ..types import Side
 from .graph_schema import Provenance
-
-
-@dataclass(slots=True, frozen=True)
-class Coating:
-    """A candidate coating.
-
-    Inputs:
-        id (str); label (str | None); color (str | None): chart colour ``#rrggbb``;
-        absorptance_bol, absorptance_eol (float | None); emittance (float);
-        min_temp_k (float | None): adhesive limit; prov (Provenance).
-    """
-
-    id: str
-    label: str | None
-    color: str | None
-    absorptance_bol: float | None
-    absorptance_eol: float | None
-    emittance: float
-    min_temp_k: float | None
-    prov: Provenance
 
 
 @dataclass(slots=True, frozen=True)
@@ -51,15 +39,30 @@ class Orbit:
 
 @dataclass(slots=True, frozen=True)
 class FluxSet:
-    """A hot or cold set of environment fluxes.
+    """Solar flux, albedo and Earth infrared used together.
 
-    Inputs: id (str); solar_w_per_m2, albedo, olr_w_per_m2 (float); prov (Provenance).
+    Inputs: id (str); side (Side); albedo, olr_w_per_m2 (float);
+        solar_w_per_m2 (float | None): explicit solar value, None for the window
+        extreme of the side; prov (Provenance).
     """
 
     id: str
-    solar_w_per_m2: float
+    side: Side
     albedo: float
     olr_w_per_m2: float
+    solar_w_per_m2: float | None
+    prov: Provenance
+
+
+@dataclass(slots=True, frozen=True)
+class MissionWindow:
+    """The calendar days of the mission; both ends are included.
+
+    Inputs: start, end (datetime.date); prov (Provenance).
+    """
+
+    start: datetime.date
+    end: datetime.date
     prov: Provenance
 
 
@@ -111,48 +114,23 @@ class Schedule:
 
 
 @dataclass(slots=True, frozen=True)
-class Numerics:
-    """Numerical settings.
-
-    Inputs: rays_per_surface, ray_seed, visibility_directions,
-        visibility_points_per_surface, flux_steps_per_orbit, cyclic_max_orbits (int);
-        max_back_hit, cyclic_dt_s, cyclic_tol_k, transient_dt_s (float).
-    Notes: visibility_points_per_surface must be ``36 k^2`` (36, 144, 324, ...; rule S5):
-    ``k`` refines every sample layout of the visibility map (see
-    ``tcs/geometry/sampling.py``). The steady solve uses the fixed tolerances of
-    ``tcs/solve.py``; they are not a setting.
-    """
-
-    rays_per_surface: int
-    ray_seed: int
-    max_back_hit: float
-    visibility_directions: int
-    visibility_points_per_surface: int
-    flux_steps_per_orbit: int
-    cyclic_dt_s: float
-    cyclic_tol_k: float
-    cyclic_max_orbits: int
-    transient_dt_s: float
-
-
-@dataclass(slots=True, frozen=True)
 class Study:
     """The whole study file.
 
     Inputs:
-        source (str): file name; description (str);
-        coatings (tuple[Coating, ...]); orbit (Orbit);
-        flux_sets (dict[str, FluxSet]); space_temp_k (float);
-        guideline (Guideline | None); schedules (dict[str, Schedule]);
-        numerics (Numerics).
+        source (str): file name; description (str); orbit (Orbit);
+        solar_constant_w_per_m2 (float): solar flux at 1 astronomical unit, W/m2;
+        mission_window (MissionWindow); flux_sets (dict[str, FluxSet]);
+        space_temp_k (float); guideline (Guideline | None);
+        schedules (dict[str, Schedule]).
     """
 
     source: str
     description: str
-    coatings: tuple[Coating, ...]
     orbit: Orbit
+    solar_constant_w_per_m2: float
+    mission_window: MissionWindow
     flux_sets: dict[str, FluxSet]
     space_temp_k: float
     guideline: Guideline | None
     schedules: dict[str, Schedule]
-    numerics: Numerics

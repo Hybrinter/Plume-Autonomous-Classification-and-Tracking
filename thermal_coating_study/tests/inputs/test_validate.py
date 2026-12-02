@@ -18,7 +18,9 @@ def test_examples_clean() -> None:
     report = validate_all(inputs, read_inputs_sections(ROOT / "INPUTS.md"))
     bad = [f for f in report.findings if f.severity is not Severity.INFO]
     assert bad == []
-    assert [f.rule for f in report.findings[:3]] == ["O1", "O4", "P1"]
+    assert [f.rule for f in report.findings[:2]] == ["O1", "P1"]
+    assert not any(f.rule in ("O2", "O4") for f in report.findings)
+    assert len(report.finishes) == 38
 
 
 def test_has_error() -> None:

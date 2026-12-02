@@ -62,6 +62,60 @@ def test_s5_finish_range(example: dict[str, Any], new_findings: Mutate) -> None:
     assert rules(new_findings(example)) == {"S5"}
 
 
+def test_s5_absorptance_range(example: dict[str, Any], new_findings: Mutate) -> None:
+    """An end-of-life absorptance above 1 is S5 on that life."""
+    example["graph"]["finishes"]["silver_teflon_10mil"]["absorptance"]["eol"] = 1.1
+    found = new_findings(example)
+    assert [(f.rule, f.obj) for f in found] == [
+        ("S5", "baseline.json:finishes.silver_teflon_10mil.absorptance.eol")
+    ]
+
+
+def test_s5_absorptance_map_one_life(example: dict[str, Any], new_findings: Mutate) -> None:
+    """An absorptance map with only bol is S5."""
+    del example["graph"]["finishes"]["silver_teflon_10mil"]["absorptance"]["eol"]
+    found = new_findings(example)
+    assert [(f.rule, f.severity, f.obj) for f in found] == [
+        ("S5", Severity.ERROR, "baseline.json:finishes.silver_teflon_10mil.absorptance.eol")
+    ]
+
+
+def test_s2_absorptance_map_unknown_key(example: dict[str, Any], new_findings: Mutate) -> None:
+    """An absorptance map with a key other than bol and eol is S2."""
+    example["graph"]["finishes"]["silver_teflon_10mil"]["absorptance"]["mid"] = 0.09
+    found = new_findings(example)
+    assert ("S2", "baseline.json:finishes.silver_teflon_10mil.absorptance.mid") in [
+        (f.rule, f.obj) for f in found
+    ]
+    assert rules(found) == {"S2"}
+
+
+def test_s5_min_temp(example: dict[str, Any], new_findings: Mutate) -> None:
+    """A minimum temperature at or below absolute zero is S5."""
+    example["graph"]["finishes"]["silver_teflon_10mil"]["min_temp_c"] = -300.0
+    assert rules(new_findings(example)) == {"S5"}
+
+
+def test_s2_payload_surface_without_finish(
+    example: dict[str, Any], new_findings: Mutate, get_node: Node
+) -> None:
+    """A payload surface without a finish is an S2 ERROR."""
+    del get_node(example["graph"], "kick_stbd")["surfaces"][0]["finish"]
+    found = new_findings(example)
+    assert ("S2", Severity.ERROR, "baseline.json:nodes[kick_stbd].surfaces[stbd_outer].finish") in [
+        (f.rule, f.severity, f.obj) for f in found
+    ]
+
+
+def test_s4_unknown_finish(example: dict[str, Any], new_findings: Mutate, get_node: Node) -> None:
+    """A payload surface naming a finish the graph does not have is S4."""
+    get_node(example["graph"], "kick_stbd")["surfaces"][0]["finish"] = "az93"
+    found = new_findings(example)
+    assert [(f.rule, f.obj) for f in found] == [
+        ("S4", "baseline.json:nodes[kick_stbd].surfaces[stbd_outer].finish")
+    ]
+
+
 def test_s5_limits_order(example: dict[str, Any], new_findings: Mutate, get_node: Node) -> None:
     """Limits out of order are S5."""
     get_node(example["graph"], "vis_camera")["limits"]["cold_operating_c"] = 50.0

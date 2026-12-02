@@ -86,3 +86,66 @@ def test_crlf_is_canonical() -> None:
     """Windows line ends do not make a canonical file non-canonical."""
     text = format_text('{"schema": "tcs-study/1"}')
     assert is_canonical(text.replace("\n", "\r\n"))
+
+
+def test_sides_and_study_keys_order() -> None:
+    """temp_c keys go high then low; study keys follow the study order."""
+    assert inline({"low": -50.0, "high": 50.0, "tag": "ASSUMED"}) == (
+        '{"high": 50.0, "low": -50.0, "tag": "ASSUMED"}'
+    )
+    text = format_text(
+        '{"flux_sets": {"a": {"olr_w_per_m2": 1, "albedo": 0.2, "side": "low"}}, '
+        '"mission_window": {"end": "2028-07-31", "start": "2028-01-01"}, '
+        '"solar_constant_w_per_m2": 1361.0, "schema": "tcs-study/1"}'
+    )
+    assert text.splitlines() == [
+        "{",
+        '  "schema": "tcs-study/1",',
+        '  "solar_constant_w_per_m2": 1361.0,',
+        '  "mission_window": {"start": "2028-01-01", "end": "2028-07-31"},',
+        '  "flux_sets": {',
+        '    "a": {"side": "low", "albedo": 0.2, "olr_w_per_m2": 1}',
+        "  }",
+        "}",
+    ]
+
+
+def test_absorptance_map_order() -> None:
+    """A finish writes absorptance bol before eol, then emittance and min_temp_c."""
+    raw = {"min_temp_c": -40.0, "emittance": 0.81, "absorptance": {"eol": 0.1, "bol": 0.08}}
+    assert inline(raw) == (
+        '{"absorptance": {"bol": 0.08, "eol": 0.1}, "emittance": 0.81, "min_temp_c": -40.0}'
+    )
+
+
+def test_case_file_order() -> None:
+    """A case file and its records follow the tcs-cases/1 order."""
+    case = {
+        "note": "n", "heatflow": True, "history": "full", "until_settled":
+        {"max_orbits": 50, "reference": "o"}, "duration_orbits": 3, "duration_h": 1.0,
+        "start": {"end_of": "o", "default_c": 0.0, "state_file": "s", "uniform_c": 20.0},
+        "like": "o", "life": "eol", "duty": 0.5, "schedule": "imaging", "flux": "high_olr",
+        "beta_deg": 75.0, "beta_search_deg": [0, 75], "mode": "imaging",
+        "orientation": {"z": "zenith", "x": "ram"}, "attitude": "XVV_POS", "pose": "operating",
+        "environment": "on_facility", "kind": "transient", "title": "t", "id": "c",
+    }  # fmt: skip
+    text = format_text(
+        json.dumps(
+            {"cases": [case], "description": "d", "name": "baseline", "schema": "tcs-cases/1"}
+        )  # fmt: skip
+    )
+    lines = text.splitlines()
+    assert lines[1:4] == [
+        '  "schema": "tcs-cases/1",',
+        '  "name": "baseline",',
+        '  "description": "d",',
+    ]
+    assert lines[5] == (
+        '    {"id": "c", "title": "t", "kind": "transient", "environment": "on_facility", '
+        '"pose": "operating", "attitude": "XVV_POS", "orientation": {"x": "ram", "z": "zenith"}, '
+        '"mode": "imaging", "beta_search_deg": [0, 75], "beta_deg": 75.0, "flux": "high_olr", '
+        '"schedule": "imaging", "duty": 0.5, "life": "eol", "like": "o", "start": '
+        '{"uniform_c": 20.0, "state_file": "s", "default_c": 0.0, "end_of": "o"}, '
+        '"duration_h": 1.0, "duration_orbits": 3, "until_settled": {"reference": "o", '
+        '"max_orbits": 50}, "history": "full", "heatflow": true, "note": "n"}'
+    )

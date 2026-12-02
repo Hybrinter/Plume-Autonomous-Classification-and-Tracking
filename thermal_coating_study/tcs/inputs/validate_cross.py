@@ -3,16 +3,20 @@
 Non-obvious behaviour:
     - S3: node, surface, conductor, footprint and sky-region ids of the graph and of the
       environment form one namespace; a clash is reported on the environment file.
-    - S4: case poses (graph), flux sets and schedules (study), ``reference_loads.flux``,
-      one boundary temperature per flux set and no other key, ``mount_footprint`` holes
-      need a graph footprint, an environment ``mount`` needs a graph ``mount``.
+    - S4: ``reference_loads.flux`` names a flux set of the study, every entry of
+      ``poses`` names a pose of the graph, ``mount_footprint`` holes need a graph
+      footprint, an environment ``mount`` needs a graph ``mount``. The keys of
+      ``temp_c`` (the two sides) do not depend on the study; ``validate_env`` checks
+      them.
     - T3 is static: a node reaches a sink if it is a boundary node, has a surface (it
       radiates, at least to space), or is joined through conductors with positive
       conductance (a switch counts if ``g_on`` or ``g_off`` is positive) or through the
       mount to such a node. Each unreached diffusion node (payload or environment) is
       one ERROR.
 
-Satisfies: spec 5.14 rules S3, S4, T3 on the combination.
+Functions: validate_combination.
+
+Satisfies: spec 5.1, 5.14 rules S3, S4, T3 on the combination.
 """
 
 from collections import deque
@@ -86,40 +90,19 @@ def _check_t3(out_graph: Out, out_env: Out, graph: Graph, env: Environment) -> N
             out_env.add("T3", f"nodes[{env_node.id}]", message)
 
 
-def _check_cases(out: Out, graph: Graph, env: Environment, study: Study) -> None:
-    """S4 of case references into the graph and the study. Outputs: None."""
-    for case in env.cases:
-        path = f"cases[{case.id}]"
-        if case.pose is not None and case.pose not in graph.poses:
-            out.add("S4", f"{path}.pose", f"pose '{case.pose}' is not in '{graph.source}'.")
-        if case.flux is not None and case.flux not in study.flux_sets:
-            out.add("S4", f"{path}.flux", f"flux set '{case.flux}' is not in '{study.source}'.")
-        if case.schedule is not None and case.schedule not in study.schedules:
-            out.add(
-                "S4", f"{path}.schedule", f"schedule '{case.schedule}' is not in '{study.source}'."
-            )
+def _check_refs(out: Out, graph: Graph, env: Environment, study: Study) -> None:
+    """S4 of environment references into the graph and the study.
+
+    Inputs: out (Out); graph (Graph); env (Environment); study (Study). Outputs: None.
+    """
     reference = env.reference_loads
     if reference is not None and reference.flux not in study.flux_sets:
         out.add(
             "S4", "reference_loads.flux", f"flux set '{reference.flux}' is not in '{study.source}'."
         )
-    for node in env.nodes:
-        if node.temp is None:
-            continue
-        for flux in study.flux_sets:
-            if flux not in node.temp.temps_k:
-                out.add(
-                    "S4",
-                    f"nodes[{node.id}].temp_c",
-                    f"no temperature for flux set '{flux}'; add it.",
-                )
-        for key in node.temp.temps_k:
-            if key not in study.flux_sets:
-                out.add(
-                    "S4",
-                    f"nodes[{node.id}].temp_c.{key}",
-                    f"'{key}' is not a flux set of '{study.source}'; correct it.",
-                )
+    for pose in env.poses or ():
+        if pose not in graph.poses:
+            out.add("S4", "poses", f"pose '{pose}' is not in '{graph.source}'; correct the name.")
 
 
 def validate_combination(graph: Graph, env: Environment, study: Study) -> list[Finding]:
@@ -152,6 +135,6 @@ def validate_combination(graph: Graph, env: Environment, study: Study) -> list[F
                 )
     if env.mount is not None and graph.mount is None:
         out.add("S4", "mount", f"'{graph.source}' has no 'mount' node to bolt down; add one.")
-    _check_cases(out, graph, env, study)
+    _check_refs(out, graph, env, study)
     _check_t3(out_graph, out, graph, env)
     return out_graph.findings + out.findings

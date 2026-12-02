@@ -1,4 +1,4 @@
-"""Canonical layout of graph, environment, study and config files (``fmt``, rule S8).
+"""Canonical layout of graph, environment, study, case and config files (``fmt``, rule S8).
 
 The writer works on the raw parsed JSON, so nothing is converted or lost: numbers keep
 their written type (an integer stays an integer) and every key stays.
@@ -8,18 +8,25 @@ Layout rules:
       keys the order does not know follow in written order.
     - A top-level list of objects, or a top-level map whose values are all objects, is
       written one record per line (materials, finishes, poses, power rows, nodes,
-      conductors, sky regions, cases, bars, heatflow points, coatings, flux sets,
-      schedules). Other top-level values stay on one line.
+      conductors, sky regions, cases, flux sets, schedules). Other top-level values stay
+      on one line.
     - Inside a record, a non-empty ``mass``, ``surfaces`` or ``parts`` list is expanded
       one item per line, three columns deeper than the record; the keys before the
       first expanded list share the record's first line.
     - Keys of nested objects follow one global order (``HEAD`` then unknown keys in
-      written order then ``TAIL``), so provenance comes last on every line.
+      written order then ``TAIL``), so provenance comes last on every line. ``HEAD``
+      holds the record orders of every file kind as subsequences: a case record
+      (``id, title, kind, environment, pose, attitude, orientation, mode,
+      beta_search_deg, beta_deg, flux, schedule, duty, life, like, start, duration_h,
+      duration_orbits, until_settled, history, heatflow``), a case ``start``
+      (``uniform_c, state_file, default_c, end_of``), ``until_settled`` (``reference,
+      max_orbits``), ``orientation`` (``x, z``), a mission window (``start, end``) and a
+      boundary temperature (``high, low``).
     - Floats are written with ``repr`` (shortest text that reads back to the same
       float), integers as integers, strings with ASCII escapes. ``\\n`` line ends and
       one trailing newline. ``format_text(format_text(t)) == format_text(t)``.
 
-Satisfies: spec 5.2, 5.13 (``fmt``), rule S8 (thermal tool redesign).
+Satisfies: spec 5.2, 5.7, 5.13 (``fmt``), rule S8 (thermal tool redesign).
 """
 
 import json
@@ -34,14 +41,14 @@ TOP_ORDER: dict[str, tuple[str, ...]] = {
         "poses", "power", "mount", "nodes", "conductors",
     ),
     "tcs-env/1": (
-        "schema", "name", "description", "frame", "attitude", "placement", "mount",
-        "finishes", "nodes", "conductors", "sky", "reference_loads", "cases", "bars",
-        "heatflow",
+        "schema", "name", "description", "frame", "attitude", "poses", "placement", "mount",
+        "finishes", "nodes", "conductors", "sky", "reference_loads",
     ),
     "tcs-study/1": (
-        "schema", "description", "coatings", "orbit", "flux_sets", "space_temp_k",
-        "guideline_c", "schedules", "numerics",
+        "schema", "description", "orbit", "solar_constant_w_per_m2", "mission_window",
+        "flux_sets", "space_temp_k", "guideline_c", "schedules",
     ),
+    "tcs-cases/1": ("schema", "name", "description", "cases"),
     "tcs-config-geometry/1": (
         "schema", "description", "rays_per_surface", "ray_seed", "visibility_directions",
         "visibility_points_per_surface", "chunk_rays",
@@ -66,23 +73,23 @@ TOP_ORDER: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 
 HEAD: tuple[str, ...] = (
-    "id", "case", "node", "to", "what", "label", "title", "color", "kind", "set", "shape",
-    "group", "a", "b", "at", "start", "pick", "where", "pose", "attitude", "flux", "schedule",
-    "mode", "on_mode", "off_mode", "duty", "beta_deg", "orientations", "orientation", "uniform_c",
-    "state_file", "default_c", "duration_h", "duration_orbits", "time_charts",
-    "hot_cases", "cold_cases", "view_xy", "heat_capacity_j_per_k", "temp_c", "hot", "cold",
-    "origin_m", "rotate", "corner_m", "edge_u_m", "edge_v_m", "center_m", "normal", "toward",
-    "axis", "pivot_m", "angle_deg", "moves", "x_m", "y_m", "z_m", "radius_m", "az_deg",
-    "el_deg", "half_angle_deg", "side", "masked_by", "finish", "footprint", "material",
-    "mass_kg", "size_m", "section_m", "length_m", "g_w_per_k", "count", "g_on_w_per_k",
-    "g_off_w_per_k", "on_above_c", "off_below_c", "sense", "q_max_w", "starts_on", "w",
-    "power_w", "cp_j_per_kg_k", "k_w_per_m_k", "rho_kg_per_m3", "absorptance", "bol", "eol",
-    "emittance", "min_temp_c", "solar_w_per_m2", "albedo", "olr_w_per_m2", "altitude_m",
-    "albedo_sza_correction", "min", "max", "cold_survival_c", "cold_operating_c",
-    "hot_operating_c", "hot_survival_c", "max_rate_c_per_min", "rays_per_surface", "ray_seed",
-    "max_back_hit", "visibility_directions", "visibility_points_per_surface",
-    "flux_steps_per_orbit", "cyclic_dt_s", "cyclic_tol_k", "cyclic_max_orbits",
-    "transient_dt_s", "switch",
+    "id", "node", "to", "what", "label", "title", "color", "kind", "set", "shape", "group",
+    "a", "b", "environment", "pose", "attitude", "orientation", "mode", "on_mode", "off_mode",
+    "beta_search_deg", "beta_deg", "flux", "schedule", "duty", "life", "like", "start", "end",
+    "uniform_c", "state_file", "default_c", "end_of", "duration_h", "duration_orbits",
+    "until_settled", "reference", "max_orbits", "history", "heatflow", "x", "z", "view_xy",
+    "heat_capacity_j_per_k", "temp_c", "high", "low", "origin_m", "rotate", "corner_m",
+    "edge_u_m", "edge_v_m", "center_m", "normal", "toward", "axis", "pivot_m", "angle_deg",
+    "moves", "x_m", "y_m", "z_m", "radius_m", "az_deg", "el_deg", "half_angle_deg", "side",
+    "masked_by", "finish", "footprint", "material", "mass_kg", "size_m", "section_m",
+    "length_m", "g_w_per_k", "count", "g_on_w_per_k", "g_off_w_per_k", "on_above_c",
+    "off_below_c", "sense", "q_max_w", "starts_on", "w", "power_w", "cp_j_per_kg_k",
+    "k_w_per_m_k", "rho_kg_per_m3", "absorptance", "bol", "eol", "emittance", "min_temp_c",
+    "solar_w_per_m2", "albedo", "olr_w_per_m2", "altitude_m", "albedo_sza_correction", "min",
+    "max", "cold_survival_c", "cold_operating_c", "hot_operating_c", "hot_survival_c",
+    "max_rate_c_per_min", "rays_per_surface", "ray_seed", "max_back_hit",
+    "visibility_directions", "visibility_points_per_surface", "flux_steps_per_orbit",
+    "switch",
 )  # fmt: skip
 TAIL: tuple[str, ...] = ("tag", "src", "note", "mass", "limits", "surfaces", "parts")
 EXPANDED: frozenset[str] = frozenset({"mass", "surfaces", "parts"})

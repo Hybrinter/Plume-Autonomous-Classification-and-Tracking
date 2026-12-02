@@ -1,9 +1,9 @@
-"""Graph schema: the switch mapping."""
+"""Graph schema: the switch mapping and the absorptance of a finish per life."""
 
 import math
 
-from tcs.inputs.graph_schema import NO_PROVENANCE, SwitchDef
-from tcs.types import SwitchSense
+from tcs.inputs.graph_schema import NO_PROVENANCE, Finish, SwitchDef
+from tcs.types import Life, SwitchSense
 
 
 def test_switch_mapping() -> None:
@@ -16,3 +16,9 @@ def test_switch_mapping() -> None:
     unlimited = SwitchDef(1.0, 0.0, 275.15, 271.15, SwitchSense.NODE_B, None, False,
                           NO_PROVENANCE)  # fmt: skip
     assert math.isinf(unlimited.to_thermal_switch().q_max_w)
+
+
+def test_finish_absorptance_per_life() -> None:
+    """A finish gives its bol or eol absorptance."""
+    finish = Finish("tape", 0.08, 0.1, 0.81, 233.15, NO_PROVENANCE)
+    assert finish.absorptance(Life.BOL) == 0.08 and finish.absorptance(Life.EOL) == 0.1

@@ -21,7 +21,7 @@ from tcs.types import Finding
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_NAMES = ("on_facility", "transfer", "worksite")
-TABLE_RULES = frozenset({"O1", "O4", "P1"})
+TABLE_RULES = frozenset({"O1", "P1"})
 SECTIONS = read_inputs_sections(ROOT / "INPUTS.md")
 
 

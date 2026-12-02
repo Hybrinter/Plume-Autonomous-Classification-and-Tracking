@@ -31,7 +31,6 @@ absorption, surface_optics, g300_w_per_k.
 Satisfies: spec 5.6 steps 6 and 8, notes R7, R11, R33.
 """
 
-import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -40,17 +39,10 @@ import numpy as np
 from ..inputs.graph_schema import FixedFinish
 from ..inputs.study_schema import Coating
 from ..radiation import gebhart
-from ..types import SIGMA_W_PER_M2_K4, FloatArray, RadLink
+from ..types import SIGMA_W_PER_M2_K4, FloatArray, Life, RadLink
 
 SPACE = "space"
 T_LINEAR_K: float = 300.0
-
-
-class Life(enum.Enum):
-    """Coating life: beginning (BOL) or end (EOL) of life."""
-
-    BOL = "BOL"
-    EOL = "EOL"
 
 
 @dataclass(frozen=True, slots=True, eq=False)

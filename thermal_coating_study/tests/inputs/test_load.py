@@ -14,7 +14,7 @@ from tcs.inputs.load import (
     read_inputs_sections,
     study_from_text,
 )
-from tcs.types import Severity
+from tcs.types import Severity, Side
 
 ROOT = Path(__file__).resolve().parents[2]
 ENVS = [ROOT / "environments" / f"{n}.json" for n in ("on_facility", "transfer", "worksite")]
@@ -104,7 +104,7 @@ def test_name_is_s9(example: dict[str, Any]) -> None:
 
 
 def test_conversions(example: dict[str, Any]) -> None:
-    """deg C becomes kelvin; deg C per minute K/s; hours seconds."""
+    """deg C becomes kelvin; deg C per minute K/s; temperatures are keyed by side."""
     graph = graph_from_text(format_json(example["graph"]), "baseline.json").value
     assert graph is not None
     limits = graph.nodes[0].limits
@@ -115,9 +115,10 @@ def test_conversions(example: dict[str, Any]) -> None:
     env = environment_from_text(format_json(example["envs"]["on_facility"]), "on_facility.json")
     assert env.value is not None
     temp = env.value.nodes[0].temp
-    assert temp is not None and temp.temps_k == pytest.approx({"hot": 318.15, "cold": 238.15})
-    power_loss = [c for c in env.value.cases if c.id == "power_loss"][0]
-    assert power_loss.duration_s == pytest.approx(72.0 * 3600.0)
+    assert temp is not None
+    assert temp.temps_k == pytest.approx({Side.HIGH: 318.15, Side.LOW: 238.15})
+    tape = graph.finishes["silver_teflon_10mil"]
+    assert tape.min_temp_k == pytest.approx(233.15)
     study = study_from_text(format_json(example["study"]), "study.json").value
     assert study is not None and study.guideline is not None
     assert study.guideline.min_k == pytest.approx(227.15)

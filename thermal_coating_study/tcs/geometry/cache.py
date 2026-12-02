@@ -8,7 +8,7 @@ side, holes in order with the same rounding, the ``receive_only`` flag. Then ray
 surface, seed, direction count, visibility points per surface (the setting; 36 gives the
 same text, and so the same key, as before it was a setting), sectors per cylinder and
 ``TRACE_VERSION``. ``chunk_rays`` is not in the key (the result does not depend on it),
-nor is anything that is not geometry (masses, finishes, sky regions, coatings).
+nor is anything that is not geometry (masses, finishes, sky regions).
 
 Files are written to ``geometry_<key>.tmp-<pid>.npz`` and renamed into place
 (``os.replace``), so a crash never leaves a half-written file under the final name. A

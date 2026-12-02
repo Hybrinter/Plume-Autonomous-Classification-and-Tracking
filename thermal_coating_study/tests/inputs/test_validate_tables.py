@@ -1,4 +1,4 @@
-"""Tables of rules O1, O4, P1 and the source check P2."""
+"""Tables of rules O1 and P1 and the source check P2."""
 
 import math
 from collections.abc import Callable
@@ -13,25 +13,33 @@ Run = Callable[[Any], ValidationReport]
 Mutate = Callable[[Any], list[Finding]]
 
 
-def test_o1_fixed_finish_table(example: dict[str, Any], run: Run) -> None:
-    """O1 lists the ten fixed-finish surfaces with net areas and shares."""
+def test_o1_finish_table(example: dict[str, Any], run: Run) -> None:
+    """O1 lists every payload surface with its finish, net area, share and optics."""
     report = run(example)
-    rows = {row.surface: row for row in report.fixed_finishes}
-    assert len(rows) == 10
+    rows = {row.surface: row for row in report.finishes}
+    assert len(rows) == 38
     assert rows["jetson_outer"].area_m2 == pytest.approx(0.009)
     assert rows["vis_front"].area_m2 == pytest.approx(math.pi * 0.02**2)
-    assert sum(row.share for row in rows.values()) == pytest.approx(0.1008, abs=5e-4)
-    assert report.findings[0].rule != "O1" or report.findings[0].obj == "baseline.json:(table)"
+    assert sum(row.share for row in rows.values()) == pytest.approx(1.0)
+    others = [row for row in rows.values() if row.finish != "silver_teflon_10mil"]
+    assert len(others) == 10
+    assert sum(row.share for row in others) == pytest.approx(0.1008, abs=5e-4)
+    tape = rows["stbd_outer"]
+    assert (tape.absorptance_bol, tape.absorptance_eol, tape.emittance) == (0.08, 0.1, 0.81)
+    assert tape.min_temp_c == pytest.approx(-40.0)
+    glass = rows["vis_front"]
+    assert glass.absorptance_bol == glass.absorptance_eol and glass.min_temp_c is None
+    o1 = [f for f in report.findings if f.rule == "O1"]
+    assert [f.obj for f in o1] == ["baseline.json:(table)"]
+    assert "silver_teflon_10mil 89.9%" in o1[0].message
 
 
-def test_o4_coating_table(example: dict[str, Any], run: Run) -> None:
-    """O4 lists every coating with both lives, emittance and minimum temperature."""
-    rows = {row.id: row for row in run(example).coatings}
-    assert list(rows) == ["az93", "azw_la2", "silver_teflon_10mil", "silver_teflon_5mil"]
-    assert rows["azw_la2"].absorptance_eol == pytest.approx(0.1)
-    assert rows["silver_teflon_5mil"].min_temp_c == pytest.approx(-40.0)
-    assert rows["az93"].min_temp_c is None
-    assert "specular" in (rows["silver_teflon_10mil"].note or "")
+def test_o1_unknown_finish_row(example: dict[str, Any], run: Run) -> None:
+    """A surface whose finish is not defined has a row without optics."""
+    example["graph"]["nodes"][8]["surfaces"][0]["finish"] = "az93"
+    rows = {row.surface: row for row in run(example).finishes}
+    row = rows[example["graph"]["nodes"][8]["surfaces"][0]["id"]]
+    assert row.finish == "az93" and row.absorptance_bol is None and row.emittance is None
 
 
 def test_p1_tables(example: dict[str, Any], run: Run) -> None:
@@ -60,4 +68,4 @@ def test_src_sections() -> None:
     assert src_sections("INPUTS 4, 8A.3") == ["4", "8A.3"]
     assert src_sections("INPUTS 8A.1; research/x.md") == ["8A.1"]
     assert src_sections("INPUTS 5.2 (0 W while holding)") == ["5.2"]
-    assert src_sections("research/coating_requirements.md 4.2") == []
+    assert src_sections("research/orbital_heating.md 3.2") == []

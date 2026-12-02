@@ -21,7 +21,7 @@ from collections.abc import Sequence
 
 from ..types import Finding
 from .derive import aligned_spans_m, conductor_g_w_per_k, mode_power_w, node_mass_kg
-from .graph_schema import TAGS, ConductorDef, FixedFinish, Graph, Limits, Material
+from .graph_schema import TAGS, ConductorDef, Finish, Graph, Limits, Material
 from .shape_schema import AlignedRect, TiltedRect
 from .validate_common import FOOTPRINT_ID, OFF_MODE, Out, check_id, check_unique, graph_prov
 
@@ -30,14 +30,30 @@ SHARE_TOLERANCE = 0.01
 SIZE_TOLERANCE = 1e-3
 
 
-def check_finishes(out: Out, finishes: dict[str, FixedFinish]) -> None:
-    """S3 ids and S5 ranges of a finish table. Inputs: out; finishes. Outputs: None."""
+def check_finishes(out: Out, finishes: dict[str, Finish]) -> None:
+    """S3 ids and S5 ranges of a finish table (graph or environment).
+
+    Inputs: out (Out); finishes (dict[str, Finish]). Outputs: None.
+    Notes: both absorptances and the emittance must be in [0, 1]; ``min_temp_c`` above
+    -273.15 C. Equal absorptances (the number form) are reported once, on
+    ``absorptance``.
+    """
     for fid, finish in finishes.items():
         path = f"finishes.{fid}"
         check_id(out, path, fid, "finish id")
-        for name, value in (("absorptance", finish.absorptance), ("emittance", finish.emittance)):
+        values = [("emittance", finish.emittance)]
+        if finish.absorptance_bol == finish.absorptance_eol:
+            values.insert(0, ("absorptance", finish.absorptance_bol))
+        else:
+            values[:0] = [
+                ("absorptance.bol", finish.absorptance_bol),
+                ("absorptance.eol", finish.absorptance_eol),
+            ]
+        for name, value in values:
             if not 0.0 <= value <= 1.0:
                 out.add("S5", f"{path}.{name}", f"{name} {value} must be in [0, 1].")
+        if finish.min_temp_k is not None and finish.min_temp_k <= 0.0:
+            out.add("S5", f"{path}.min_temp_c", "min_temp_c must be above -273.15 C.")
 
 
 def check_tags(out: Out, records: Sequence[tuple[str, str | None, bool]]) -> None:
@@ -300,7 +316,7 @@ def validate_graph(graph: Graph) -> list[Finding]:
             spath = f"{base}.surfaces[{surface.id}]"
             check_id(out, spath, surface.id, "surface id")
             space.append((surface.id, spath))
-            if surface.finish is not None and surface.finish not in graph.finishes:
+            if surface.finish not in graph.finishes:
                 out.add(
                     "S4",
                     f"{spath}.finish",

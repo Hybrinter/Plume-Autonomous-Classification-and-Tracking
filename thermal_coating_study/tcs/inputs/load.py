@@ -1,6 +1,7 @@
-"""Load graph, environment and study files: JSON text to data classes plus findings.
+"""Load graph, environment, study and case files: JSON text to data classes plus findings.
 
-Entry points: ``load_graph``, ``load_environment``, ``load_study`` (one file each),
+Entry points: ``load_graph``, ``load_environment``, ``load_study``, ``load_cases`` (one
+file each),
 the ``*_from_text`` variants (used by tests and by ``fmt``-then-check flows) and
 ``load_inputs`` (everything for one run). ``read_inputs_sections`` reads the section
 numbers of ``INPUTS.md`` for rule P2.
@@ -11,21 +12,25 @@ Non-obvious behaviour:
       is None and ``Loaded.findings`` says why.
     - Rules done here because they need the file itself: S1, S2, S8 (layout differs
       from ``fmt``; WARN) and S9 (``name`` differs from the file stem; graph and
-      environment files only).
+      environment and case files only).
+    - ``load_cases`` keeps the full path in ``CaseFile.source`` (a relative
+      ``state_file`` is relative to its folder); ``cases_from_text`` keeps the name only.
     - ``*_c`` values become kelvin; ``max_rate_c_per_min`` K/s.
 
-Satisfies: spec 5.2, rules S1, S2, S8, S9 (thermal tool redesign).
+Satisfies: spec 4.1, 5.2, rules S1, S2, S8, S9 (thermal tool redesign).
 """
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..types import Finding, Severity
+from .case_schema import CaseFile
 from .env_schema import Environment
 from .fmt import is_canonical
 from .graph_schema import Graph
+from .load_cases import read_cases
 from .load_env import read_environment
 from .load_graph import read_graph
 from .load_json import Json, parse_json
@@ -128,6 +133,30 @@ def study_from_text(text: str, file_name: str) -> Loaded[Study]:
     return Loaded(None if sink.failed else study, tuple(sink.findings))
 
 
+def _cases(text: str, file_name: str, source: Path) -> Loaded[CaseFile]:
+    """Load a case file from its text with a given source path.
+
+    Inputs: text (str); file_name (str): for ids and S9; source (Path).
+    Outputs: Loaded[CaseFile].
+    """
+    sink, raw = _start(text, file_name)
+    if sink.failed:
+        return Loaded(None, tuple(sink.findings))
+    case_file = read_cases(sink, raw)
+    _check_name(sink, case_file.name, file_name)
+    value = None if sink.failed else replace(case_file, source=source)
+    return Loaded(value, tuple(sink.findings))
+
+
+def cases_from_text(text: str, file_name: str) -> Loaded[CaseFile]:
+    """Load a case file from its text.
+
+    Inputs: text (str); file_name (str): e.g. ``baseline.json`` (for ids and S9).
+    Outputs: Loaded[CaseFile] with ``source`` = ``Path(file_name)``.
+    """
+    return _cases(text, file_name, Path(file_name))
+
+
 def _read(path: Path) -> tuple[str | None, Finding | None]:
     """Read a file. Inputs: path (Path). Outputs: (text, None) or (None, S1 finding)."""
     try:
@@ -159,6 +188,14 @@ def load_study(path: Path) -> Loaded[Study]:
     if text is None:
         return Loaded(None, (finding,) if finding is not None else ())
     return study_from_text(text, path.name)
+
+
+def load_cases(path: Path) -> Loaded[CaseFile]:
+    """Load a case file. Inputs: path (Path). Outputs: Loaded[CaseFile] (source = path)."""
+    text, finding = _read(path)
+    if text is None:
+        return Loaded(None, (finding,) if finding is not None else ())
+    return _cases(text, path.name, path)
 
 
 def load_inputs(graph_path: Path, env_paths: Sequence[Path], study_path: Path) -> Inputs:

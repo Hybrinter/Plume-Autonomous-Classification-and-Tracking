@@ -5,20 +5,28 @@
 graph-study modes check, per environment its own rules and the combination rules
 (S3, S4, T3), and P2. Geometry rules (G, K4, K5), I1 and E rules are not here.
 
+``validate_with_cases`` runs ``validate_all`` and then the case file: its loader findings
+and ``validate_cases``.
+
 The per-file functions are re-exported here: ``validate_graph``, ``validate_env``,
-``validate_study``, ``validate_graph_study``, ``validate_combination``.
+``validate_study``, ``validate_graph_study``, ``validate_combination``,
+``validate_cases``.
 
 Non-obvious behaviour:
     - A file that did not load (None) is skipped; its S1/S2 findings stand alone.
     - P2 is skipped when ``sections`` is None (no ``INPUTS.md`` available).
+    - ``validate_cases`` runs only when the case file, the graph and the study loaded.
 
 Satisfies: spec 5.14 rules S1-S9, T1-T4, M1-M3, K1-K3, O1, O3, P1, P2.
 """
 
 from dataclasses import dataclass
 
+from ..settings import Configs
 from ..types import Finding, Severity
-from .load import Inputs
+from .case_schema import CaseFile
+from .load import Inputs, Loaded
+from .validate_cases import validate_cases
 from .validate_cross import validate_combination
 from .validate_env import validate_env
 from .validate_graph import validate_graph
@@ -36,11 +44,13 @@ __all__ = [
     "ValidationReport",
     "has_error",
     "validate_all",
+    "validate_cases",
     "validate_combination",
     "validate_env",
     "validate_graph",
     "validate_graph_study",
     "validate_study",
+    "validate_with_cases",
 ]
 
 
@@ -89,3 +99,26 @@ def validate_all(inputs: Inputs, sections: frozenset[str] | None) -> ValidationR
     if sections is not None:
         findings += check_sources(graph, envs, study, sections)
     return ValidationReport(tuple(findings), finishes, prov)
+
+
+def validate_with_cases(
+    inputs: Inputs,
+    sections: frozenset[str] | None,
+    cases: Loaded[CaseFile],
+    configs: Configs,
+) -> ValidationReport:
+    """Run every static rule on the inputs of one run and on its case file.
+
+    Inputs: inputs (Inputs): from ``load_inputs``, with the environments the cases name;
+        sections (frozenset[str] | None): as for ``validate_all``; cases
+        (Loaded[CaseFile]): from ``load_cases``; configs (Configs).
+    Outputs: ValidationReport: the report of ``validate_all`` with the case file's loader
+        findings and the ``validate_cases`` findings after its own.
+    """
+    report = validate_all(inputs, sections)
+    findings = list(report.findings) + list(cases.findings)
+    if cases.value is not None and inputs.graph is not None and inputs.study is not None:
+        findings += validate_cases(
+            cases.value, inputs.graph, inputs.environments, inputs.study, configs
+        )
+    return ValidationReport(tuple(findings), report.finishes, report.provenance)

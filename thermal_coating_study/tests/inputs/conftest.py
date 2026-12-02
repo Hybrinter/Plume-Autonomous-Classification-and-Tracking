@@ -1,5 +1,6 @@
 """Shared fixtures for the input tests: the installed examples as raw JSON and a pipeline
-that runs a mutated copy through fmt, the loader and every static rule."""
+that runs a mutated copy through fmt, the loader and every static rule; the same for the
+installed case file against the installed graph, environments, study and configs."""
 
 import copy
 import json
@@ -11,12 +12,17 @@ import pytest
 from tcs.inputs.fmt import format_json
 from tcs.inputs.load import (
     Inputs,
+    cases_from_text,
     environment_from_text,
     graph_from_text,
+    load_inputs,
     read_inputs_sections,
     study_from_text,
 )
+from tcs.inputs.study_schema import Study
 from tcs.inputs.validate import ValidationReport, validate_all
+from tcs.inputs.validate_cases import validate_cases
+from tcs.settings import Configs
 from tcs.types import Finding
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -108,3 +114,44 @@ def get_item() -> Callable[[list[dict[str, Any]], str], dict[str, Any]]:
 def run() -> Callable[[Example], ValidationReport]:
     """The whole static pipeline: fmt, load, validate."""
     return run_example
+
+
+_INSTALLED = load_inputs(
+    ROOT / "graphs" / "baseline.json",
+    [ROOT / "environments" / f"{name}.json" for name in ENV_NAMES],
+    ROOT / "study.json",
+)
+_PRISTINE_CASES: dict[str, Any] = _read(ROOT / "cases" / "baseline.json")
+
+CaseCheck = Callable[..., list[Finding]]
+"""Signature: (raw cases, study=None, file_name="baseline.json") -> findings."""
+
+
+@pytest.fixture
+def cases_raw() -> dict[str, Any]:
+    """A fresh deep copy of the installed case file."""
+    return copy.deepcopy(_PRISTINE_CASES)
+
+
+@pytest.fixture
+def installed() -> Inputs:
+    """The installed graph, environments and study, loaded."""
+    return _INSTALLED
+
+
+@pytest.fixture
+def check_cases(configs: Configs) -> CaseCheck:
+    """Write raw cases canonically, load them and run ``validate_cases``."""
+
+    def compute(
+        raw: dict[str, Any], study: Study | None = None, file_name: str = "baseline.json"
+    ) -> list[Finding]:
+        """Loader findings, then the validation findings when the file loaded."""
+        loaded = cases_from_text(format_json(raw), file_name)
+        findings = list(loaded.findings)
+        graph, used = _INSTALLED.graph, study or _INSTALLED.study
+        if loaded.value is not None and graph is not None and used is not None:
+            findings += validate_cases(loaded.value, graph, _INSTALLED.environments, used, configs)
+        return findings
+
+    return compute

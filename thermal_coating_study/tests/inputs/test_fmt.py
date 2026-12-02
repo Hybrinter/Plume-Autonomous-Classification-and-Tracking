@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FILES = [
     ROOT / "graphs" / "baseline.json",
     ROOT / "study.json",
+    ROOT / "cases" / "baseline.json",
     *(ROOT / "environments" / f"{n}.json" for n in ("on_facility", "transfer", "worksite")),
     *(
         ROOT / "configs" / f"{n}.json"

@@ -28,12 +28,19 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+_ONE_PROCESS = "accepted for a uniform command line; the trace runs in one process"
 
-def _common(parser: argparse.ArgumentParser) -> None:
-    """Options shared by the solving commands. Inputs: parser. Outputs: None."""
+
+def _common(parser: argparse.ArgumentParser, workers_help: str) -> None:
+    """Options shared by the solving commands.
+
+    Inputs: parser (argparse.ArgumentParser); workers_help (str): the help text of
+    ``--workers`` for this command. Outputs: None.
+    Notes: ``check`` and ``diff`` accept ``--workers`` but trace in one process.
+    """
     parser.add_argument("--study", help="study file (default: study.json of the tool folder)")
     parser.add_argument("--out", help="output folder (default: runs/ of the tool folder)")
-    parser.add_argument("--workers", type=int, help="worker processes (default: the CPUs)")
+    parser.add_argument("--workers", type=int, help=workers_help)
     parser.add_argument("--no-cache", action="store_true", help="do not use the geometry cache")
 
 
@@ -53,12 +60,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cases", help="case file: trace only the environments and poses it uses")
     p.add_argument("--env", help="environments, comma separated (default: all)")
     _config_dir(p)
-    _common(p)
+    _common(p, _ONE_PROCESS)
     p = sub.add_parser("run", help="check, trace, solve the cases and write the run folder")
     p.add_argument("graph")
     p.add_argument("cases", help="case file")
     _config_dir(p)
-    _common(p)
+    _common(p, "worker processes (default: the CPUs)")
     p = sub.add_parser("plot", help="redraw the charts of a run from its tables")
     p.add_argument("run_dir", help="runs/<graph>/<cases>")
     p.add_argument("--all-nodes", action="store_true", help="a panel for every node")
@@ -68,13 +75,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--case", required=True, help="a case id of the case file")
     p.add_argument("--flux", help="one flux set of a bound case (default: every one)")
     _config_dir(p)
-    _common(p)
+    _common(p, "worker processes (default: 1)")
     p = sub.add_parser("diff", help="what changed between two graphs")
     p.add_argument("graph_a")
     p.add_argument("graph_b")
     p.add_argument("cases", nargs="?", help="case file: also compare the two summaries")
     _config_dir(p)
-    _common(p)
+    _common(p, _ONE_PROCESS)
     p = sub.add_parser("fmt", help="rewrite files in canonical layout")
     p.add_argument("files", nargs="+")
     p.add_argument("--check", action="store_true", help="only report")

@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 from tcs.cases.assemble import Assembler, EnvSetup
 from tcs.cases.checks import case_findings, rule_b1
+from tcs.cases.envload import ViewStore
 from tcs.cases.solve_case import (
     BoundSolution,
     CaseSolution,
@@ -39,7 +40,7 @@ def _cases(*cases: dict[str, Any]) -> dict[str, CaseDef]:
 
 def _solve(setup: EnvSetup, cases: dict[str, CaseDef], configs: Configs) -> dict[str, CaseSolution]:
     """Solve the cases in file order."""
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     out: dict[str, CaseSolution] = {}
     for cid, case in cases.items():
         out[cid] = solve_case(asm, case, configs, out, None)

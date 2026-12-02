@@ -15,6 +15,7 @@ from tcs.cases.envload import (
     Frames,
     LoadView,
     SurfaceLoads,
+    ViewStore,
     incident_loads,
     prepare_view,
     scale_loads,
@@ -23,9 +24,9 @@ from tcs.cases.envload import (
 from tcs.cases.point import Point
 from tcs.geometry.shapes import Surface, make_rect
 from tcs.geometry.sky import make_cap
-from tcs.geometry.visibility import compute_visibility
 from tcs.resolve.refloads import flux_params
 from tcs.types import EnvParams, FloatArray, OrbitCase
+from tests.geometry.serial import visibility_of
 
 H = 410.0e3
 HOT = EnvParams("hot", 1414.0, 0.31, 274.0)
@@ -68,7 +69,7 @@ def _view() -> LoadView:
         ),
     )
     cap = make_cap(np.array([0.3, -1.0, 0.4]), math.radians(25.0))
-    return prepare_view(compute_visibility((a, b), 800), IDENT, (cap,), H)  # fmt: skip
+    return prepare_view(visibility_of((a, b), 800), IDENT, (cap,), H)  # fmt: skip
 
 
 def _equal(a: SurfaceLoads, b: SurfaceLoads) -> None:
@@ -113,7 +114,7 @@ def test_assembler_one_product_per_beta(
     corner_setup: EnvSetup, corner_points: dict[str, Point], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Three flux sets at two betas cost two products; the loads equal incident_loads."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     base = corner_points["st_60"]
     calls = _count(monkeypatch)
     study = corner_setup.study

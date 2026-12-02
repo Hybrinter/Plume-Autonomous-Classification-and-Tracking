@@ -1,10 +1,10 @@
 """Solve the cases of a case file, level by level (spec 3.3 "Order and failures").
 
-``solve_cases`` takes the environments ready to assemble, the resolved cases and,
+``solve_run`` takes the environments ready to assemble, the resolved cases and,
 optionally, the ids of the cases wanted (``heatflow`` solves one case and the cases it
 refers to). It orders the cases by reference (``order.solve_levels``) and solves one
-level at a time in an ``Executor``. ``solve_run`` does the same and also gives the
-number of solve processes and the assemblers of this process (``SolveRun``).
+level at a time in an ``Executor``. It gives the solutions, the number of solve
+processes and the assemblers of this process (``SolveRun``).
 
 Main process or pool (``solve_processes``): a command solves in its own process when it
 solves fewer than ``POOL_MIN_CASES`` cases or ``--workers`` is 1; else it starts the spawn
@@ -30,8 +30,7 @@ Non-obvious behaviour:
       After a main-process solve their caches hold the views and loads of every case;
       after a pool solve they hold those of the levels with one task only.
 
-Classes: SolveRun. Functions: env_setups, needed_cases, solve_processes, solve_run,
-solve_cases.
+Classes: SolveRun. Functions: env_setups, needed_cases, solve_processes, solve_run.
 
 Satisfies: spec 3.3 (order and failures), 5.3, 5.4 (the case and the cases it refers to).
 """
@@ -116,30 +115,13 @@ def needed_cases(cases: Sequence[CaseDef], wanted: Collection[str] | None) -> li
     return [c for c in cases if c.id in keep]
 
 
-def solve_cases(
-    setups: Mapping[str, EnvSetup],
-    cases: Sequence[CaseDef],
-    wanted: Collection[str] | None,
-    state_temps: Mapping[str, Mapping[str, float]],
-    workers: int,
-    views: ViewStore | None = None,
-) -> dict[str, CaseSolution]:
-    """Solve cases level by level (see module notes).
-
-    Inputs: as ``solve_run`` (``workers`` processes: 1 solves in this process; no
-        threshold is applied here).
-    Outputs: dict case id -> CaseSolution, in file order of the solved cases.
-    """
-    return solve_run(setups, cases, wanted, state_temps, workers, views).solutions
-
-
 def solve_run(
     setups: Mapping[str, EnvSetup],
     cases: Sequence[CaseDef],
     wanted: Collection[str] | None,
     state_temps: Mapping[str, Mapping[str, float]],
     workers: int,
-    views: ViewStore | None = None,
+    views: ViewStore,
 ) -> SolveRun:
     """Solve cases level by level and keep the assemblers of this process.
 
@@ -154,8 +136,8 @@ def solve_run(
             state file of each ``state_file`` start (``state.check_state_starts``).
         workers (int): processes; 1 solves in this process (the caller applies
             ``solve_processes``).
-        views (ViewStore | None): the view store of the assemblers of this process; None
-            for a private one.
+        views (ViewStore): the view store of the assemblers of this process (the store
+            of the command, which the resolve filled).
     Outputs: SolveRun.
     Notes: raises ValueError for a reference cycle and KeyError for an environment
         without a setup.

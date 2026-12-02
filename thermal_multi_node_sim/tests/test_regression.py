@@ -14,9 +14,10 @@ from typing import Any
 import numpy as np
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import Point
 from tcs.cases.repeating import repeating_orbit
-from tcs.geometry.cache import GeometryResult, GeometrySettings, compute_geometry
+from tcs.geometry.cache import GeometryResult, GeometrySettings
 from tcs.geometry.place import PlacedGeometry, place
 from tcs.inputs.env_schema import Environment
 from tcs.inputs.graph_schema import Graph
@@ -24,6 +25,7 @@ from tcs.inputs.load import load_environment, load_graph, load_study
 from tcs.inputs.study_schema import FluxSet, Study
 from tcs.settings import Configs
 from tcs.types import Attitude, Life, Side
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA: dict[str, Any] = json.loads(
@@ -54,7 +56,7 @@ def traced() -> dict[tuple[str, str], Traced]:
         env = load_environment(ROOT / "environments" / f"{p['environment']}.json").value
         assert env is not None
         placed = place(graph, env, p["pose"])
-        out[key] = (graph, env, study, (placed, compute_geometry(placed.kernel(), settings)))
+        out[key] = (graph, env, study, (placed, geometry_of(placed.kernel(), settings)))
     return out
 
 
@@ -86,7 +88,7 @@ def test_repeating_orbit_equals_stored_orbit(
     assert configs.orbit.max_orbits == numerics["cyclic_max_orbits"]
     graph, env, study, geometry = traced[(p["environment"], p["pose"])]
     setup = EnvSetup(graph, env, _study(study, p), configs, {p["pose"]: geometry})
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     order = [asm.index[name] for name in p["node_names"]]
     problem = asm.problem(_point(p), True)
     for node, temp in p["boundary_temps_k"].items():

@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup
 from tcs.cases.bounds import bound_fluxes
+from tcs.cases.envload import ViewStore
 from tcs.cases.results import orientation_word, summary_rows
 from tcs.cases.solve_case import (
     BoundSolution,
@@ -40,7 +41,7 @@ def _cases(*cases: dict[str, Any]) -> list[CaseDef]:
 
 def _solve(setup: EnvSetup, configs: Configs, *entries: dict[str, Any]) -> dict[str, CaseSolution]:
     """Solve the cases in file order (written in a valid order)."""
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     out: dict[str, CaseSolution] = {}
     for case in _cases(*entries):
         out[case.id] = solve_case(asm, case, configs, out, None)

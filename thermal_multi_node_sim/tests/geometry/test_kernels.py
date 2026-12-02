@@ -66,7 +66,7 @@ def test_first_hit_equals_cast_per_ray(name: str, surfs: tuple[Surface, ...]) ->
         else:
             p, d = ray_scenes.emitter_rays(surfs, i, 4000, 5)
         hit, front = cast(scene, p, d, i)
-        k_hit, k_front, k_key = kernels.cast_rays(packed, p, d, every, i)
+        k_hit, k_front, k_key = kernels.cast_rays(packed, p, d, every, i, None)
         assert np.array_equal(hit, k_hit), (name, i)
         assert np.array_equal(front, k_front), (name, i)
         assert np.array_equal(_reference_keys(surfs, p, d, i), k_key), (name, i)
@@ -99,7 +99,7 @@ def test_first_hit_on_edges_and_in_planes() -> None:
     packed = pack_scene(scene)
     every = np.arange(len(surfs), dtype=np.int64)
     hit, front = cast(scene, p, d, -1)
-    k_hit, k_front, k_key = kernels.cast_rays(packed, p, d, every, -1)
+    k_hit, k_front, k_key = kernels.cast_rays(packed, p, d, every, -1, None)
     assert np.array_equal(hit, k_hit) and np.array_equal(front, k_front)
     assert np.array_equal(_reference_keys(surfs, p, d, -1), k_key)
     assert np.any(hit < 0) and np.any(hit >= 0)
@@ -141,11 +141,11 @@ def test_any_hit_equals_cast_escapes(name: str, surfs: tuple[Surface, ...]) -> N
     g /= np.linalg.norm(g, axis=1, keepdims=True)
     for i in range(len(surfs)):
         p, normals, _ = ray_scenes.diffuse_rays(surfs, i, 80, 7)
-        esc = kernels.cast_any(packed, p, g, every, i)
+        esc = kernels.cast_any(packed, p, g, every, i, kernels.NO_CORNERS)
         hit, _ = cast(scene, np.repeat(p, g.shape[0], axis=0), np.tile(g, (p.shape[0], 1)), i)
         assert np.array_equal(esc, (hit < 0).reshape(esc.shape)), (name, i)
         up = (normals @ g.T) > 0.0
-        esc_c = kernels.cast_any(packed, p, g, cands[i], i)
+        esc_c = kernels.cast_any(packed, p, g, cands[i], i, kernels.NO_CORNERS)
         assert np.array_equal(esc_c[up], esc[up]), (name, i)
 
 
@@ -163,7 +163,7 @@ def test_pruned_escapes_equal_unpruned_escapes(name: str, surfs: tuple[Surface, 
         pts = visibility_points(surf, 2).points
         corners = emitter_corners(surf)
         for cand in (every, cands[i]):
-            plain = kernels.cast_any(packed, pts, dirs, cand, i)
+            plain = kernels.cast_any(packed, pts, dirs, cand, i, kernels.NO_CORNERS)
             pruned = kernels.cast_any(packed, pts, dirs, cand, i, corners)
             assert np.array_equal(plain, pruned), (name, i)
 

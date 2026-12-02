@@ -42,14 +42,21 @@ Non-obvious behaviour:
       raises ends the command with its exception and no cache file is written.
     - File hashes are SHA-256 of the bytes with ``\\r\\n`` read as ``\\n``.
     - ``--no-cache`` neither reads nor writes the geometry cache.
+    - With the cache in use, ``trace_and_resolve`` first deletes the cache files of an
+      older trace version (``geometry.cache.remove_old_versions``) and keeps the deleted
+      paths in ``GeometryRun.removed``; ``removed_line`` gives the one stdout line about
+      them. ``check`` prints it after its ``geometry:`` line, so the first line stays the
+      summary line; ``run`` and ``heatflow`` print it right after the trace, as they print
+      the leftover lines; ``diff`` gets it through ``cmd_check``. Nothing is printed when
+      nothing was deleted, so a second command prints no line.
     - A graph without any payload surface has nothing to trace: it is a G1 ERROR.
     - ``trace_and_resolve`` takes the load views of the command (``envload.ViewStore``):
       ``run`` and ``heatflow`` pass the store their solve uses, so each view is built
-      once per command; ``check`` passes none and the resolve uses one private store.
+      once per command; ``check`` passes None and the resolve uses one private store.
 
 Classes: CheckInputs, GeometryRun. Functions: file_sha256, write_text, env_paths,
 show_path, no_surface_findings, geometry_settings, wanted_pairs, load_check_inputs,
-trace_and_resolve, write_check_pages, cmd_check.
+trace_and_resolve, removed_line, write_check_pages, cmd_check.
 
 Satisfies: spec 4.4 (``--config-dir``), 5.2 (``check``), 6 (``validation.md``,
 ``view.html``, ``resolved/<pose>.json``); speed-up spec 4.2 items 8, 9 and 11, 5 item 5.
@@ -65,7 +72,13 @@ from pathlib import Path
 from . import accel
 from .cases.envload import ViewStore
 from .cli import workers_of
-from .geometry.cache import GeometryResult, GeometrySettings, load_geometry, save_geometry
+from .geometry.cache import (
+    GeometryResult,
+    GeometrySettings,
+    load_geometry,
+    remove_old_versions,
+    save_geometry,
+)
 from .geometry.checks import static_checks, traced_checks
 from .geometry.jobs import GeometryJob, compute_jobs, make_job
 from .geometry.place import PlacedGeometry, place
@@ -210,6 +223,12 @@ class GeometryRun:
             A geometry that two environments share counts once.
         kernel (str): ``accel.kernel_name()`` when the trace started (``"numpy"`` when
             nothing was traced).
+        removed (list[Path]): cache files of an older trace version deleted before the
+            trace (``geometry.cache.remove_old_versions``), sorted.
+    Notes: every field has a default because production builds empty or partial runs:
+        ``trace_and_resolve`` starts from ``GeometryRun()`` (and returns it as it is when
+        nothing is traced), and ``run`` stops with ``GeometryRun()`` or
+        ``GeometryRun(findings=...)`` before any trace.
     """
 
     geometry: GeometryByPose = field(default_factory=dict)
@@ -219,6 +238,7 @@ class GeometryRun:
     traced: int = 0
     from_cache: int = 0
     kernel: str = accel.KERNEL_NUMPY
+    removed: list[Path] = field(default_factory=list)
 
 
 def _env_names(names: str | None) -> set[str] | None:
@@ -368,25 +388,30 @@ def trace_and_resolve(
     graph_path: Path,
     run_dir: Path,
     cache: tuple[Path, bool],
-    views: ViewStore | None = None,
-    workers: int = 1,
+    views: ViewStore | None,
+    workers: int,
 ) -> GeometryRun:
     """Place, trace, check and resolve every wanted pair; write the resolved files.
 
     Inputs: ci (CheckInputs): from ``load_check_inputs``; graph_path (Path): for its hash;
     run_dir (Path): ``<out>/<graph name>``; cache (tuple[Path, bool]): cache folder and
     whether to use it; views (ViewStore | None): the load views of the command, filled
-    by the resolve; None for one private store; workers (int): trace threads.
-    Outputs: GeometryRun; empty when ``ci.ready`` is False (nothing is traced).
-    Notes: places every pair first, then computes every missing geometry on one pool
-    (``_geometries``), then checks and resolves per environment. Writes
-    ``run_dir/<environment>/resolved/<pose>.json`` and ``<pose>.view_factors.csv`` for
-    each pair.
+    by the resolve; None (``check``, which solves nothing) for one private store; workers
+    (int): trace threads.
+    Outputs: GeometryRun; empty when ``ci.ready`` is False (nothing is traced, no cache
+    file is deleted).
+    Notes: with the cache in use, deletes the cache files of an older trace version first
+    (``GeometryRun.removed``; nothing is printed here). Then places every pair, computes
+    every missing geometry on one pool (``_geometries``), then checks and resolves per
+    environment. Writes ``run_dir/<environment>/resolved/<pose>.json`` and
+    ``<pose>.view_factors.csv`` for each pair.
     """
     run = GeometryRun()
     graph, study, configs = ci.inputs.graph, ci.inputs.study, ci.configs
     if graph is None or study is None or configs is None or not ci.ready:
         return run
+    if cache[1]:
+        run.removed = remove_old_versions(cache[0])
     accel.warn_fallback()
     run.kernel = accel.kernel_name()
     settings = geometry_settings(configs.geometry)
@@ -416,6 +441,23 @@ def trace_and_resolve(
             run.outputs += [json_path, csv_path]
             run.results.append((env.name, result))
     return run
+
+
+def removed_line(run: GeometryRun) -> str | None:
+    """The stdout line about the cache files of an older trace version.
+
+    Inputs: run (GeometryRun).
+    Outputs: str | None: ``removed <n> cache file(s) of an older trace version from
+        <folder>``, without indentation; None when nothing was deleted.
+    """
+    if not run.removed:
+        return None
+    n = len(run.removed)
+    files = "file" if n == 1 else "files"
+    return (
+        f"removed {n} cache {files} of an older trace version from "
+        f"{show_path(run.removed[0].parent)}"
+    )
 
 
 def write_check_pages(
@@ -471,6 +513,8 @@ def _summary(
 
     Inputs: title; findings; run; traced (bool): the trace started; no_cache (bool);
     outputs (list[Path]): files written. Outputs: None.
+    Notes: the first line is always ``check <title>: <counts>``; the ``removed_line`` of
+    the run, if any, follows the ``geometry:`` line.
     """
     unique = unique_findings(findings)
     counts = count_by_severity(unique)
@@ -484,5 +528,8 @@ def _summary(
         print(f"  geometry: {run.traced} traced, cache not used")
     else:
         print(f"  geometry: {run.traced} traced, {run.from_cache} from the cache")
+    line = removed_line(run)
+    if line is not None:
+        print(f"  {line}")
     for path in outputs:
         print(f"  wrote {show_path(path)}")

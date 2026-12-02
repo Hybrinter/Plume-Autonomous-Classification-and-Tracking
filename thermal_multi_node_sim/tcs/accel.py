@@ -60,6 +60,8 @@ class _AccelState:
         reason (str | None): why Numba is not available, None when it is.
         disabled (bool): the test hook forces the fallback.
         warned (bool): ``warn_fallback`` has written its line in this process.
+    Notes: the defaults are the state before the first call; the module state
+        ``_STATE`` is built with them.
     """
 
     checked: bool = False

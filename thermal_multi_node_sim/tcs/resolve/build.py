@@ -250,15 +250,15 @@ def build_resolved(
     hashes: tuple[str, str],
     geometry_cfg: GeometryConfig,
     loads_cfg: LoadsConfig,
-    views: ViewStore | None = None,
+    views: ViewStore,
 ) -> BuildResult:
     """Resolve one environment and pose.
 
     Inputs: graph; env; study; placed (PlacedGeometry of ``placed.pose``); geo
     (GeometryResult of that placement); hashes (tuple[str, str]): SHA-256 of the graph
     and environment files (R16); geometry_cfg (GeometryConfig): written to
-    ``numerics``; loads_cfg (LoadsConfig): flux samples per orbit; views (ViewStore |
-    None): the load views of the command; None for a private store.
+    ``numerics``; loads_cfg (LoadsConfig): flux samples per orbit; views (ViewStore):
+    the load views of the command.
     Outputs: BuildResult.
     Notes: assumes inputs without static ERROR findings; raises ValueError otherwise. The
     first reference point is always the frame of ``reference_frame`` (a new object with
@@ -269,14 +269,13 @@ def build_resolved(
     """
     regions = kernel_regions(env)
     altitude = study.orbit.altitude_m
-    store = views if views is not None else ViewStore()
     ref = reference_frame(env)
     ex = exchange_for(placed, geo, env, ref.frames)
 
     def view_of(point: RefPoint) -> LoadView:
         """The stored view of a frame. Inputs: point (RefPoint). Outputs: LoadView."""
         key = frame_key(point)
-        return store.view(geo.key, key, env.name, geo.visibility, point.frames, regions, altitude)
+        return views.view(geo.key, key, env.name, geo.visibility, point.frames, regions, altitude)
 
     view = view_of(ref)
     finishes = tuple(p.finish for p in placed.surfaces)

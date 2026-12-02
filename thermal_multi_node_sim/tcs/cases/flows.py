@@ -373,8 +373,8 @@ def write_heatflow_files(
     setups: Mapping[str, EnvSetup],
     source: PageSource,
     flux: str | None,
-    assemblers: Mapping[str, Assembler] | None = None,
-    views: ViewStore | None = None,
+    assemblers: Mapping[str, Assembler],
+    views: ViewStore,
 ) -> list[Path]:
     """Write the flow table and the page of every flux set of the given cases.
 
@@ -382,14 +382,14 @@ def write_heatflow_files(
         solutions (Sequence[CaseSolution]): the cases to write (``heatflow_solutions`` in
         a run); setups (Mapping[str, EnvSetup]): environment name -> setup; source
         (PageSource): the resolved data of the pages; flux (str | None): only this flux
-        set of a bound; assemblers (Mapping[str, Assembler] | None): environment name ->
-        an assembler of this process to reuse (those of the solve); views (ViewStore |
-        None): the view store of an assembler built here; None for a private one.
+        set of a bound; assemblers (Mapping[str, Assembler]): environment name -> an
+        assembler of this process to reuse (those of the solve); views (ViewStore): the
+        view store of an assembler built here.
     Outputs: list[Path] written, into ``case_dir(run_dir, id)``.
     Notes: one ``Assembler`` (given or built here) and one page base per environment; a
         failed case writes nothing; raises ValueError for a transient.
     """
-    used: dict[str, Assembler] = dict(assemblers) if assemblers is not None else {}
+    used: dict[str, Assembler] = dict(assemblers)
     bases: dict[str, JsonObj] = {}
     written: list[Path] = []
     for solution in solutions:

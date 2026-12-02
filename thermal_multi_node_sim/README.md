@@ -331,8 +331,7 @@ environment, case, life, temps_c`; `temps_c` maps every diffusion node to deg C.
 runs, start a transient of another case file with
 `{"state_file": "../runs/baseline/baseline/cases/tr_off_cold/state.json", "default_c": 20.0}`.
 A relative path is relative to the folder of the case file. Nodes are matched by name; a
-node the file does not hold takes `default_c`. A `tcs-state/1` file of the coating trade
-version is refused.
+node the file does not hold takes `default_c`. A file of any other schema is refused.
 
 A run writes a temporary folder and then swaps it in. If a file of the old run is locked
 (for example a CSV open in a spreadsheet), the swap stops and the old run stays as it was.
@@ -468,9 +467,12 @@ The geometry cache is `.cache/geometry_<key>.npz`. Its key is the placed geometr
 first four keys of `geometry.json`, the facets per cylinder and the version of the trace
 code (now 3). Masses, conductors, power, limits, finishes, boundary temperatures, sky
 regions, flux sets, schedules and cases are not in the key, so an edit of these reuses
-the cache. The tool does not read a file of an older trace version and does not delete
-it; delete such files by hand. Two commands that trace the same geometry at the same time
-write the same content; there is no lock.
+the cache. Each file holds its trace version. Before the trace, `check`, `run`,
+`heatflow` and `diff` delete the files of `.cache/` of an older trace version, and the
+files without a version, and print one line with their number. A file that cannot be
+read or deleted stays. `.cache/numba` and other files stay. With `--no-cache` nothing
+is deleted. Two commands that trace the same geometry at the same time write the same
+content; there is no lock.
 
 ## Compiled kernels
 
@@ -683,7 +685,6 @@ Speed and memory:
 - `kernels.solve` in `run.json` is the kernel of the main process. The processes of a
   pool choose their kernel by the same rule (Numba can be imported and `TCS_NO_NUMBA` is
   not set).
-- The tool does not delete cache files of an older trace version (`.cache/`).
 
 Inputs of the example:
 

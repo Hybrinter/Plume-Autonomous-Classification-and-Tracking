@@ -94,7 +94,7 @@ def _request(
     """A run request of a bench."""
     return RunRequest(
         bench.graph, cases, bench.study, config_dir or bench.configs, out, workers, True,
-        bench.root / "cache", bench.root,
+        bench.root / "cache", bench.root, True,
     )  # fmt: skip
 
 
@@ -330,8 +330,8 @@ def test_one_view_per_run_and_pages_reuse_the_solve(
 
     def pages(
         run_dir: Path, solutions: Sequence[CaseSolution], setups: Mapping[str, EnvSetup],
-        source: PageSource, flux: str | None, assemblers: Mapping[str, Assembler] | None = None,
-        views: ViewStore | None = None,
+        source: PageSource, flux: str | None, assemblers: Mapping[str, Assembler],
+        views: ViewStore,
     ) -> list[Path]:  # fmt: skip
         """Write the pages and record what they computed."""
         before = dict(counts)
@@ -624,8 +624,8 @@ def test_margins_printed_before_pages_and_charts(
 
     def pages(
         run_dir: Path, solutions: Sequence[CaseSolution], setups: Mapping[str, EnvSetup],
-        source: PageSource, flux: str | None, assemblers: Mapping[str, Assembler] | None = None,
-        views: ViewStore | None = None,
+        source: PageSource, flux: str | None, assemblers: Mapping[str, Assembler],
+        views: ViewStore,
     ) -> list[Path]:  # fmt: skip
         """Write the pages after recording."""
         seen("pages")
@@ -704,7 +704,7 @@ def charts(run_dir):
 
 run_cmd.draw_charts = charts
 req = RunRequest(Path(a["graph"]), Path(a["cases"]), Path(a["study"]), Path(a["configs"]),
-                 Path(a["out"]), 1, True, Path(a["cache"]), Path(a["root"]))
+                 Path(a["out"]), 1, True, Path(a["cache"]), Path(a["root"]), True)
 sys.exit(execute_run(req))
 """
 

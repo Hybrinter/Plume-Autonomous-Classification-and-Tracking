@@ -9,19 +9,23 @@ fibonacci_directions
 point_blocks
     Consecutive point ranges whose rays (above-horizon directions per point) add up to at
     most ``chunk_rays`` each (a single point with more rays is a block of its own).
-compute_visibility
-    For every surface (emitting or receive-only) and every map direction above a facet's
-    horizon (``n . d > 0``), one ray from each of the facet's sample points; the
-    visibility is the share of those rays that strike nothing (front or back). Directions
-    at or below the horizon get 0. Rays start on the surface; the surface itself is
-    excluded except a cylinder of side IN (as in the trace). Work arrays are bounded by
-    ``chunk_rays`` rays (plus one ``(F, D)`` tally per surface), not by points x
-    directions; the counts are integers, so the result does not depend on the chunking.
-    It is ``prepare_visibility``, then ``visibility_row`` for every surface in index
-    order, then ``assemble_visibility``.
+The map of a placed geometry is ``prepare_visibility``, then ``visibility_row`` for every
+surface (in any order, on any thread), then ``assemble_visibility`` with the rows in index
+order (``geometry.jobs.compute_jobs`` does this). For every surface (emitting or
+receive-only) and every map direction above a facet's horizon (``n . d > 0``), one ray
+from each of the facet's sample points; the visibility is the share of those rays that
+strike nothing (front or back). Directions at or below the horizon get 0. Rays start on
+the surface; the surface itself is excluded except a cylinder of side IN (as in the
+trace). Work arrays are bounded by ``chunk_rays`` rays (plus one ``(F, D)`` tally per
+surface), not by points x directions; the counts are integers, so the result does not
+depend on the chunking. No random numbers are used. A facet whose sample points all lie
+in holes keeps visibility 0. With the numpy kernel, points are cast in blocks
+(``point_blocks``) of at most ``chunk_rays`` rays, split again by ``chunk_rays`` when one
+point alone has more rays.
+
 prepare_visibility
-    The checks of ``compute_visibility`` (its ValueErrors), the scene, the map
-    directions, the packed scene and the candidate lists.
+    The checks of the inputs (its ValueErrors), the scene, the map directions, the
+    packed scene and the candidate lists.
 visibility_row, visibility_row_numpy, visibility_row_compiled
     Facet normals, shares, integer escape tallies and points used of one surface.
     ``visibility_row`` chooses with ``accel.kernel_name()`` at each call. The numpy one
@@ -29,9 +33,9 @@ visibility_row, visibility_row_numpy, visibility_row_compiled
     acts on it only). The compiled one computes the sample points and the horizon mask
     in numpy as before and calls ``kernels.visibility_facet`` once per facet; it imports
     the kernel module at its first call. Rows share no mutable state. With
-    ``plan.prune`` (the default) it passes the corners of a flat surface so that the
-    kernel prunes targets per direction (see ``kernels``); the rows are equal with and
-    without it.
+    ``plan.prune`` (the default of ``prepare_visibility``) it passes the corners of a
+    flat surface so that the kernel prunes targets per direction (see ``kernels``); the
+    rows are equal with and without it.
 emitter_corners
     Four corners of a flat region that holds the sample points of a flat surface.
 visibility_candidates
@@ -152,7 +156,7 @@ class VisibilityPlan:
     dirs: FloatArray  # np.ndarray[float64, (D, 3)]
     packed: PackedScene
     candidates: tuple[IntArray, ...]
-    prune: bool = True
+    prune: bool
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -179,10 +183,15 @@ def prepare_visibility(
 ) -> VisibilityPlan:
     """Check the inputs of a map and build what its rows share.
 
-    Inputs: as ``compute_visibility``; prune (bool), see VisibilityPlan.
+    Inputs: surfaces (tuple[Surface, ...]); n_directions (int), size of the Fibonacci
+    direction set; points_per_surface (int), ``36 k^2`` sample points per surface before
+    holes; chunk_rays (int), rays per cast of the numpy kernel; prune (bool), see
+    VisibilityPlan.
     Outputs: VisibilityPlan.
-    Notes: raises the ValueErrors of ``compute_visibility`` in the same order
-    (``chunk_rays``, the point count, ``build_scene``, the direction count).
+    Notes: raises ValueError, checked in this order: ``chunk_rays`` below 1, a point
+    count that is not ``36 k^2``, those of ``build_scene``, the direction count. The
+    defaults are used by production: ``geometry.jobs`` passes no ``prune`` (True, the
+    pruned rows) and ``rows.warm_up`` passes only the direction count.
     """
     if chunk_rays < 1:
         raise ValueError("chunk_rays must be >= 1")
@@ -331,29 +340,6 @@ def assemble_visibility(plan: VisibilityPlan, rows: Sequence[VisibilityRow]) -> 
         vis=np.concatenate(vis_blocks),
         points_used=np.concatenate([r.points_used for r in rows]),
     )
-
-
-def compute_visibility(
-    surfaces: tuple[Surface, ...],
-    n_directions: int,
-    points_per_surface: int = POINTS_PER_SURFACE,
-    chunk_rays: int = 8192,
-) -> VisibilityMap:
-    """Compute the visibility map of a placed geometry.
-
-    Inputs: surfaces (tuple[Surface, ...]); n_directions (int), size of the Fibonacci
-    direction set; points_per_surface (int), ``36 k^2`` sample points per surface before
-    holes; chunk_rays (int), rays per cast of the numpy kernel.
-    Outputs: VisibilityMap.
-    Notes: deterministic (no random numbers). A facet whose sample points all lie in
-    holes keeps visibility 0. Raises ValueError for a point count that is not ``36 k^2``.
-    With the numpy kernel, points are cast in blocks (``point_blocks``) of at most
-    ``chunk_rays`` rays, split again by ``chunk_rays`` when one point alone has more
-    rays. The rows run in index order in this thread.
-    """
-    plan = prepare_visibility(surfaces, n_directions, points_per_surface, chunk_rays)
-    rows = [visibility_row(plan, i) for i in range(len(surfaces))]
-    return assemble_visibility(plan, rows)
 
 
 def surface_facets(vmap: VisibilityMap, index: int) -> tuple[FloatArray, FloatArray, FloatArray]:

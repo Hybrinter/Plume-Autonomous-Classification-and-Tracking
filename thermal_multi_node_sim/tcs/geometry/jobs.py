@@ -22,7 +22,7 @@ Non-obvious behaviour:
   and assembles a job with ``assemble_trace`` and ``assemble_visibility`` once every
   row is there, in index order. Rows share no mutable state and hold integer tallies,
   so the result is the same for any thread count and any completion order, and equal
-  to ``compute_geometry`` of the job.
+  to that of one worker, where the rows run in the calling thread one after another.
 - Threads. With ``workers`` above 1 and the compiled kernels (``accel.kernel_name()``),
   the rows run on one ``ThreadPoolExecutor(max_workers=workers)``; the kernels release
   the interpreter lock. ``rows.warm_up`` runs first in the calling thread, so no two
@@ -220,7 +220,7 @@ def compute_jobs(jobs: Sequence[GeometryJob], workers: int) -> list[GeometryResu
     Inputs: jobs (Sequence[GeometryJob]), distinct keys expected (a repeated key is
         computed twice); workers (int), trace threads, values below 1 count as 1.
     Outputs: list[GeometryResult], one per job in job order, each equal
-        (``numpy.array_equal`` in every array) to ``compute_geometry`` of the job.
+        (``numpy.array_equal`` in every array) for any ``workers``.
     Notes: no pool for one worker or the numpy kernels; raises the first exception of a
         row after cancelling the rows not yet started.
     """

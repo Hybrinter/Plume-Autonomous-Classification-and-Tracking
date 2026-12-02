@@ -6,7 +6,8 @@ ERROR, a graph without surfaces, hashes and paths.
 The geometry cache of every test is a temporary folder (``CACHE_DIR`` is patched), so the
 counts of traced and cached geometries do not depend on earlier runs. Also: one trace per
 geometry key, ``--workers`` and its default reach the pool, the numpy kernels give the
-same files with one stderr line, and a row that raises leaves no cache file."""
+same files with one stderr line, a row that raises leaves no cache file, and cache files
+of an older trace version are deleted once with one line."""
 
 import json
 import os
@@ -15,6 +16,7 @@ import shutil
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
+import numpy as np
 import pytest
 import tcs.check_cmd as check_cmd
 import tcs.geometry.jobs as geometry_jobs
@@ -23,6 +25,7 @@ from tcs.check_cmd import TOOL_ROOT, env_paths, file_sha256, load_check_inputs
 from tcs.cli import main
 from tcs.geometry.cache import GeometryResult, GeometrySettings
 from tcs.geometry.jobs import GeometryJob, compute_jobs
+from tcs.geometry.trace import TRACE_VERSION
 from tcs.geometry.visibility import VisibilityPlan, VisibilityRow, visibility_row
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -401,3 +404,42 @@ def test_a_row_that_raises_leaves_no_cache_file(
     cache = tmp_path / "cache"
     assert not cache.exists() or list(cache.iterdir()) == []
     assert _pairs(out / "baseline") == set()
+
+
+def test_old_cache_files_are_removed_once(
+    tmp_path: Path, reduced_dir: Path, calls: list[GeometrySettings],
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """check deletes the cache files of an older trace version and says so once, after its
+    first line; --no-cache deletes nothing; the numba folder stays."""
+    cache = tmp_path / "cache"
+    (cache / "numba").mkdir(parents=True)
+    old = cache / f"geometry_{'1' * 64}.npz"
+    no_entry = cache / f"geometry_{'2' * 64}.npz"
+    np.savez(old, key=np.array("1" * 64), version=np.array(TRACE_VERSION - 1))
+    np.savez(no_entry, key=np.array("2" * 64))
+    (cache / "numba" / old.name).write_bytes(old.read_bytes())
+    args = _check(["--env", "transfer"], tmp_path / "runs", reduced_dir)
+    assert main([*args, "--no-cache"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert old.is_file() and no_entry.is_file()
+    assert not any("removed" in line for line in lines)
+    assert main(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("check baseline: ")
+    removed = [line for line in lines if "removed" in line]
+    assert removed == [f"  removed 2 cache files of an older trace version from {cache}"]
+    assert lines.index(removed[0]) == lines.index("  geometry: 1 traced, 0 from the cache") + 1
+    assert not old.exists() and not no_entry.exists()
+    assert (cache / "numba" / old.name).is_file()
+    assert main(args) == 0
+    assert not any("removed" in line for line in capsys.readouterr().out.splitlines())
+
+
+def test_removed_line() -> None:
+    """One line about the deleted files, none when nothing was deleted."""
+    run = check_cmd.GeometryRun()
+    assert check_cmd.removed_line(run) is None
+    run.removed = [TOOL_ROOT / ".cache" / f"geometry_{'1' * 64}.npz"]
+    line = check_cmd.removed_line(run)
+    assert line is not None and line.startswith("removed 1 cache file of an older trace version")

@@ -51,9 +51,9 @@ def test_pool_and_serial_agree(chain_setup: EnvSetup) -> None:
     """Two spawn workers give the same solutions, in task order, as this process."""
     cases = _cases()
     tasks = [SolveTask(cases["o30"], 0, {}, None), SolveTask(cases["o"], 0, {}, None)]
-    with Executor(1, (chain_setup,)) as ex:
+    with Executor(1, (chain_setup,), ViewStore()) as ex:
         serial = ex.run(tasks)
-    with Executor(2, (chain_setup,)) as ex:
+    with Executor(2, (chain_setup,), ViewStore()) as ex:
         pooled = ex.run(tasks)
     assert [s.case.id for s in pooled] == ["o30", "o"]
     for a, b in zip(serial, pooled, strict=True):

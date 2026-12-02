@@ -33,7 +33,8 @@ from tcs.geometry.sky import (
     split_escaped,
 )
 from tcs.geometry.transform import transform_surface
-from tcs.geometry.visibility import compute_visibility, surface_facets
+from tcs.geometry.visibility import surface_facets
+from tests.geometry.serial import visibility_of
 
 D = 10_000
 TOL = 0.004
@@ -45,7 +46,7 @@ def _lone_split(
     normal: np.ndarray, regions: tuple[SkyRegion, ...], rot: np.ndarray = np.eye(3)
 ) -> np.ndarray:
     """Split of a lone disc facing ``normal``."""
-    vm = compute_visibility((Surface("p", make_disc(np.zeros(3), normal, 0.1)),), D)
+    vm = visibility_of((Surface("p", make_disc(np.zeros(3), normal, 0.1)),), D)
     n, s, v = surface_facets(vm, 0)
     out: np.ndarray = split_escaped(n, s, v, vm.directions, rot, regions)
     return out
@@ -136,8 +137,8 @@ def test_rotating_surface_and_regions_together_changes_nothing() -> None:
     plate = Surface("p", make_rect(np.zeros(3), 0.1 * X, 0.1 * Y))
     regions = (make_cap(np.array([0.2, 0.3, 0.9]), 0.7), make_cap(X, 1.0))
     turned = tuple(make_cap(q @ r.toward, r.half_angle_rad) for r in regions)
-    vm0 = compute_visibility((plate,), D)
-    vm1 = compute_visibility((transform_surface(plate, q, np.zeros(3)),), D)
+    vm0 = visibility_of((plate,), D)
+    vm1 = visibility_of((transform_surface(plate, q, np.zeros(3)),), D)
     s0 = split_all(vm0, np.eye(3), regions)
     s1 = split_all(vm1, np.eye(3), turned)
     s2 = split_all(vm0, q, turned)
@@ -154,7 +155,7 @@ def test_frame_rule_turns_site_into_station() -> None:
 
 def test_blind_map_falls_back_to_unblocked_hemisphere() -> None:
     """An all-zero map splits like an unblocked surface; a full-sphere region takes all."""
-    vm = compute_visibility((Surface("p", make_disc(np.zeros(3), Y, 0.1)),), 2000)
+    vm = visibility_of((Surface("p", make_disc(np.zeros(3), Y, 0.1)),), 2000)
     blind = replace(vm, vis=np.zeros_like(vm.vis))
     cone = (make_cap(Y, math.radians(60.0)),)
     assert np.array_equal(split_all(blind, np.eye(3), cone), split_all(vm, np.eye(3), cone))

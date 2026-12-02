@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from tcs.cases.assemble import Assembler, EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.outputs import InputFiles
 from tcs.cases.run_record import (
     RUN_SCHEMA,
@@ -44,7 +45,7 @@ def _solve(setup: EnvSetup, configs: Configs, *entries: dict[str, Any]) -> dict[
     loaded = cases_from_text(json.dumps({"schema": "tcs-cases/1", "name": "t", "cases": items}),
                              "t.json")  # fmt: skip
     assert loaded.value is not None, loaded.findings
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     out: dict[str, CaseSolution] = {}
     for case in resolve_cases(loaded.value):
         out[case.id] = solve_case(asm, case, configs, out, None)
@@ -95,7 +96,8 @@ def test_run_json_layout(tmp_path: Path) -> None:
         (tmp_path / name).write_text(name, encoding="utf-8")
     files = InputFiles(tmp_path / "g.json", tmp_path / "s.json", tmp_path / "c.json",
                        (("on", tmp_path / "e.json"),), DEFAULT_CONFIG_DIR)  # fmt: skip
-    src = RunSources("g", "c", files, 3, "t0", "t1", Seconds(4.0, 1.0, 2.0, 0.5), 2, 1)
+    seconds = Seconds(4.0, 1.0, 2.0, 0.5)
+    src = RunSources("g", "c", files, 3, "t0", "t1", seconds, 2, 1, True, "numpy", 1, "numpy")
     found = [Finding("E2", Severity.ERROR, "x", "m"), Finding("E5", Severity.INFO, "y", "m")] * 2
     data = run_json(src, {}, found)
     assert list(data) == [

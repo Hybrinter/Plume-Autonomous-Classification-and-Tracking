@@ -5,7 +5,7 @@ R33).
 traced geometry of every pose) and builds the solver input of any ``Point``. It reuses
 work: the geometry is traced once (``EnvSetup``), the load view once per geometry and
 frame (in the ``envload.ViewStore`` given to the constructor, which the resolve and the
-heat-flow pages of the command share; a private store when none is given),
+heat-flow pages of the command share),
 the flux-set-free unit part of the incident loads (``envload.unit_loads``, the one
 (cap x time) albedo product) once per (pose, frame, beta) (an LRU of ``UNIT_LRU_SIZE``
 entries), the incident loads once per (pose, frame, beta, flux set) (an LRU of
@@ -199,21 +199,20 @@ def output_nodes(graph: Graph, env: Environment) -> tuple[str, ...]:
 class Assembler:
     """Builds the solver input of any point of one environment (see module notes).
 
-    Inputs (constructor): setup (EnvSetup); views (ViewStore | None): the load views of
-        the command, shared with the resolve and other assemblers; None for a private
-        store.
+    Inputs (constructor): setup (EnvSetup); views (ViewStore): the load views of the
+        command, shared with the resolve and other assemblers.
     Notes: mutable caches; use it in one process only (it is never pickled; a pool
         worker builds its own).
     """
 
-    def __init__(self, setup: EnvSetup, views: ViewStore | None = None) -> None:
+    def __init__(self, setup: EnvSetup, views: ViewStore) -> None:
         """Store the setup and empty caches.
 
-        Inputs: setup (EnvSetup); views (ViewStore | None): None for a private store.
+        Inputs: setup (EnvSetup); views (ViewStore): the view store to read and fill.
         Outputs: None.
         """
         self.setup = setup
-        self.views = views if views is not None else ViewStore()
+        self.views = views
         self.names = node_names(setup.graph, setup.env)
         self.index = {name: i for i, name in enumerate(self.names)}
         self.regions = kernel_regions(setup.env)

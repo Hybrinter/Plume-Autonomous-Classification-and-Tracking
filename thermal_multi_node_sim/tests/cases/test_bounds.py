@@ -15,6 +15,7 @@ from tcs.cases.bounds import (
     solve_hot_bound,
 )
 from tcs.cases.energy import steady_imbalance
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import Point
 from tcs.cases.repeating import repeating_orbit
 from tcs.cases.schedule import power_at
@@ -68,7 +69,7 @@ def test_bench_bounds_bracket_the_repeating_orbit(
     corner_setup: EnvSetup, make_point: Callable[..., Point], configs: Configs
 ) -> None:
     """Hot and cold bounds of the corner bench bracket its repeating orbit at both lives."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     point = make_point(corner_setup, 60.0, "win")
     hot = solve_hot_bound(asm, point, BETAS, "on", configs)
     cold = solve_cold_bound(asm, point, "off", configs)
@@ -86,7 +87,7 @@ def test_envelope_equals_the_largest_sample_load(
     corner_setup: EnvSetup, make_point: Callable[..., Point]
 ) -> None:
     """Envelope loads, their beta, sample and life, and the two totals from the bands."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     point = make_point(corner_setup, 45.0, "win", "bench_low", Life.EOL)
     env = hot_envelope(asm, point, BETAS)
     altitude = corner_setup.study.orbit.altitude_m
@@ -115,7 +116,7 @@ def test_envelope_equals_the_largest_sample_load(
 
 def test_eclipse_edge_weights(corner_setup: EnvSetup, make_point: Callable[..., Point]) -> None:
     """A sunlit edge sample takes weight 1; an eclipsed sample keeps its sunlit part."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     altitude = corner_setup.study.orbit.altitude_m
     lit_point = make_point(corner_setup, EDGE_LIT_BETA, "win", "bench_low")
     _, solar, albedo, earth_ir, _ = asm.flux_bands(lit_point)
@@ -142,7 +143,7 @@ def test_envelope_is_never_below_the_integrator_loads(
     corner_setup: EnvSetup, make_point: Callable[..., Point]
 ) -> None:
     """At every schedule sample, beta and life the environment load is at most the envelope."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     point = make_point(corner_setup, 0.0, "win", "bench_low")
     env = hot_envelope(asm, point, BETAS)
     for beta in BETAS:
@@ -159,7 +160,7 @@ def test_cold_loads_are_earth_infrared_only(
     corner_setup: EnvSetup, make_point: Callable[..., Point], configs: Configs
 ) -> None:
     """Cold loads: the constant Earth infrared band; two low flux sets differ by OLR alone."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     point = make_point(corner_setup, 30.0, "win", "bench_low", Life.EOL)
     cold = cold_loads(asm, point)
     assert np.all(cold.loads_w[:2] > 0.0)
@@ -182,7 +183,7 @@ def test_bound_balance_uses_the_bound_loads(
     corner_setup: EnvSetup, make_point: Callable[..., Point], configs: Configs
 ) -> None:
     """E1 of a bound branch is small and computed with the bound loads and mode power."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     point = make_point(corner_setup, 60.0, "win", "bench_low")
     for bound in (solve_hot_bound(asm, point, BETAS, "on", configs),
                   solve_cold_bound(asm, point, "on", configs)):  # fmt: skip

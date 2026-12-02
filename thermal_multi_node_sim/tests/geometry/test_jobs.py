@@ -1,15 +1,16 @@
-"""Tests of tcs.geometry.jobs: one and four threads give equal results, equal to
-compute_geometry, with both kernels; no pool for one worker or the numpy kernels; the
-task order; a row that raises ends the call."""
+"""Tests of tcs.geometry.jobs: one and four threads give equal results, equal to the
+plan, rows and assembly run in this thread, with both kernels; no pool for one worker or
+the numpy kernels; the task order; a row that raises ends the call."""
 
 import numpy as np
 import pytest
 from tcs.geometry import jobs as jobs_mod
-from tcs.geometry.cache import GeometryResult, GeometrySettings, compute_geometry
+from tcs.geometry.cache import GeometryResult, GeometrySettings, geometry_key
 from tcs.geometry.jobs import GeometryJob, RowPart, compute_jobs, make_job
 from tcs.geometry.shapes import Surface
 from tcs.geometry.trace import TracePlan, TraceRow, trace_row
 from tests.geometry import ray_scenes
+from tests.geometry.serial import rows_geometry
 
 SET = GeometrySettings(rays_per_surface=3000, seed=7, visibility_directions=120, chunk_rays=999)
 
@@ -46,14 +47,14 @@ def _equal(a: GeometryResult, b: GeometryResult) -> bool:
 
 
 def test_one_and_four_threads_are_equal(kernel: str) -> None:
-    """1 and 4 threads give equal arrays, equal to compute_geometry of each job."""
+    """1 and 4 threads give equal arrays, equal to the rows of each job in this thread."""
     jobs = _jobs()
     one = compute_jobs(jobs, 1)
     four = compute_jobs(jobs, 4)
     assert [r.key for r in four] == [j.key for j in jobs]
     for job, a, b in zip(jobs, one, four, strict=True):
         assert _equal(a, b)
-        assert _equal(a, compute_geometry(job.surfaces, job.settings))
+        assert _equal(a, rows_geometry(job.surfaces, job.settings))
 
 
 def test_no_pool_for_one_worker_or_numpy(kernel: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,7 +65,7 @@ def test_no_pool_for_one_worker_or_numpy(kernel: str, monkeypatch: pytest.Monkey
         raise AssertionError("pool started")
 
     jobs = [make_job(ray_scenes.back_to_back(), SET)]
-    expected = compute_geometry(jobs[0].surfaces, SET)
+    expected = rows_geometry(jobs[0].surfaces, SET)
     monkeypatch.setattr(jobs_mod, "ThreadPoolExecutor", no_pool)
     assert _equal(compute_jobs(jobs, 1)[0], expected)
     if kernel == "numpy":
@@ -111,4 +112,4 @@ def test_make_job_key() -> None:
     """make_job carries the cache key of its geometry."""
     surfaces: tuple[Surface, ...] = ray_scenes.tiles()
     job = make_job(surfaces, SET)
-    assert job.key == compute_geometry(surfaces, SET).key
+    assert job.key == geometry_key(surfaces, SET)

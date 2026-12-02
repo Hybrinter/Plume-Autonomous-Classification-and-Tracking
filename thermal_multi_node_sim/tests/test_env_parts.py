@@ -88,7 +88,7 @@ def test_one_unit_part_serves_every_flux_set() -> None:
     """scale_fluxes of one face_units gives each flux set's face_fluxes bit for bit."""
     rng = np.random.default_rng(3)
     normals = rng.normal(size=(5, 3))
-    units = env.face_units(env.face_view(normals, H), 35.0, 130)
+    units = env.face_units(env.face_view(normals, H, None), 35.0, 130, None)
     for params in (HOT, COLD):
         for sza in (True, False):
             ref = _reference(normals, OrbitCase(35.0, H, params), 130, sza, None, None)

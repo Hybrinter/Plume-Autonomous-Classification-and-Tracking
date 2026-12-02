@@ -66,7 +66,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..accel import KERNEL_NUMPY
 from ..check_cmd import TOOL_ROOT, file_sha256
 from ..inputs.case_schema import CaseKind
 from ..inputs.load_config import CONFIG_FILES
@@ -116,10 +115,10 @@ class RunSources:
     seconds: Seconds
     traced: int
     from_cache: int
-    charts_drawn: bool = True
-    solve_kernel: str = KERNEL_NUMPY
-    solve_processes: int = 1
-    trace_kernel: str = KERNEL_NUMPY
+    charts_drawn: bool
+    solve_kernel: str
+    solve_processes: int
+    trace_kernel: str
 
 
 def tool_sha256() -> str:

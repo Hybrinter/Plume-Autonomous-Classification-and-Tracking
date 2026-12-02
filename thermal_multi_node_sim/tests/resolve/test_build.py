@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from tcs.cases import envload
-from tcs.geometry.cache import GeometryResult, GeometrySettings, compute_geometry
+from tcs.geometry.cache import GeometryResult, GeometrySettings
 from tcs.geometry.place import PlacedGeometry, place
 from tcs.inputs.env_schema import Environment
 from tcs.inputs.graph_schema import Graph
@@ -30,6 +30,7 @@ from tcs.resolve.refloads import flux_params, g8_findings
 from tcs.resolve.resolved import resolved_json
 from tcs.settings import Configs
 from tcs.types import Severity
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 TOL = 0.01
@@ -77,9 +78,9 @@ def _build(
 ) -> BuildResult:
     """build_resolved with fixed hashes and the installed configuration."""
     cfg = _configs()
-    return build_resolved(
-        graph, env, study, placed, geo, ("g" * 64, "e" * 64), cfg.geometry, cfg.loads
-    )
+    hashes = ("g" * 64, "e" * 64)
+    store = envload.ViewStore()
+    return build_resolved(graph, env, study, placed, geo, hashes, cfg.geometry, cfg.loads, store)
 
 
 @functools.cache
@@ -90,7 +91,7 @@ def _traced(
     graph, on, tr, _ = _inputs()
     env = on if env_name == "on_facility" else tr
     placed = place(graph, env, pose)
-    return placed, compute_geometry(placed.kernel(), GeometrySettings(rays, 20261125, dirs))
+    return placed, geometry_of(placed.kernel(), GeometrySettings(rays, 20261125, dirs))
 
 
 @functools.cache

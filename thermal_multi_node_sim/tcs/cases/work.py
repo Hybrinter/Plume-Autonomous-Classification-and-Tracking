@@ -84,9 +84,13 @@ def init_worker(setups: tuple[EnvSetup, ...], views: ViewStore | None = None) ->
     """Pool initializer: one ``Assembler`` per environment.
 
     Inputs: setups (tuple[EnvSetup, ...]): every environment, by task ``env_index``;
-        views (ViewStore | None): the view store of the assemblers; None (a pool worker)
-        for a new one of this process.
+        views (ViewStore | None): the view store of the assemblers; None for a new one of
+        this process.
     Outputs: None.
+    Notes: ``views`` stays optional because production relies on the default: the pool
+        calls this initializer with ``initargs=(setups,)`` only (the store is never
+        pickled), so every pool worker builds its own store. ``Executor.__enter__``
+        passes the store of the command for the main process.
     """
     store = views if views is not None else ViewStore()
     _ASSEMBLERS.clear()
@@ -109,16 +113,13 @@ class Executor:
 
     Inputs (constructor): workers (int): 1 solves in this process; setups
         (tuple[EnvSetup, ...]): the environments the tasks refer to by index; views
-        (ViewStore | None): the view store of the assemblers of this process; None for
-        a private one.
+        (ViewStore): the view store of the assemblers of this process.
     """
 
-    def __init__(
-        self, workers: int, setups: tuple[EnvSetup, ...], views: ViewStore | None = None
-    ) -> None:
+    def __init__(self, workers: int, setups: tuple[EnvSetup, ...], views: ViewStore) -> None:
         """Remember the settings.
 
-        Inputs: workers (int); setups (tuple[EnvSetup, ...]); views (ViewStore | None).
+        Inputs: workers (int); setups (tuple[EnvSetup, ...]); views (ViewStore).
         Outputs: None.
         """
         self.workers = max(1, workers)

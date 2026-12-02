@@ -32,8 +32,8 @@ from tcs.geometry.shapes import (
 )
 from tcs.geometry.sky import SkyRegion, make_cap
 from tcs.geometry.transform import transform_surface
-from tcs.geometry.visibility import compute_visibility
 from tcs.types import Attitude, EnvParams, OrbitCase
+from tests.geometry.serial import visibility_of
 
 H = 410.0e3
 HOT = EnvParams("hot", 1414.0, 0.31, 274.0)
@@ -60,7 +60,7 @@ def _loads(
     dirs: int = 2000,
 ) -> tuple[np.ndarray, ...]:
     """Incident and clear histories of every surface as arrays."""
-    vmap = compute_visibility(surfaces, dirs)
+    vmap = visibility_of(surfaces, dirs)
     view = prepare_view(vmap, frames, regions, H)
     out = incident_loads(view, beta, HOT, STEPS, True, True)
     assert out.clear is not None
@@ -98,10 +98,10 @@ def test_lone_face_equals_face_fluxes(beta: float, k: int) -> None:
 def test_earth_view_nadir_and_side() -> None:
     """Earth view 0.891 nadir and 0.294 side at 410 km, seen equal to clear."""
     faces = (_plate(np.array([0.0, 0.0, 1.0]), "n"),)
-    seen, clear = earth_views(prepare_view(compute_visibility(faces, 500), IDENT, (), H))
+    seen, clear = earth_views(prepare_view(visibility_of(faces, 500), IDENT, (), H))
     assert seen[0] == pytest.approx(0.8912, abs=5e-4) and seen[0] == clear[0]
     faces = (_plate(np.array([0.0, 1.0, 0.0]), "s"),)
-    seen, clear = earth_views(prepare_view(compute_visibility(faces, 500), IDENT, (), H))
+    seen, clear = earth_views(prepare_view(visibility_of(faces, 500), IDENT, (), H))
     assert seen[0] == pytest.approx(0.2939, abs=5e-4) and seen[0] == clear[0]
 
 
@@ -218,7 +218,7 @@ def test_orbit_mean_and_closed_form_earth_view() -> None:
     """Orbit-mean Earth infrared of a lone face is OLR times the closed-form view factor."""
     n = np.array([0.0, -1.0, 0.0])
     got = _loads((_plate(n),), 0.0)
-    vmap = compute_visibility((_plate(n),), 200)
+    vmap = visibility_of((_plate(n),), 200)
     loads = incident_loads(prepare_view(vmap, IDENT, (), H), 0.0, HOT, STEPS, True, False)
     assert loads.clear is None
     mean = orbit_mean(loads.incident)
@@ -229,7 +229,7 @@ def test_orbit_mean_and_closed_form_earth_view() -> None:
 def test_view_store_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     """One view per (geometry key, frame key, environment, altitude); a store does not
     pickle."""
-    vmap = compute_visibility((_plate(np.array([0.0, 0.0, 1.0])),), 200)
+    vmap = visibility_of((_plate(np.array([0.0, 0.0, 1.0])),), 200)
     calls: list[int] = []
     real = envload.prepare_view
 

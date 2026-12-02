@@ -19,14 +19,17 @@ TracePlan, TraceRow
 
 Functions
 ---------
-trace
-    Casts ``rays_per_surface`` diffuse rays from area-uniform starts (starts inside holes
-    rejected) of every emitting surface and tallies the first hit: front side -> that
-    surface, nothing -> escaped, back side -> a back hit for the (source, struck) pair,
-    credited to nothing. Then calls ``close_view_factors``. It is ``prepare_trace``, then
-    ``trace_row`` for every surface in index order, then ``assemble_trace``.
+The trace of a placed geometry is ``prepare_trace``, then ``trace_row`` for every
+surface (in any order, on any thread), then ``assemble_trace`` with the rows in index
+order (``geometry.jobs.compute_jobs`` does this). It casts ``rays_per_surface`` diffuse
+rays from area-uniform starts (starts inside holes rejected) of every emitting surface
+and tallies the first hit: front side -> that surface, nothing -> escaped, back side ->
+a back hit for the (source, struck) pair, credited to nothing. Then
+``close_view_factors``. A flat surface cannot strike itself; a cylinder of side IN can.
+The result is deterministic for a seed and independent of ``chunk_rays``.
+
 prepare_trace
-    The validation of ``trace`` (its ValueErrors), areas, ``receive_only``, the scene,
+    The validation of the inputs (its ValueErrors), areas, ``receive_only``, the scene,
     the packed scene and the candidate lists.
 trace_row, trace_row_numpy, trace_row_compiled
     The tallies of one emitting surface. ``trace_row`` chooses the implementation with
@@ -296,8 +299,8 @@ def prepare_trace(surfaces: tuple[Surface, ...], settings: TraceSettings) -> Tra
     Inputs: surfaces (tuple[Surface, ...]), unique ids, positive areas; settings
     (TraceSettings).
     Outputs: TracePlan.
-    Notes: raises the ValueErrors of ``trace`` in the same order (duplicate ids, bad
-    settings, a non-positive area, no emitting surface, then ``build_scene``).
+    Notes: raises ValueError, checked in this order: duplicate ids, bad settings, a
+    non-positive area, no emitting surface, then those of ``build_scene``.
     """
     ids = tuple(s.id for s in surfaces)
     if len(set(ids)) != len(ids):
@@ -505,19 +508,3 @@ def assemble_trace(plan: TracePlan, rows: Sequence[TraceRow]) -> TraceResult:
         rays_per_surface=n,
         seed=plan.settings.seed,
     )
-
-
-def trace(surfaces: tuple[Surface, ...], settings: TraceSettings) -> TraceResult:
-    """Compute the view factors of a placed geometry by Monte Carlo ray casting.
-
-    Inputs: surfaces (tuple[Surface, ...]), unique ids, positive areas; settings
-    (TraceSettings).
-    Outputs: TraceResult.
-    Notes: raises ValueError for duplicate ids, a non-positive area, no emitting
-    surface, or bad settings. A flat surface cannot strike itself; a cylinder of side IN
-    can. Deterministic for a seed and independent of ``chunk_rays``. The rows run in
-    index order in this thread.
-    """
-    plan = prepare_trace(surfaces, settings)
-    rows = [trace_row(plan, i) for i in range(len(surfaces))]
-    return assemble_trace(plan, rows)

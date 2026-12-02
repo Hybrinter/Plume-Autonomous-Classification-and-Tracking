@@ -501,7 +501,12 @@ Deviations:
    processors. All 24 threads trace 15 percent faster on the desktop (2.0 s against
    2.3 s), but the solve pool is slower with more processes, and the memory grows. The
    owner accepted this default on 2026-12-02.
-6. Cache files of trace version 2 are not deleted by the tool.
+6. The tool deletes the cache files of an older trace version (`check`, `run`,
+   `heatflow` and `diff` with the cache in use).
+
+On the owner's decision of 2026-12-02 the old entry points (`compute_geometry`,
+`load_or_compute`, `solve_cases`, `trace`, `compute_visibility`) and the own message
+of a `tcs-state/1` file were removed.
 
 Measured against the acceptance values (the desktop of "Sources", Python 3.14, numpy
 2.4, Numba 0.68, the baseline with the settings of `configs/`, medians of three runs):

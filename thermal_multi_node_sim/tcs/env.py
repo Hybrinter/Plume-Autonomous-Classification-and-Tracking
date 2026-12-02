@@ -338,7 +338,7 @@ def face_fluxes(
 
 
 def face_view(
-    normals_lvlh: FloatArray, altitude_m: float, earth_weight: FloatArray | None = None
+    normals_lvlh: FloatArray, altitude_m: float, earth_weight: FloatArray | None
 ) -> FaceView:
     """Return the part of ``face_fluxes`` that depends on the faces only (not beta or flux).
 
@@ -447,7 +447,7 @@ def _cap_product(view: FaceView, sun: FloatArray) -> FloatArray:
 
 
 def face_units(
-    view: FaceView, beta_deg: float, n_steps: int, sun_weight: FloatArray | None = None
+    view: FaceView, beta_deg: float, n_steps: int, sun_weight: FloatArray | None
 ) -> FluxUnits:
     """Return the part of ``face_fluxes`` that depends on beta and the steps, not the flux set.
 

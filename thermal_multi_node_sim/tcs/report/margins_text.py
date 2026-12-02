@@ -116,7 +116,8 @@ def margin_block(rows: Sequence[MarginRow], max_lines: int = MAX_LINES) -> list[
     """The lines ``run`` prints (module notes).
 
     Inputs: rows (Sequence[MarginRow]): the rows of ``margins.csv``; max_lines (int): at
-        least 3. Outputs: list[str]: at most ``max_lines`` lines, without line ends.
+        least 3; ``run`` relies on the default ``MAX_LINES``.
+    Outputs: list[str]: at most ``max_lines`` lines, without line ends.
     """
     groups = group_margins(rows)
     if not groups:

@@ -39,6 +39,9 @@ Non-obvious behaviour:
       solve (``SolveRun.assemblers``).
     - ``accel.warn_fallback`` is called before the trace (in ``trace_and_resolve``) and
       before the solve; it writes its one stderr line at most once per process.
+    - Right after the trace, the line about cache files of an older trace version that
+      the trace deleted (``check_cmd.removed_line``) is printed; nothing when none was
+      deleted or with ``--no-cache``.
 
 Classes: HeatflowRequest. Functions: request_of, request_case, execute_heatflow,
 cmd_heatflow.
@@ -60,6 +63,7 @@ from ..check_cmd import (
     CheckInputs,
     file_sha256,
     load_check_inputs,
+    removed_line,
     show_path,
     trace_and_resolve,
     wanted_pairs,
@@ -213,6 +217,9 @@ def execute_heatflow(req: HeatflowRequest) -> int:
     views = ViewStore()
     cache = (req.cache_dir, req.use_cache)
     geo = trace_and_resolve(ci, req.graph, graph_dir, cache, views, req.workers)
+    removed = removed_line(geo)
+    if removed is not None:
+        print(f"  {removed}")
     if has_error(geo.findings):
         return _stop(title, geo.findings, "fix the geometry ERROR findings first")
     accel.warn_fallback()

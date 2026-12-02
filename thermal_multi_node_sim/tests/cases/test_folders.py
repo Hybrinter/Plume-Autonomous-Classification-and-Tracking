@@ -97,7 +97,7 @@ def test_leftovers_are_removed(tmp_path: Path) -> None:
     target = tmp_path / "c"
     target.mkdir()
     dead = _dead_pid()
-    (tmp_path / f"c.tmp-{dead}").mkdir()
+    (tmp_path / f"c.tmp-{dead}-89abcdef").mkdir()
     (tmp_path / f"c.old-{dead}-0a1b2c3d").write_text("x", encoding="utf-8")
     (tmp_path / "other.tmp-3").mkdir()
     lines = clean_leftovers(target)
@@ -135,11 +135,13 @@ def test_leftovers_of_live_and_unknown_owners_are_kept(tmp_path: Path, sleeper: 
 
 
 def test_leftover_pid_forms(tmp_path: Path) -> None:
-    """New and old name forms give the pid; other names give none."""
+    """``<pid>-<random>`` of both kinds gives the pid; other names, a bare ``<pid>``
+    among them, give none."""
     target = tmp_path / "c"
     assert leftover_pid(target, tmp_path / "c.tmp-123-abcdef01") == 123
-    assert leftover_pid(target, tmp_path / "c.old-45") == 45
-    for name in ("c.tmp-", "c.tmp-0", "c.tmp-x", "c.old-12-XYZ", "c.tmp-1-2-3", "d.tmp-5"):
+    assert leftover_pid(target, tmp_path / "c.old-45-0a") == 45
+    bad = ("c.tmp-", "c.tmp-0", "c.tmp-x", "c.old-12-XYZ", "c.tmp-1-2-3", "d.tmp-5", "c.old-45")
+    for name in bad:
         assert leftover_pid(target, tmp_path / name) is None
 
 

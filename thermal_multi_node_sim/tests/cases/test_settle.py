@@ -6,6 +6,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup, Problem
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import Point
 from tcs.cases.repeating import RepeatingOrbit, repeating_orbit
 from tcs.cases.series import make_series
@@ -26,7 +27,7 @@ REL = 1e-9
 
 def _chain(setup: EnvSetup, points: dict[str, Point]) -> Problem:
     """The chain bench with the win schedule at beta 0."""
-    return Assembler(setup).problem(points["orb_0"], True)
+    return Assembler(setup, ViewStore()).problem(points["orb_0"], True)
 
 
 def _uniform(prob: Problem, temp_k: float) -> np.ndarray:
@@ -133,7 +134,7 @@ def test_environment_diffusion_node_is_tested(
 ) -> None:
     """The tray (environment diffusion node) is tested: a wrong tray reference never settles."""
     point = make_point(tray_setup, 0.0, "win")
-    asm = Assembler(tray_setup)
+    asm = Assembler(tray_setup, ViewStore())
     prob = asm.problem(point, True)
     tray = asm.index["tray"]
     assert not prob.network.nodes[tray].boundary

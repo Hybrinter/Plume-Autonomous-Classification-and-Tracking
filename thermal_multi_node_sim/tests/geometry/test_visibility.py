@@ -20,7 +20,6 @@ from tcs.geometry.visibility import (
     VisibilityMap,
     VisibilityRow,
     assemble_visibility,
-    compute_visibility,
     fibonacci_directions,
     map_escaped_fraction,
     point_blocks,
@@ -33,6 +32,7 @@ from tcs.geometry.visibility import (
 )
 from tcs.radiation import parallel_rect_view_factor
 from tests.geometry import ray_scenes
+from tests.geometry.serial import visibility_of
 
 D = 2000
 Z = np.array([0.0, 0.0, 1.0])
@@ -55,7 +55,7 @@ def test_fibonacci_directions_are_unit_and_balanced() -> None:
 
 def test_isolated_plate_sees_its_whole_hemisphere(kernel: str) -> None:
     """Visibility 1 above the horizon, 0 below; escaped fraction 1."""
-    vm = compute_visibility((_plate(0.0, True, "a"),), D)
+    vm = visibility_of((_plate(0.0, True, "a"),), D)
     up = vm.directions @ Z > 0.0
     assert np.all(vm.vis[0, up] == 1.0) and np.all(vm.vis[0, ~up] == 0.0)
     assert abs(map_escaped_fraction(vm)[0] - 1.0) < 1e-12
@@ -65,7 +65,7 @@ def test_isolated_plate_sees_its_whole_hemisphere(kernel: str) -> None:
 
 def test_blocker_hides_its_directions(kernel: str) -> None:
     """Behind a parallel plate the map escape is 1 minus the closed-form view factor."""
-    vm = compute_visibility((_plate(0.0, True, "a"), _plate(1.0, False, "b", True)), D)
+    vm = visibility_of((_plate(0.0, True, "a"), _plate(1.0, False, "b", True)), D)
     look = DirectionLookup(vm.directions)
     zenith = int(look.nearest(Z[None, :])[0])
     assert vm.vis[0, zenith] == 0.0
@@ -78,7 +78,7 @@ def test_blocker_hides_its_directions(kernel: str) -> None:
 def test_cylinder_facets(kernel: str) -> None:
     """Cylinder facets have radial normals and equal shares; a lone barrel sees all."""
     cyl = make_cylinder(np.zeros(3), np.array([1.0, 0, 0]), 0.1, 0.4, CylinderSide.OUT)
-    vm = compute_visibility((Surface("c", cyl),), D)
+    vm = visibility_of((Surface("c", cyl),), D)
     normals, shares, vis = surface_facets(vm, 0)
     assert normals.shape == (12, 3) and np.allclose(shares, 1.0 / 12.0)
     assert np.allclose(normals[:, 0], 0.0) and np.allclose(np.linalg.norm(normals, axis=1), 1)
@@ -93,7 +93,7 @@ def test_bore_escape_against_closed_form(kernel: str) -> None:
     """
     rad, length = 0.2, 0.5
     bore = make_cylinder(np.zeros(3), Z, rad, length, CylinderSide.IN)
-    vm = compute_visibility((Surface("b", bore),), 4000)
+    vm = visibility_of((Surface("b", bore),), 4000)
     a = rad / length
     s = 2.0 + 1.0 / (a * a)
     f_dd = 0.5 * (s - math.sqrt(s * s - 4.0))
@@ -111,7 +111,7 @@ def test_lookup_returns_nearest() -> None:
 
 def test_disc_map_has_one_facet(kernel: str) -> None:
     """A disc has one facet with 36 points."""
-    vm = compute_visibility((Surface("d", make_disc(np.zeros(3), -Z, 0.1)),), 200)
+    vm = visibility_of((Surface("d", make_disc(np.zeros(3), -Z, 0.1)),), 200)
     assert vm.facet_normals.shape == (1, 3) and vm.points_used[0] == 36
     assert np.allclose(vm.facet_normals[0], -Z)
 
@@ -154,7 +154,7 @@ def test_shadow_edge_converges_with_points(kernel: str) -> None:
     square = [np.array(p, dtype=float) for p in ((0, 0), (1, 0), (1, 1), (0, 1))]
     exact = _area(_clip(square, w[:2], float(w[:2] @ (b[:2] - shift))))
     err = {
-        n: abs(float(compute_visibility((plate, blocker), 50, n).vis[0, j]) - exact)
+        n: abs(float(visibility_of((plate, blocker), 50, n).vis[0, j]) - exact)
         for n in (36, 144, 576)
     }
     assert 0.3 < exact < 0.7
@@ -165,8 +165,8 @@ def test_shadow_edge_converges_with_points(kernel: str) -> None:
 def test_map_does_not_depend_on_chunking(kernel: str) -> None:
     """144 points: one ray per cast and 8192 rays per cast give the same map."""
     faces = (_plate(0.0, True, "a"), _plate(0.7, False, "b"))
-    vm1 = compute_visibility(faces, 100, 144, chunk_rays=1)
-    vm2 = compute_visibility(faces, 100, 144, chunk_rays=8192)
+    vm1 = visibility_of(faces, 100, 144, chunk_rays=1)
+    vm2 = visibility_of(faces, 100, 144, chunk_rays=8192)
     assert np.array_equal(vm1.vis, vm2.vis)
     assert vm1.points_used.tolist() == [144, 144]
 
@@ -246,10 +246,10 @@ def test_numpy_rows_equal_the_old_loop() -> None:
             assert _same_map(assemble_visibility(plan, rows), old), name
 
 
-def test_compute_visibility_equals_the_old_loop(kernel: str) -> None:
-    """compute_visibility under either kernel set gives the old map on these scenes."""
+def test_map_equals_the_old_loop(kernel: str) -> None:
+    """The plan, rows and assembly under either kernel set give the old map here."""
     for name, surfs in ray_scenes.all_scenes()[:5]:
-        assert _same_map(compute_visibility(surfs, 150), _old_compute_visibility(surfs, 150)), name
+        assert _same_map(visibility_of(surfs, 150), _old_compute_visibility(surfs, 150)), name
 
 
 @pytest.mark.skipif(not accel.numba_available(), reason="Numba is not available")
@@ -313,7 +313,7 @@ def test_rows_from_two_threads_equal_rows_in_order(kernel: str) -> None:
 
 
 def test_prepare_raises_the_errors_of_the_map() -> None:
-    """prepare_visibility raises the ValueErrors of compute_visibility."""
+    """prepare_visibility raises the ValueErrors of the map inputs."""
     faces = (_plate(0.0, True, "a"),)
     with pytest.raises(ValueError, match="chunk_rays"):
         prepare_visibility(faces, 10, 36, 0)

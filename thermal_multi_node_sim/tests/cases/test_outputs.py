@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.outputs import (
     InputFiles,
     copy_inputs,
@@ -34,7 +35,7 @@ def _solve(setup: EnvSetup, configs: Configs, *entries: dict[str, Any]) -> dict[
     loaded = cases_from_text(json.dumps({"schema": "tcs-cases/1", "name": "t", "cases": items}),
                              "t.json")  # fmt: skip
     assert loaded.value is not None, loaded.findings
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     out: dict[str, CaseSolution] = {}
     for case in resolve_cases(loaded.value):
         out[case.id] = solve_case(asm, case, configs, out, None)

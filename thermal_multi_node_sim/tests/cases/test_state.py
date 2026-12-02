@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.solve_case import OrbitSolution, TransientSolution, solve_case
 from tcs.cases.state import (
     STATE_KEYS,
@@ -69,10 +70,10 @@ def test_round_trip(tmp_path: Path) -> None:
 
 
 def test_old_and_bad_files_are_rejected(tmp_path: Path) -> None:
-    """tcs-state/1 has its own message; bad JSON, other schemas and bad values fail."""
+    """tcs-state/1, bad JSON, other schemas and bad values fail."""
     old = tmp_path / "old.json"
     old.write_text(json.dumps({"schema": "tcs-state/1", "temps_c": {"c": {"a": 1.0}}}), "utf-8")
-    with pytest.raises(ValueError, match="old format with a coating level"):
+    with pytest.raises(ValueError, match="schema is 'tcs-state/1', not 'tcs-state/2'"):
         read_state(old)
     bad = tmp_path / "bad.json"
     bad.write_text("{", "utf-8")
@@ -101,7 +102,8 @@ def test_rule_i1(tmp_path: Path) -> None:
     assert found[0].obj == "t.json:cases[t].start.state_file" and temps == {}
     (folder / "s.json").write_text(json.dumps({"schema": "tcs-state/1"}), "utf-8")
     found, _ = check_state_starts(case_file, cases, GRAPH, nodes)
-    assert found[0].severity is Severity.ERROR and "tcs-state/1" in found[0].message
+    assert found[0].severity is Severity.ERROR
+    assert "schema is 'tcs-state/1', not 'tcs-state/2'" in found[0].message
     same = StateFile(*GRAPH, "other_env", "x", "bol", {"a": 5.0, "tray": 7.0})
     write_state(folder / "s.json", same)
     found, temps = check_state_starts(case_file, cases, GRAPH, nodes)
@@ -116,7 +118,7 @@ def test_rule_i1(tmp_path: Path) -> None:
 def test_state_of(chain_setup: EnvSetup, configs: Configs) -> None:
     """The state of an orbit is its last row over the diffusion nodes; none for a bound."""
     _, cases = _case_file(Path("."), ORBIT)
-    orbit = solve_case(Assembler(chain_setup), cases[0], configs, {}, None)
+    orbit = solve_case(Assembler(chain_setup, ViewStore()), cases[0], configs, {}, None)
     assert isinstance(orbit, OrbitSolution)
     state = state_of(orbit, *GRAPH)
     assert state is not None
@@ -139,7 +141,7 @@ def test_chain_through_a_state_file_equals_end_of(
         _from_file("s.json", {"duration_h": 2.5}),
     )  # fmt: skip
     by_id = {c.id: c for c in cases}
-    asm = Assembler(chain_setup)
+    asm = Assembler(chain_setup, ViewStore())
     orbit = solve_case(asm, by_id["o"], configs, {}, None)
     state = state_of(orbit, *GRAPH)
     assert state is not None

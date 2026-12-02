@@ -25,9 +25,9 @@ Windows and needs no symlink.
 
 Leftovers (``clean_leftovers``): ``<name>.tmp-*`` and ``<name>.old-*`` beside the target
 are removed only when the process that made them is not alive. The pid is read from the
-name (``<pid>-<random>``, or the older ``<pid>``). A leftover of a live process (another
-run that is writing, or this process) is kept. A leftover whose owner cannot be tested
-(a name without a pid, access denied, any other error) is kept and reported. A pid that
+name (``<pid>-<random>``). A leftover of a live process (another run that is writing,
+or this process) is kept. A leftover whose owner cannot be tested (a name without a
+pid in that form, access denied, any other error) is kept and reported. A pid that
 the system has given to a new process makes a dead run's leftover look alive; it is
 kept until a later run.
 
@@ -58,7 +58,7 @@ SWAP_WAIT_S: float = 3.0
 SWAP_PAUSE_S: float = 0.02
 RANDOM_BYTES = 4
 _LEFTOVER_KINDS: tuple[str, ...] = ("tmp", "old")
-_PID_PART = re.compile(r"([0-9]+)(?:-[0-9a-f]+)?")
+_PID_PART = re.compile(r"([0-9]+)-[0-9a-f]+")
 _STILL_ACTIVE = 259
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _ERROR_INVALID_PARAMETER = 87
@@ -118,7 +118,7 @@ def leftover_pid(target: Path, leftover: Path) -> int | None:
 
     Inputs: target (Path); leftover (Path): ``<target>.tmp-...`` or ``<target>.old-...``.
     Outputs: int | None: the pid (at least 1), or None when the name holds none.
-    Notes: accepts ``<pid>-<random hex>`` and the older ``<pid>``.
+    Notes: accepts ``<pid>-<random hex>`` only; any other name has no pid.
     """
     for kind in _LEFTOVER_KINDS:
         prefix = f"{target.name}.{kind}-"
@@ -298,7 +298,8 @@ def swap_in(new: Path, target: Path, wait_s: float = SWAP_WAIT_S) -> list[str]:
     """Replace the target folder by the new one, retrying for a short time (module notes).
 
     Inputs: new (Path): the complete temporary folder; target (Path); wait_s (float), s:
-        how long failed attempts are made again.
+        how long failed attempts are made again; ``run`` relies on the default
+        ``SWAP_WAIT_S``, the tests pass shorter times.
     Outputs: list[str]: lines about old folders that could not be deleted.
     Notes: raises SwapError when every attempt failed; then the new folder stays where
         it is and the target holds a complete run folder (the old one put back, or the

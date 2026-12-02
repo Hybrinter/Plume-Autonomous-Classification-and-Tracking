@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from tcs.cases.accumulate import Accumulator
 from tcs.cases.assemble import Assembler, EnvSetup, Problem
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import Point
 from tcs.cases.series import make_series
 from tcs.settings import Configs
@@ -44,9 +45,9 @@ def test_totals_equal_series_of_full_history(
 ) -> None:
     """Imbalance, mean, rates and mount flow of the sums equal make_series of the history."""
     if bench == "chain":
-        prob = Assembler(chain_setup).problem(chain_points["orb_0"], True)
+        prob = Assembler(chain_setup, ViewStore()).problem(chain_points["orb_0"], True)
     else:
-        prob = Assembler(corner_setup).problem(corner_points["st_60"], True)
+        prob = Assembler(corner_setup, ViewStore()).problem(corner_points["st_60"], True)
     period = prob.plan.period_s
     segments = _segments(prob, 260.0, configs, 0.4 * period)
     acc = Accumulator(prob)
@@ -73,7 +74,7 @@ def test_orbit_boundary_step_counts_once(
     chain_setup: EnvSetup, chain_points: dict[str, Point]
 ) -> None:
     """Two hand-made segments: the jump across the boundary is one step, counted once."""
-    prob = Assembler(chain_setup).problem(chain_points["orb_0"], True)
+    prob = Assembler(chain_setup, ViewStore()).problem(chain_points["orb_0"], True)
     sw = np.zeros((2, 0), dtype=bool)
     flat = np.array([[300.0, 300.0, 293.15, 3.0], [300.0, 300.0, 293.15, 3.0]])
     jump = np.array([[300.0, 300.0, 293.15, 3.0], [360.0, 300.0, 293.15, 3.0]])

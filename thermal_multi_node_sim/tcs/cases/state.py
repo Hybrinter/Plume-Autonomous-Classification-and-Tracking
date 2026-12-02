@@ -10,8 +10,7 @@ indentation and a final line end; no time stamp, so the same state gives the sam
 
 Non-obvious behaviour:
     - ``read_state`` raises ValueError for a file that is not JSON, not an object, of
-      another schema or with a malformed field. A ``tcs-state/1`` file gets its own
-      message: that format has a coating level and must be written again by a new run.
+      another schema or with a malformed field.
     - Rule I1 (``check_state_starts``), checked before anything is solved, per
       ``state_file`` start: file missing, not valid JSON or not ``tcs-state/2``: ERROR.
       Written for another graph (name or SHA-256): WARN, and then the nodes it holds that
@@ -40,7 +39,6 @@ from .checks import case_path
 from .solve_case import CaseSolution, OrbitSolution, TransientSolution, end_state_k
 
 STATE_SCHEMA = "tcs-state/2"
-OLD_SCHEMA = "tcs-state/1"
 DECIMALS = 6
 STATE_KEYS: tuple[str, ...] = (
     "schema", "graph", "graph_sha256", "environment", "case", "life", "temps_c",
@@ -109,8 +107,7 @@ def read_state(path: Path) -> StateFile:
 
     Inputs: path (Path). Outputs: StateFile.
     Notes: raises OSError when the file cannot be read and ValueError when it is not
-        valid JSON, not ``tcs-state/2`` (a ``tcs-state/1`` file has its own message) or
-        has a malformed field.
+        valid JSON, not ``tcs-state/2`` or has a malformed field.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -119,11 +116,6 @@ def read_state(path: Path) -> StateFile:
     if not isinstance(data, dict):
         raise ValueError("the file is not a JSON object")
     schema = data.get("schema")
-    if schema == OLD_SCHEMA:
-        raise ValueError(
-            f"the file is '{OLD_SCHEMA}', the old format with a coating level; write it "
-            f"again with a new run (format '{STATE_SCHEMA}')"
-        )
     if schema != STATE_SCHEMA:
         raise ValueError(f"the schema is {schema!r}, not '{STATE_SCHEMA}'")
     raw = data.get("temps_c")

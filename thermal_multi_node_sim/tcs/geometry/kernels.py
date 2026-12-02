@@ -1287,7 +1287,7 @@ def cast_rays(
     dirs: FloatArray,
     cand: IntArray,
     emitter: int,
-    prior: IntArray | None = None,
+    prior: IntArray | None,
 ) -> tuple[IntArray, BoolArray, FloatArray]:
     """First hit of given rays through the production ``trace_rays`` (test entry).
 
@@ -1349,13 +1349,13 @@ def cast_any(
     dirs: FloatArray,
     cand: IntArray,
     emitter: int,
-    corners: FloatArray = NO_CORNERS,
+    corners: FloatArray,
 ) -> BoolArray:
     """Escapes of every (point, direction) through the production ``visibility_facet``.
 
     Inputs: packed (PackedScene); points (FloatArray, (P, 3)); dirs (FloatArray,
     (D, 3)); cand (IntArray, (C,)); emitter (int); corners (FloatArray, (4, 3) or
-    (0, 3)), for the pruning (default: none).
+    (0, 3)), for the pruning (``NO_CORNERS``: none).
     Outputs: BoolArray, (P, D), True where the ray strikes nothing (every direction is
     tested: the horizon mask is all True).
     """

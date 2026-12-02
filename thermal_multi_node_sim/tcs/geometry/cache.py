@@ -8,7 +8,7 @@ side, holes in order with the same rounding, the ``receive_only`` flag. Then ray
 surface, seed, direction count, visibility points per surface (the setting; 36 gives the
 same text, and so the same key, as before it was a setting), sectors per cylinder and
 ``TRACE_VERSION`` (3 since the compiled row kernels: a new version changes every key, so
-files of an older version are never read; they stay in the folder until removed by hand).
+files of an older version are never read).
 The kernel set (compiled or numpy) is not in the key: the tests hold the two equal.
 ``chunk_rays`` is not in the key (the result does not depend on it),
 nor is anything that is not geometry (masses, finishes, sky regions).
@@ -24,15 +24,25 @@ else the error is raised (the temporary file removed). A file that cannot be rea
 holds another key or other ids, or has inconsistent array shapes is treated as missing
 and recomputed (and overwritten).
 
+Each file also holds its trace version (entry ``version``). ``remove_old_versions``
+deletes the files of the cache folder whose version is not ``TRACE_VERSION``, or that
+have no version entry. It looks only at files directly in the folder named
+``geometry_<64 lowercase hex digits>.npz``: never a temporary file, a subfolder (such
+as ``numba/``) or any other file. A file that cannot be read as an npz archive, or
+cannot be deleted (``OSError``, for example while another process reads it on Windows),
+is left in place; it never raises. ``load_geometry`` does not read the entry: the key
+already holds the version.
+
 Functions
 ---------
-canonical_text, geometry_key, compute_geometry, save_geometry, load_geometry,
-load_or_compute
+canonical_text, geometry_key, cache_path, save_geometry, load_geometry,
+remove_old_versions
 """
 
 import contextlib
 import hashlib
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -43,11 +53,12 @@ import numpy as np
 from ..types import FloatArray
 from .sampling import N_SECTORS, POINTS_PER_SURFACE
 from .shapes import Shape, ShapeKind, Surface
-from .trace import TRACE_VERSION, TraceResult, TraceSettings, trace
-from .visibility import VisibilityMap, compute_visibility
+from .trace import TRACE_VERSION, TraceResult
+from .visibility import VisibilityMap
 
 REPLACE_WAIT_S: float = 2.0
 REPLACE_PAUSE_S: float = 0.05
+_FINAL_NAME = re.compile(r"geometry_[0-9a-f]{64}\.npz")
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,24 +142,6 @@ def geometry_key(surfaces: tuple[Surface, ...], settings: GeometrySettings) -> s
     return hashlib.sha256(canonical_text(surfaces, settings).encode("utf-8")).hexdigest()
 
 
-def compute_geometry(surfaces: tuple[Surface, ...], settings: GeometrySettings) -> GeometryResult:
-    """Trace a placed geometry and compute its visibility map (no cache).
-
-    Inputs: surfaces (tuple[Surface, ...]); settings (GeometrySettings).
-    Outputs: GeometryResult.
-    """
-    tr = trace(
-        surfaces, TraceSettings(settings.rays_per_surface, settings.seed, settings.chunk_rays)
-    )
-    vm = compute_visibility(
-        surfaces,
-        settings.visibility_directions,
-        settings.visibility_points,
-        settings.chunk_rays,
-    )
-    return GeometryResult(key=geometry_key(surfaces, settings), trace=tr, visibility=vm)
-
-
 def cache_path(cache_dir: Path, key: str) -> Path:
     """Return the cache file of a key.
 
@@ -163,8 +156,10 @@ def save_geometry(result: GeometryResult, cache_dir: Path) -> Path:
 
     Inputs: result (GeometryResult); cache_dir (Path), created if missing.
     Outputs: Path of the written file.
-    Notes: raises the ``PermissionError`` of ``os.replace`` when it lasts beyond
-        ``REPLACE_WAIT_S`` and no loadable final file exists; other OSErrors at once.
+    Notes: stores ``TRACE_VERSION`` as the entry ``version`` (read by
+        ``remove_old_versions``). Raises the ``PermissionError`` of ``os.replace`` when it
+        lasts beyond ``REPLACE_WAIT_S`` and no loadable final file exists; other OSErrors
+        at once.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     final = cache_path(cache_dir, result.key)
@@ -173,6 +168,7 @@ def save_geometry(result: GeometryResult, cache_dir: Path) -> Path:
     np.savez(
         tmp,
         key=np.array(result.key),
+        version=np.array(TRACE_VERSION, dtype=np.int64),
         ids=np.array(tr.ids, dtype=np.str_),
         areas_m2=tr.areas_m2,
         receive_only=tr.receive_only,
@@ -284,18 +280,51 @@ def load_geometry(key: str, ids: tuple[str, ...], cache_dir: Path) -> GeometryRe
     return GeometryResult(key=key, trace=tr, visibility=vm)
 
 
-def load_or_compute(
-    surfaces: tuple[Surface, ...], settings: GeometrySettings, cache_dir: Path
-) -> tuple[GeometryResult, bool]:
-    """Return the cached result of a geometry, computing and saving it when needed.
+def _stored_version(path: Path) -> int | None:
+    """The trace version a cache file holds.
 
-    Inputs: surfaces (tuple[Surface, ...]); settings (GeometrySettings); cache_dir (Path).
-    Outputs: (GeometryResult, from_cache (bool)).
+    Inputs: path (Path): a cache file.
+    Outputs: int | None: the ``version`` entry; None when the archive has no such entry
+        or it is not a single integer.
+    Notes: raises what ``numpy.load`` raises for a file that is not an npz archive (the
+        caller keeps such a file).
     """
-    key = geometry_key(surfaces, settings)
-    cached = load_geometry(key, tuple(s.id for s in surfaces), cache_dir)
-    if cached is not None:
-        return cached, True
-    result = compute_geometry(surfaces, settings)
-    save_geometry(result, cache_dir)
-    return result, False
+    with np.load(path, allow_pickle=False) as z:
+        if "version" not in z.files:
+            return None
+        value = z["version"]
+        if value.shape != () or value.dtype.kind not in "iu":
+            return None
+        return int(value)
+
+
+def remove_old_versions(cache_dir: Path) -> list[Path]:
+    """Delete the cache files of an older trace version (module notes).
+
+    Inputs: cache_dir (Path): the cache folder; a missing folder deletes nothing.
+    Outputs: list[Path]: the deleted files, sorted.
+    Notes: deletes a ``geometry_<key>.npz`` directly in the folder whose ``version``
+        entry is missing or is not ``TRACE_VERSION`` (read at call time). Temporary
+        files, subfolders and other names are never looked at; a file that is not an npz
+        archive or that cannot be deleted stays. Never raises.
+    """
+    try:
+        entries = sorted(cache_dir.iterdir())
+    except OSError:
+        return []
+    removed: list[Path] = []
+    for path in entries:
+        if _FINAL_NAME.fullmatch(path.name) is None or not path.is_file():
+            continue
+        try:
+            version = _stored_version(path)
+        except Exception:  # not an npz archive: left alone, never trusted or deleted
+            continue
+        if version == TRACE_VERSION:
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed.append(path)
+    return removed

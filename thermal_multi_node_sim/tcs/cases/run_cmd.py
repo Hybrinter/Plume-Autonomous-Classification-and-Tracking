@@ -35,6 +35,9 @@ Non-obvious behaviour:
     - A run that fails at any point leaves the old ``<cases>/`` folder untouched; the
       temporary folder is removed. Leftovers of a crashed run are removed at the start;
       those of a run that is still going are kept (``folders.clean_leftovers``).
+    - Right after the trace, the line about cache files of an older trace version that
+      the trace deleted (``check_cmd.removed_line``) is printed like the leftover lines;
+      nothing when none was deleted or with ``--no-cache``.
     - The temporary name is made once per run (it has a random part) and carried in
       ``_Checked.tmp``, so every writer of the run uses the same folder. Two runs of one
       graph and case file at once both end complete; the one that swaps last is in the
@@ -86,6 +89,7 @@ from ..check_cmd import (
     GeometryRun,
     file_sha256,
     load_check_inputs,
+    removed_line,
     show_path,
     trace_and_resolve,
     write_check_pages,
@@ -131,7 +135,7 @@ class RunRequest:
     use_cache: bool
     cache_dir: Path
     root: Path
-    charts: bool = True
+    charts: bool
 
 
 def request_of(args: argparse.Namespace) -> RunRequest:
@@ -340,6 +344,9 @@ def execute_run(req: RunRequest) -> int:
     views = ViewStore()
     cache = (req.cache_dir, req.use_cache)
     geo = trace_and_resolve(ci, req.graph, graph_dir, cache, views, req.workers)
+    removed = removed_line(geo)
+    if removed is not None:
+        print(f"  {removed}")
     write_check_pages(ci, geo, graph_dir, title)
     t_trace = time.perf_counter() - t_trace
     if has_error(geo.findings):

@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import numpy as np
 from tcs.cases.assemble import Assembler, EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import Point
 from tcs.cases.repeating import repeating_orbit
 from tcs.settings import Configs
@@ -13,7 +14,7 @@ def test_conduction_orbit_mean_equals_steady(
     chain_setup: EnvSetup, chain_points: dict[str, Point], configs: Configs
 ) -> None:
     """Conduction only: the time mean of the orbit is the steady state of the mean loads."""
-    prob = Assembler(chain_setup).problem(chain_points["orb_0"], True)
+    prob = Assembler(chain_setup, ViewStore()).problem(chain_points["orb_0"], True)
     rep = repeating_orbit(prob, configs)
     series = rep.series
     assert rep.converged and series.converged and series.cycle_error_k is not None
@@ -32,7 +33,7 @@ def test_energy_balance_of_a_radiating_orbit(
 ) -> None:
     """A radiating plate in a repeating orbit balances its energy (rule E1)."""
     point = make_point(plate_setup, 45.0, "off")
-    rep = repeating_orbit(Assembler(plate_setup).problem(point, True), configs)
+    rep = repeating_orbit(Assembler(plate_setup, ViewStore()).problem(point, True), configs)
     assert rep.converged
     assert rep.series.imbalance < 1e-3
     assert rep.series.t_mean_k[0] < rep.branches[0].temps_k[0]

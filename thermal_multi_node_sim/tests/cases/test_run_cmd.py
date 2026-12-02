@@ -10,6 +10,7 @@ import csv
 import dataclasses
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -289,13 +290,15 @@ def test_run_json_solve_kernel(
     kernel: str, base: Base, tmp_path: Path, charts: None,
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
-    """run.json names the solve kernel; only the numpy fallback writes its stderr line."""
+    """run.json names the solve and trace kernels; only the numpy fallback writes its
+    stderr line, once."""
     out = tmp_path / "runs"
     assert execute_run(_request(base.bench, base.cases, out)) == 0
     data = json.loads((out / "chain" / NAME / "run.json").read_text("utf-8"))
-    assert data["kernels"] == {"solve": kernel} and data["solve_processes"] == 1
+    assert data["kernels"] == {"solve": kernel, "trace": kernel}
+    assert data["solve_processes"] == 1
     printed = capsys.readouterr()
-    assert ("Numba is not available" in printed.err) is (kernel == "numpy")
+    assert printed.err.count("Numba is not available") == (1 if kernel == "numpy" else 0)
     assert "Numba" not in printed.out
     _same_files(out / "chain" / NAME, base.run_dir)
 
@@ -542,13 +545,17 @@ def test_heatflow_flag_writes_pages(
     assert not {"flows.csv", "heatflow.html"} & _files(run_dir / "cases" / "plain")
 
 
-def test_request_of_the_command_line() -> None:
-    """Defaults: tool folder paths, the CPU count, the cache on."""
+def test_request_of_the_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defaults: tool folder paths, TCS_WORKERS else half the processors, the cache on."""
+    monkeypatch.delenv("TCS_WORKERS", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 24)
     args = build_parser().parse_args(["run", "g.json", "c.json"])
     req = request_of(args)
     assert (req.graph, req.cases) == (Path("g.json"), Path("c.json"))
     assert req.study == TOOL_ROOT / "study.json" and req.out_root == TOOL_ROOT / "runs"
-    assert req.config_dir == DEFAULT_CONFIG_DIR and req.use_cache and req.workers >= 1
+    assert req.config_dir == DEFAULT_CONFIG_DIR and req.use_cache and req.workers == 12
+    monkeypatch.setenv("TCS_WORKERS", "5")
+    assert request_of(args).workers == 5
     args = build_parser().parse_args(
         ["run", "g.json", "c.json", "--workers", "0", "--no-cache", "--out", "o"]
     )

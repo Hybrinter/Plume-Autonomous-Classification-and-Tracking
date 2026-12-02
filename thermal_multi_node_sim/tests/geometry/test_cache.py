@@ -18,6 +18,7 @@ from tcs.geometry.cache import (
     save_geometry,
 )
 from tcs.geometry.shapes import CylinderSide, Surface, make_cylinder, make_disc, make_rect
+from tcs.geometry.trace import TRACE_VERSION
 
 SET = GeometrySettings(rays_per_surface=2000, seed=1, visibility_directions=200)
 
@@ -50,10 +51,10 @@ def test_key_changes_with_what_matters() -> None:
 
 
 def test_key_of_36_points_is_unchanged() -> None:
-    """36 points give the key pinned before the point count was a setting; 144 do not."""
-    assert SET.visibility_points == 36
+    """36 points give the pinned key of trace version 3; 144 do not."""
+    assert SET.visibility_points == 36 and TRACE_VERSION == 3
     k0 = geometry_key(_geom(), SET)
-    assert k0 == "0ef7ab73a076a54c4d08153753e6da6be327453dc89f193055067f21524b4e9b"
+    assert k0 == "57c4e35d730f495356f5d215f421e7e9943cd9a3dc89a9c6d1df70e19a6413c2"
     assert geometry_key(_geom(), replace(SET, visibility_points=144)) != k0
 
 

@@ -216,11 +216,12 @@ def test_not_converged_is_written_with_exit_1(
     assert (tmp_path / "runs" / "chain" / NAME / "cases" / "o" / "heatflow.html").is_file()
 
 
-def test_request_of_the_command_line() -> None:
-    """Defaults: the tool folder, the installed configs, one worker, the cache on."""
+def test_request_of_the_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defaults: the tool folder, the installed configs, TCS_WORKERS workers, the cache on."""
+    monkeypatch.setenv("TCS_WORKERS", "6")
     args = build_parser().parse_args(["heatflow", "g.json", "c.json", "--case", "x"])
     req = request_of(args)
-    assert (req.case, req.flux, req.workers, req.use_cache) == ("x", None, 1, True)
+    assert (req.case, req.flux, req.workers, req.use_cache) == ("x", None, 6, True)
     assert req.out_root == TOOL_ROOT / "runs" and req.root == TOOL_ROOT
     args = build_parser().parse_args(
         ["heatflow", "g", "c", "--case", "x", "--flux", "f", "--workers", "3", "--no-cache"]

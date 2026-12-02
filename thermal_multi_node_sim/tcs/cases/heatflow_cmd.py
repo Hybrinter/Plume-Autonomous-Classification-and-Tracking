@@ -12,7 +12,8 @@ Order (``execute_heatflow``):
        ``--flux`` of an ``orbit`` case equals the case's flux set.
     3. Read the state files of the ``state_file`` starts of the cases solved (rule I1).
     4. Trace only the (environment, pose) pairs of the case and of the cases it refers to
-       (``runner.needed_cases``) with ``check_cmd.trace_and_resolve``.
+       (``runner.needed_cases``) with ``check_cmd.trace_and_resolve`` on ``--workers``
+       threads.
     5. Solve them (``runner.solve_run`` with ``wanted`` the case; in this process unless
        ``--workers`` is above 1 and they are at least ``runner.POOL_MIN_CASES`` cases).
     6. Write ``flows*.csv`` and ``heatflow*.html`` of the case
@@ -30,11 +31,14 @@ Non-obvious behaviour:
     - Exit code 0, or 1 when the request is wrong, an input, state-file or geometry ERROR
       stops it, the solve fails (nothing is written) or a result rule gives an ERROR.
     - Paths of ``study.json``, ``environments/``, ``runs/`` and ``.cache/`` default to the
-      tool folder. ``--workers`` defaults to 1 (one case is solved).
+      tool folder. ``--workers`` (trace threads, and the solve pool size) defaults to
+      ``cli.default_workers`` (``TCS_WORKERS``, else half the logical processors); one
+      case still solves in this process (``runner.solve_processes``).
     - One ``envload.ViewStore`` for the command: the resolve fills it and the assemblers
       of this process take their views from it. The pages reuse the assemblers of the
       solve (``SolveRun.assemblers``).
-    - ``accel.warn_fallback`` is called once before the solve (stderr only).
+    - ``accel.warn_fallback`` is called before the trace (in ``trace_and_resolve``) and
+      before the solve; it writes its one stderr line at most once per process.
 
 Classes: HeatflowRequest. Functions: request_of, request_case, execute_heatflow,
 cmd_heatflow.
@@ -60,6 +64,7 @@ from ..check_cmd import (
     trace_and_resolve,
     wanted_pairs,
 )
+from ..cli import workers_of
 from ..inputs.case_schema import CaseDef, CaseKind
 from ..inputs.load_config import DEFAULT_CONFIG_DIR
 from ..inputs.study_schema import Study
@@ -114,7 +119,7 @@ def request_of(args: argparse.Namespace) -> HeatflowRequest:
         flux=args.flux,
         config_dir=Path(args.config_dir) if args.config_dir else DEFAULT_CONFIG_DIR,
         out_root=Path(args.out) if args.out else TOOL_ROOT / "runs",
-        workers=max(1, args.workers if args.workers is not None else 1),
+        workers=workers_of(args.workers),
         use_cache=not args.no_cache,
         cache_dir=CACHE_DIR,
         root=TOOL_ROOT,
@@ -206,7 +211,8 @@ def execute_heatflow(req: HeatflowRequest) -> int:
     ci = _narrowed(ci, chosen)
     graph_dir = req.out_root / title
     views = ViewStore()
-    geo = trace_and_resolve(ci, req.graph, graph_dir, (req.cache_dir, req.use_cache), views)
+    cache = (req.cache_dir, req.use_cache)
+    geo = trace_and_resolve(ci, req.graph, graph_dir, cache, views, req.workers)
     if has_error(geo.findings):
         return _stop(title, geo.findings, "fix the geometry ERROR findings first")
     accel.warn_fallback()

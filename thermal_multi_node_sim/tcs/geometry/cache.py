@@ -7,7 +7,10 @@ change the numbers. Per surface, in order: id, shape kind, every shape number ro
 side, holes in order with the same rounding, the ``receive_only`` flag. Then rays per
 surface, seed, direction count, visibility points per surface (the setting; 36 gives the
 same text, and so the same key, as before it was a setting), sectors per cylinder and
-``TRACE_VERSION``. ``chunk_rays`` is not in the key (the result does not depend on it),
+``TRACE_VERSION`` (3 since the compiled row kernels: a new version changes every key, so
+files of an older version are never read; they stay in the folder until removed by hand).
+The kernel set (compiled or numpy) is not in the key: the tests hold the two equal.
+``chunk_rays`` is not in the key (the result does not depend on it),
 nor is anything that is not geometry (masses, finishes, sky regions).
 
 Files are written to ``geometry_<key>.tmp-<pid>-<random>.npz`` (a name no other writer,

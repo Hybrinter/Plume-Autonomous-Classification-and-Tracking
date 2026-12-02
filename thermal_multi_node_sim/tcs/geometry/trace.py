@@ -40,6 +40,8 @@ trace_row, trace_row_numpy, trace_row_compiled
     candidates; a row holds 16 bytes per ray plus one block. It imports the kernel
     module at its first call, so importing this module never imports Numba. A
     receive-only row is all zero. Rows share no mutable state: they can run in threads.
+TRACE_VERSION
+    Part of every geometry cache key; 3 since the compiled row kernels.
 kept_start_uniforms
     The uniform pairs of the starts that ``sample_starts`` keeps, drawn in blocks.
 trace_candidates
@@ -84,7 +86,10 @@ from .shapes import ShapeKind, Surface, surface_area
 
 IntArray = npt.NDArray[np.int64]
 
-TRACE_VERSION: int = 2
+TRACE_VERSION: int = 3
+"""Version of the trace in the geometry cache key. 3: the rows of the compiled kernels
+(their counts can differ from those of version 2 by a few rays per geometry); a new
+version gives every geometry a new key, so files of an older version are never read."""
 _RECIP_TOL: float = 1e-12
 _MAX_ITER: int = 10000
 _BLOCK: int = 65536  # rays per kernel call of a compiled row

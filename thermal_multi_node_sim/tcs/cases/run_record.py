@@ -13,8 +13,9 @@ Layout (keys in this order)::
     workers       int
     solve_processes  int: 1 when the cases were solved in the main process, else the
                   size of the spawn pool
-    kernels       {solve}: "compiled" or "numpy", the time-step kernel of the main
-                  process (``accel.kernel_name``)
+    kernels       {solve, trace}: "compiled" or "numpy"; solve: the time-step kernel of
+                  the main process; trace: the row kernels of the trace of this command
+                  (both ``accel.kernel_name`` in the main process)
     started, finished   UTC, ISO 8601 to the second
     seconds       {total, trace, solve, report}
     geometry      {traced, from_cache}
@@ -46,8 +47,9 @@ Non-obvious behaviour:
     - File hashes are those of ``check_cmd.file_sha256``.
     - ``tcs-run/3`` added ``charts_drawn``, ``solve_processes`` and ``kernels`` to the
       layout of ``tcs-run/2``. ``kernels`` is an object so that other kernels can be
-      recorded beside ``solve``.
-    - ``kernels.solve`` is read in the main process; spawn pool workers choose their
+      recorded beside ``solve``; ``trace`` was added so, without a new schema tag.
+    - ``kernels.trace`` is read when the trace starts, also when every geometry came
+      from the cache. ``kernels.solve`` is read in the main process; spawn pool workers choose their
       kernel the same way (Numba importable and ``TCS_NO_NUMBA`` not set), but the test
       hook ``accel.set_disabled`` does not reach them.
 
@@ -101,7 +103,8 @@ class RunSources:
         (int); started, finished (str): ``stamp``; seconds (Seconds); traced, from_cache
         (int): geometries; charts_drawn (bool): the run draws the charts;
         solve_kernel (str): ``accel.kernel_name()`` of the solve; solve_processes (int):
-        1 for the main process, else the pool size.
+        1 for the main process, else the pool size; trace_kernel (str):
+        ``accel.kernel_name()`` of the trace.
     """
 
     graph_name: str
@@ -116,6 +119,7 @@ class RunSources:
     charts_drawn: bool = True
     solve_kernel: str = KERNEL_NUMPY
     solve_processes: int = 1
+    trace_kernel: str = KERNEL_NUMPY
 
 
 def tool_sha256() -> str:
@@ -241,7 +245,7 @@ def run_json(
         "tool_sha256": tool_sha256(),
         "workers": src.workers,
         "solve_processes": src.solve_processes,
-        "kernels": {"solve": src.solve_kernel},
+        "kernels": {"solve": src.solve_kernel, "trace": src.trace_kernel},
         "started": src.started,
         "finished": src.finished,
         "seconds": {

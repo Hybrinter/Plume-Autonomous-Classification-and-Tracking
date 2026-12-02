@@ -106,6 +106,9 @@ def test_run_json_layout(tmp_path: Path) -> None:
     ]  # fmt: skip
     assert data["schema"] == RUN_SCHEMA == "tcs-run/3"
     assert data["charts_drawn"] is True
+    assert data["kernels"] == {"solve": "numpy", "trace": "numpy"}
+    traced = run_json(dataclasses.replace(src, trace_kernel="compiled"), {}, found)
+    assert traced["kernels"] == {"solve": "numpy", "trace": "compiled"}
     no_charts = run_json(dataclasses.replace(src, charts_drawn=False), {}, found)
     assert no_charts["charts_drawn"] is False and list(no_charts) == list(data)
     assert data["graph"] == {"name": "g", "file": "g.json", "sha256": data["graph"]["sha256"]}  # type: ignore[index]

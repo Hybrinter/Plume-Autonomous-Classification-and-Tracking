@@ -13,7 +13,8 @@ Order of a run (``execute_run``):
        ``state.check_state_starts``). An ERROR stops the run likewise; the I1 findings
        then appear in ``validation.md``.
     3. Trace only the (environment, pose) pairs the cases use
-       (``check_cmd.trace_and_resolve``): ``validation.md``, ``view.html`` and
+       (``check_cmd.trace_and_resolve``, on ``--workers`` threads): ``validation.md``,
+       ``view.html`` and
        ``<environment>/resolved/`` go to ``<out>/<graph>/`` as ``check`` writes them. A
        geometry ERROR stops the run before the solve.
     4. Solve every case (``runner.solve_run``): in this process when the case file has
@@ -28,7 +29,9 @@ Order of a run (``execute_run``):
 
 Non-obvious behaviour:
     - Paths of ``study.json``, ``environments/``, ``runs/`` and ``.cache/`` default to the
-      tool folder, not the working directory. ``--workers`` defaults to the CPU count.
+      tool folder, not the working directory. ``--workers`` (trace threads and solve
+      processes) defaults to ``cli.default_workers`` (``TCS_WORKERS``, else half the
+      logical processors).
     - A run that fails at any point leaves the old ``<cases>/`` folder untouched; the
       temporary folder is removed. Leftovers of a crashed run are removed at the start;
       those of a run that is still going are kept (``folders.clean_leftovers``).
@@ -59,9 +62,10 @@ Non-obvious behaviour:
     - One ``envload.ViewStore`` per run: the resolve fills it, and the assemblers of
       this process (solve and heat-flow pages) take their views from it, so each view is
       built once. It never goes to a pool worker.
-    - ``accel.warn_fallback`` is called once before the solve: one stderr line when
-      Numba is not usable; stdout is unchanged. ``run.json`` records the solve kernel
-      and the number of solve processes.
+    - ``accel.warn_fallback`` is called before the trace (in ``trace_and_resolve``) and
+      again before the solve; it writes its one stderr line at most once per process,
+      when Numba is not usable; stdout is unchanged. ``run.json`` records the trace
+      kernel, the solve kernel and the number of solve processes.
 
 Classes: RunRequest. Functions: request_of, draw_charts, execute_run, cmd_run.
 
@@ -69,7 +73,6 @@ Satisfies: spec 5.3 (``run``), 6 (run folder, temporary folder swapped in).
 """
 
 import argparse
-import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -87,6 +90,7 @@ from ..check_cmd import (
     trace_and_resolve,
     write_check_pages,
 )
+from ..cli import workers_of
 from ..inputs.load_config import DEFAULT_CONFIG_DIR
 from ..inputs.validate import has_error
 from ..report.heatflow_page import PageSource
@@ -135,14 +139,13 @@ def request_of(args: argparse.Namespace) -> RunRequest:
 
     Inputs: args (argparse.Namespace). Outputs: RunRequest.
     """
-    workers = args.workers if args.workers is not None else (os.cpu_count() or 1)
     return RunRequest(
         graph=Path(args.graph),
         cases=Path(args.cases),
         study=Path(args.study) if args.study else TOOL_ROOT / "study.json",
         config_dir=Path(args.config_dir) if args.config_dir else DEFAULT_CONFIG_DIR,
         out_root=Path(args.out) if args.out else TOOL_ROOT / "runs",
-        workers=max(1, workers),
+        workers=workers_of(args.workers),
         use_cache=not args.no_cache,
         cache_dir=CACHE_DIR,
         root=TOOL_ROOT,
@@ -267,7 +270,7 @@ def _solve_and_write(run: _Checked) -> int:
     base = RunSources(
         graph.name, case_file.name, files, req.workers, run.started, run.started,
         Seconds(0.0, run.t_trace, t_solve, 0.0), geo.traced, geo.from_cache, req.charts,
-        kernel, solved.processes,
+        kernel, solved.processes, geo.kernel,
     )  # fmt: skip
     tmp = run.tmp
     charts: list[Path] = []
@@ -335,7 +338,8 @@ def execute_run(req: RunRequest) -> int:
         print(f"  {line}")
     t_trace = time.perf_counter()
     views = ViewStore()
-    geo = trace_and_resolve(ci, req.graph, graph_dir, (req.cache_dir, req.use_cache), views)
+    cache = (req.cache_dir, req.use_cache)
+    geo = trace_and_resolve(ci, req.graph, graph_dir, cache, views, req.workers)
     write_check_pages(ci, geo, graph_dir, title)
     t_trace = time.perf_counter() - t_trace
     if has_error(geo.findings):

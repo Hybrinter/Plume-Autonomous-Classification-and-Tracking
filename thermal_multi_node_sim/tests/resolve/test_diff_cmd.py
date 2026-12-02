@@ -7,6 +7,9 @@ import re
 from pathlib import Path
 
 import pytest
+import tcs.check_cmd as check_cmd
+from tcs.cases.envload import ViewStore
+from tcs.check_cmd import CheckInputs, GeometryRun
 from tcs.inputs.case_schema import CaseFile, CaseKind
 from tcs.inputs.load import load_cases
 from tcs.report.limits import Regime
@@ -315,3 +318,24 @@ def test_no_removed_words_in_diff_modules() -> None:
     for path in sorted((ROOT / "tcs" / "resolve").glob("diff*.py")):
         text = path.read_text(encoding="utf-8")
         assert re.search(r"coating|quick|steady", text, re.IGNORECASE) is None, path.name
+
+
+def test_cli_check_workers_reach_the_trace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The workers of diff reach the trace of its check; None takes the default."""
+    seen: list[int] = []
+
+    def fake_trace(
+        ci: CheckInputs, graph_path: Path, run_dir: Path, cache: tuple[Path, bool],
+        views: ViewStore | None = None, workers: int = 1,
+    ) -> GeometryRun:  # fmt: skip
+        """Record the thread count; trace nothing."""
+        seen.append(workers)
+        return GeometryRun()
+
+    monkeypatch.setattr(check_cmd, "trace_and_resolve", fake_trace)
+    monkeypatch.setenv("TCS_WORKERS", "5")
+    graph = ROOT / "graphs" / "baseline.json"
+    out = str(tmp_path / "runs")
+    CliCheck(None, None, 3, True, None, out).check(graph)
+    CliCheck(None, None, None, True, None, out).check(graph)
+    assert seen == [3, 5]

@@ -1,15 +1,17 @@
-"""A solved history with its statistics: the common output of the repeating-orbit and
-the transient solvers (spec 5.7; notes R14, R24).
+"""A solved history with its statistics: the output of the repeating orbit and the
+reference of the per-orbit totals of a transient (spec 3.2, 3.3; notes R14, R24).
 
 Non-obvious behaviour:
     - The loads of the E1 balance are the load schedule at the output times
       (``network.loads_at_times``), the same interpolant the solver integrated.
     - ``t_s``: seconds from orbit noon for a repeating orbit (0 to the period), seconds
       from the start for a transient (which starts at orbit noon).
+    - ``tcs.cases.accumulate`` gives the same statistics from the orbits of a run one at
+      a time; the two agree to rounding.
 
 Classes: Series. Functions: make_series.
 
-Satisfies: spec 5.7, notes R14, R24.
+Satisfies: spec 3.2, 3.3, notes R14, R24.
 """
 
 from dataclasses import dataclass

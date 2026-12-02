@@ -1,22 +1,25 @@
-"""Steady state of a point: every self-consistent branch of the orbit-mean loads (spec
-5.7 "What a steady state is here"; notes R12).
+"""Steady state of a problem: every self-consistent branch of its constant loads (spec
+3.1, 3.2; notes R12).
 
 Non-obvious behaviour:
     - ``solve_steady_branches`` gives every converged, self-consistent combination of
       switch states (one result without switches). When it gives none (a switch that
       would chatter, or no convergence), the steady state for the initial switch states
       is returned as the only branch, flagged ``converged=False``.
-    - Each branch carries its E1 imbalance and the mount flow.
+    - Each branch carries its E1 imbalance and the mount flow. The imbalance uses
+      ``problem.mean_loads_w``: the orbit-mean loads of an orbit problem, the bound loads
+      (envelope or Earth infrared plus the mode power) of a bound problem.
 
 Classes: SteadyBranch. Functions: steady_branches.
 
-Satisfies: spec 5.7, notes R12, R24.
+Satisfies: spec 3.1, 3.2, 9 (Energy), notes R12, R24.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
 
+from ..settings import SteadyConfig
 from ..solve import solve_steady, solve_steady_branches
 from ..types import FloatArray, SteadyResult
 from .assemble import Problem
@@ -55,12 +58,13 @@ def _branch(problem: Problem, res: SteadyResult) -> SteadyBranch:
     )
 
 
-def steady_branches(problem: Problem) -> tuple[SteadyBranch, ...]:
-    """Every steady branch of a point (see module notes).
+def steady_branches(problem: Problem, cfg: SteadyConfig) -> tuple[SteadyBranch, ...]:
+    """Every steady branch of a problem (see module notes).
 
-    Inputs: problem (Problem). Outputs: tuple[SteadyBranch, ...], at least one.
+    Inputs: problem (Problem); cfg (SteadyConfig): Newton settings of the steady solve.
+    Outputs: tuple[SteadyBranch, ...], at least one.
     """
-    found = solve_steady_branches(problem.network, problem.mean_loads_w)
+    found = solve_steady_branches(problem.network, problem.mean_loads_w, cfg)
     if not found:
-        found = (solve_steady(problem.network, problem.mean_loads_w),)
+        found = (solve_steady(problem.network, problem.mean_loads_w, cfg),)
     return tuple(_branch(problem, res) for res in found)

@@ -9,6 +9,8 @@ Benches:
     - ``chain``: payload nodes a (1 kJ/K, 10 W in mode ``on``) and b (2 kJ/K, mount node),
       conductor a-b 0.5 W/K, mount b to boundary ``sink`` 0.25 W/K (20 C high, 0 C low).
       b has one surface with absorptance and emittance 0: conduction only.
+    - ``tray``: the chain with an environment diffusion node ``tray`` (3 kJ/K) between the
+      mount and the sink: mount b to tray 0.25 W/K, conductor tray-sink 0.5 W/K.
     - ``plate``: one payload node with one 0.1 m x 0.1 m plate facing -y (the Sun at beta
       +90 in XVV_POS), finish ``az93`` (absorptance 0.15 bol, 0.16 eol, emittance 0.87),
       no conductor; flux set ``bench_high``. Equilibrium
@@ -253,3 +255,24 @@ def corner_setup(tmp_path: Path, configs: Configs) -> EnvSetup:
     """EnvSetup of the corner bench."""
     return setup_of(write_bench(tmp_path / "in", copy.deepcopy(CORNER_GRAPH),
                                 copy.deepcopy(CORNER_ENV), study_dict()), configs)  # fmt: skip
+
+
+@pytest.fixture
+def tray_setup(tmp_path: Path, configs: Configs) -> EnvSetup:
+    """EnvSetup of the chain with an environment diffusion node (the tray bench)."""
+    env = copy.deepcopy(CHAIN_ENV)
+    env["mount"]["to"] = "tray"
+    env["nodes"].append(
+        {
+            "id": "tray",
+            "kind": "diffusion",
+            "heat_capacity_j_per_k": 3000.0,
+            "tag": T,
+            "surfaces": [],
+        }
+    )
+    env["conductors"] = [
+        {"id": "tray_sink", "a": "tray", "b": "sink", "parts": [{"g_w_per_k": 0.5, "tag": T}]}
+    ]
+    return setup_of(write_bench(tmp_path / "in", copy.deepcopy(CHAIN_GRAPH), env,
+                                study_dict()), configs)  # fmt: skip

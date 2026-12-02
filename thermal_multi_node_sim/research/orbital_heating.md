@@ -5,10 +5,10 @@ flux on the six faces of an Earth-oriented box at ISS altitude, hot and cold par
 sink temperatures per candidate coating, and an off-facility bounding approach. This is
 scoping work. It is not the thermal model.
 
-Inputs: only `thermal_coating_study/INPUTS.md` and the sources listed in section 9.
-Script: `thermal_coating_study/research/scoping/orbital_heating_scoping.py` (numpy only).
-Full numeric output: `thermal_coating_study/research/scoping/orbital_heating_tables.txt`.
-Run with `uv run python thermal_coating_study/research/scoping/orbital_heating_scoping.py`
+Inputs: only `thermal_multi_node_sim/INPUTS.md` and the sources listed in section 9.
+Script: `thermal_multi_node_sim/research/scoping/orbital_heating_scoping.py` (numpy only).
+Full numeric output: `thermal_multi_node_sim/research/scoping/orbital_heating_tables.txt`.
+Run with `uv run python thermal_multi_node_sim/research/scoping/orbital_heating_scoping.py`
 from the repository root (about 10 s).
 
 Status tags follow INPUTS.md section 0. "VERIFIED" here means read in a source that was

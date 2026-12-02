@@ -3,7 +3,7 @@
 Status: implemented; revision 3 records the points where the implementation differs
 (section 13). Revision 2 worked in the review comments of 2026-12-01.
 Date: 2026-12-01; revision 3: 2026-12-02.
-Scope: the folder `thermal_coating_study/` (the tool `thermal.py`, package `tcs/`).
+Scope: the folder `thermal_multi_node_sim/` (the tool `thermal.py`, package `tcs/`).
 Companion: `geometry_trace_speedup_spec.md` (the speed of the geometry trace; a separate
 change).
 
@@ -444,7 +444,7 @@ agreement from NASA through Aegis; the adhesive is rated to -40 C.
 Today `numerics` in `study.json` holds ten settings. The tolerances and limits of the
 solver are constants in `tcs/solve.py` and in the check rules.
 
-Decided: a folder `thermal_coating_study/configs/` with one file for each part of the
+Decided: a folder `thermal_multi_node_sim/configs/` with one file for each part of the
 tool. `study.json` keeps the physical inputs only. The defaults are the values of today,
 so the results do not change.
 
@@ -771,3 +771,7 @@ and `README.md` describe the result.
 20. Exit code of `run`. It is 1 when any ERROR finding exists; a run that has solved
     still writes its results, and `findings.md` lists the ERROR of a case. It is 2 when
     the new folder cannot be swapped in, or for the name clash of item 11.
+21. Folder name. The owner renamed the folder from `thermal_coating_study/` to
+    `thermal_multi_node_sim/` on 2026-12-02, after the implementation. The paths of this
+    document use the new name. The package name `tcs` and the schema ids (`tcs-...`)
+    are not changed.

@@ -1,16 +1,16 @@
 # Review of the orbital heating scoping notes
 
 Reviewed files:
-- `thermal_coating_study/research/orbital_heating.md`
-- `thermal_coating_study/research/scoping/orbital_heating_scoping.py`
-- `thermal_coating_study/research/scoping/orbital_heating_tables.txt`
+- `thermal_multi_node_sim/research/orbital_heating.md`
+- `thermal_multi_node_sim/research/scoping/orbital_heating_scoping.py`
+- `thermal_multi_node_sim/research/scoping/orbital_heating_tables.txt`
 
-Role: independent checker. Inputs used: `thermal_coating_study/INPUTS.md`, the three files
+Role: independent checker. Inputs used: `thermal_multi_node_sim/INPUTS.md`, the three files
 above, and NASA/TM-2001-211221 (text layer of the NTRS PDF, see item 6). Nothing else in the
 repository was read. The reviewed files were not edited.
 
-Check script (my own, different method): `thermal_coating_study/research/scoping/check_orbital_heating.py`.
-Run: `uv run python thermal_coating_study/research/scoping/check_orbital_heating.py`.
+Check script (my own, different method): `thermal_multi_node_sim/research/scoping/check_orbital_heating.py`.
+Run: `uv run python thermal_multi_node_sim/research/scoping/check_orbital_heating.py`.
 It integrates over solid angle at the plate (rays into the Earth disc) instead of over a
 surface-cap grid, and it builds the orbit and the ISS body axes in an inertial frame.
 
@@ -400,7 +400,7 @@ What can be stated safely:
 
 ## 8. Script re-run -- CONFIRMED
 
-`uv run python thermal_coating_study/research/scoping/orbital_heating_scoping.py` ran in
+`uv run python thermal_multi_node_sim/research/scoping/orbital_heating_scoping.py` ran in
 about 18 s. Console output: VF nadir 0.8912, side 0.2939, zenith 0.0000; bounds AZ-93 E5
 -78..-31, E4 -96..-21, NOSUN -103; AgFEP E5 -86..-40, E4 -100..-32, NOSUN -103; and the
 other four rows as in notes section 6.2. I saved a copy of the tables file before the run

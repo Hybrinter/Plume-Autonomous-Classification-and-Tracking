@@ -4,7 +4,7 @@ Scope: independent check of the finishes and passive-options notes. The checked 
 edited. Inputs used: `INPUTS.md`, the checked notes, `research/orbital_heating.md`,
 `research/reviews/conduction_network_review.md`, and the web sources listed in section 8.
 Re-derivations: `research/scoping/check_coatings_passive.py` (standard library only; run with
-`uv run python thermal_coating_study/research/scoping/check_coatings_passive.py`).
+`uv run python thermal_multi_node_sim/research/scoping/check_coatings_passive.py`).
 
 Verdict words: CONFIRMED (reproduced or re-read in the source), CORRECTED (old and new value
 given), UNRESOLVED (source not readable, or depends on an OPEN input).

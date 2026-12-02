@@ -5,7 +5,7 @@ plus ASSUMED values that are marked in the companion review
 research/reviews/conduction_network_review.md. This script does not import the script it
 checks; every formula is written again here.
 Run from the repository root:
-    uv run python thermal_coating_study/research/scoping/check_conduction_network.py
+    uv run python thermal_multi_node_sim/research/scoping/check_conduction_network.py
 """
 
 import math

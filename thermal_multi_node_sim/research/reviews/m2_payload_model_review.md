@@ -2,7 +2,7 @@
 
 Role: independent reviewer. Checked files were not edited. Inputs: `INPUTS.md`, `README.md`,
 `tcs/types.py`, the two modules, their tests, the public API of the core modules, and the
-research notes and reviews named in the task. Nothing outside `thermal_coating_study/` was read.
+research notes and reviews named in the task. Nothing outside `thermal_multi_node_sim/` was read.
 Units SI; temperatures in deg C unless marked K. File and line references are to the files as
 they were on 2026-11-25 at about 15:45 local time.
 
@@ -14,10 +14,10 @@ it was patched in memory only.
 ## 0. Summary
 
 Gates at the start of the review (repository root):
-- `uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q`:
+- `uv run pytest -c thermal_multi_node_sim/pytest.ini thermal_multi_node_sim/tests -q`:
   126 passed, 6 xfailed (the 6 are in `test_review_m1.py`).
-- `uv run ruff check thermal_coating_study/tcs thermal_coating_study/tests`: all checks passed.
-- `uv run mypy thermal_coating_study/tcs`: no issues in 9 source files.
+- `uv run ruff check thermal_multi_node_sim/tcs thermal_multi_node_sim/tests`: all checks passed.
+- `uv run mypy thermal_multi_node_sim/tcs`: no issues in 9 source files.
 The gate state at the end of the review is in section 13 (core modules were being edited by
 another agent while this review ran).
 
@@ -627,6 +627,6 @@ those edits and is unchanged (cameras 111.3 C, 18.3 W into the facility).
 Final run, repository root, with `tests/test_review_m2.py` included:
 - pytest: 160 passed, 6 xfailed. All 6 xfails are the strict defect tests of this review
   (B1, B2, B3, S1, S2, S3).
-- `ruff check thermal_coating_study/tcs thermal_coating_study/tests`: all checks passed.
-- `mypy thermal_coating_study/tcs`: no issues in 9 source files.
+- `ruff check thermal_multi_node_sim/tcs thermal_multi_node_sim/tests`: all checks passed.
+- `mypy thermal_multi_node_sim/tcs`: no issues in 9 source files.
 - `tests/test_review_m2.py` alone: 14 passed, 6 xfailed; `ruff format --check` clean.

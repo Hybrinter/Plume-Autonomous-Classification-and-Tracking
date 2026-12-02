@@ -3,16 +3,16 @@
 Role: independent checker. The reviewed files were not edited.
 
 Reviewed files:
-- `thermal_coating_study/research/heat_pipes.md` ("the notes")
-- `thermal_coating_study/research/scoping/heat_pipe_scoping.py` ("the script")
+- `thermal_multi_node_sim/research/heat_pipes.md` ("the notes")
+- `thermal_multi_node_sim/research/scoping/heat_pipe_scoping.py` ("the script")
 
 Inputs used: `INPUTS.md`, the two files above, the other notes and reviews under
-`thermal_coating_study/research/`, and public sources re-opened by the reviewer (section 9).
+`thermal_multi_node_sim/research/`, and public sources re-opened by the reviewer (section 9).
 Nothing else in the repository was read.
 
 Check script (own method, standard library only, does not import the checked script):
-`thermal_coating_study/research/scoping/check_heat_pipes.py`.
-Run: `uv run python thermal_coating_study/research/scoping/check_heat_pipes.py`.
+`thermal_multi_node_sim/research/scoping/check_heat_pipes.py`.
+Run: `uv run python thermal_multi_node_sim/research/scoping/check_heat_pipes.py`.
 
 Tags as in INPUTS.md section 0. In this review VERIFIED means the reviewer opened the source
 and read the passage. Verdict words: CONFIRMED (re-derived or re-read and equal), CORRECTED

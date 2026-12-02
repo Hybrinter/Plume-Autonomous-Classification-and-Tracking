@@ -1,7 +1,7 @@
 """Independent check of the orbital heating scoping notes (numpy only, throwaway).
 
 Run from the repository root:
-    uv run python thermal_coating_study/research/scoping/check_orbital_heating.py
+    uv run python thermal_multi_node_sim/research/scoping/check_orbital_heating.py
 
 Deliberately uses a different formulation from orbital_heating_scoping.py:
 - View factors and albedo are integrated over SOLID ANGLE at the plate (rays from the plate

@@ -14,7 +14,7 @@ result only), ASSUMED (engineering placeholder, often from general handbook know
 
 Numbers tagged DERIVED in sections 3, 4 and 8 come from
 `research/scoping/heat_pipe_scoping.py` (numpy only). Run from the repository root with
-`uv run python thermal_coating_study/research/scoping/heat_pipe_scoping.py`.
+`uv run python thermal_multi_node_sim/research/scoping/heat_pipe_scoping.py`.
 
 ---
 

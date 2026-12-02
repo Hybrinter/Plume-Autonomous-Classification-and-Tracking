@@ -3,7 +3,7 @@
 Status: draft for review, revision 2 (review comments of 2026-12-01 worked in). No code is
 changed by this document.
 Date: 2026-12-01.
-Scope: `thermal_coating_study/tcs/geometry/` and the commands that call it.
+Scope: `thermal_multi_node_sim/tcs/geometry/` and the commands that call it.
 Companion: `thermal_sim_redesign_spec.md` (the solves, the inputs and the outputs).
 
 This document is written so that a later change can be made from it. Step 1 is the work
@@ -79,10 +79,10 @@ The owner's full run took 1349 s with 16 workers and nothing cached. `run.json` 
 only the total. Before any change, measure on the owner's laptop:
 
 1. The trace alone, one thread:
-   `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run python thermal_coating_study/thermal.py check thermal_coating_study/graphs/baseline.json --no-cache`
+   `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run python thermal_multi_node_sim/thermal.py check thermal_multi_node_sim/graphs/baseline.json --no-cache`
 2. The trace alone, default threads: the same command without the three variables.
 3. The solves alone, with the cache filled:
-   `uv run python thermal_coating_study/thermal.py run thermal_coating_study/graphs/baseline.json --workers 8`
+   `uv run python thermal_multi_node_sim/thermal.py run thermal_multi_node_sim/graphs/baseline.json --workers 8`
 
 In PowerShell the variables are set with `$env:NAME = "1"` before the command.
 

@@ -345,10 +345,10 @@ Run from the repository root on 2026-11-25.
 
 | Gate | First run (15:3x) | Final run (15:44) |
 |---|---|---|
-| `uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q` | 88 passed | 126 passed, 6 xfailed (the 6 are this review's records) |
-| `uv run ruff check thermal_coating_study/tcs thermal_coating_study/tests` | 14 errors, all in `payload.py` and `boundaries.py` (in progress); milestone 1 files clean | All checks passed |
+| `uv run pytest -c thermal_multi_node_sim/pytest.ini thermal_multi_node_sim/tests -q` | 88 passed | 126 passed, 6 xfailed (the 6 are this review's records) |
+| `uv run ruff check thermal_multi_node_sim/tcs thermal_multi_node_sim/tests` | 14 errors, all in `payload.py` and `boundaries.py` (in progress); milestone 1 files clean | All checks passed |
 | `uv run ruff format --check ...` | 2 files would be reformatted (`payload.py`, `boundaries.py`); milestone 1 files clean | 17 files already formatted |
-| `uv run mypy thermal_coating_study/tcs` | 3 errors in `radiation.py` (float64 typing of `np.bincount` and `np.linalg.solve`) | Success, 9 source files |
+| `uv run mypy thermal_multi_node_sim/tcs` | 3 errors in `radiation.py` (float64 typing of `np.bincount` and `np.linalg.solve`) | Success, 9 source files |
 
 The mypy errors were fixed by the author of `radiation.py` at 15:41 (areas now built with
 `np.add.at`, lines 270-271; `gebhart` result cast, line 323). The behavior checked in
@@ -356,5 +356,5 @@ section 5 was re-run on the changed file by the final test run.
 
 ## 9. Files written by this review
 
-- `thermal_coating_study/tests/test_review_m1.py`
-- `thermal_coating_study/research/reviews/m1_physics_core_review.md`
+- `thermal_multi_node_sim/tests/test_review_m1.py`
+- `thermal_multi_node_sim/research/reviews/m1_physics_core_review.md`

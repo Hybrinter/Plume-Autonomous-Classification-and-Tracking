@@ -1,4 +1,4 @@
-# Thermal Coating Study -- Organized Inputs
+# Thermal Multi-Node Simulation -- Organized Inputs
 
 Single source of truth for every agent working on this study. Read this file first.
 
@@ -7,7 +7,7 @@ Single source of truth for every agent working on this study. Read this file fir
 - This study is STANDALONE. It imports nothing from the rest of the repository.
 - Everything else in the repository is OUTDATED for thermal purposes. Do not read it and do
   not use any value from it. The only valid inputs are this file and the files under
-  `thermal_coating_study/`.
+  `thermal_multi_node_sim/`.
 - SI units only. ASCII characters only. Temperatures are written in deg C unless marked K.
 - Every number carries a status tag:
   - GIVEN      -- stated by the payload owner. Do not change without asking.
@@ -16,7 +16,7 @@ Single source of truth for every agent working on this study. Read this file fir
   - SNIPPET    -- from a search-result snippet; source not opened.
   - ASSUMED    -- placeholder that needs confirmation.
   - OPEN       -- not known yet.
-- Research notes go under `thermal_coating_study/research/`, one file per topic.
+- Research notes go under `thermal_multi_node_sim/research/`, one file per topic.
 
 ## 1. Goal of the study
 
@@ -1307,13 +1307,14 @@ text is kept and marked SUPERSEDED. No section was renumbered or renamed, so eve
 | 6 | One coating chosen from four candidates | SUPERSEDED: silver Teflon 10 mil | Owner decision | GIVEN 2026-12-01 |
 | 8A.1 | Table A: candidates of the trade; life chosen per run | Decisions block added; table A marked as reference, only the 10 mil row used (finish `silver_teflon_10mil`, `min_temp_c` -40 C); AZ-93, AZW/LA-II and 5 mil NOT USED by the tool | Owner decision | GIVEN 2026-12-01 |
 | 12 | Rows that named `study.json` `coatings` and the flux sets `hot`, `cold`; `cases` of the environment files | Rows 1, 2.1, 2.2, 6, 8.1/8A.2, 8.2/8A.4, 8.3/8A.1 point to the finishes of the graph, the six flux sets with `side`, `solar_constant_w_per_m2`, `mission_window`, and `cases/baseline.json`; a line on `configs/` | Tool files changed | `design/thermal_sim_redesign_spec.md` 4.1 to 4.4 |
+| title, paths | Title "Thermal Coating Study"; folder `thermal_coating_study/` | Title "Thermal Multi-Node Simulation"; folder `thermal_multi_node_sim/` | Owner decision | GIVEN 2026-12-02 |
 
 ## 12. Where the values of this file are held in the tool files (added 2026-12-01)
 
 This file stays the record of what was stated and researched. The thermal tool
 (`thermal.py`) reads only the files below; it does not read this file, except for the
 section numbers that a `src` names (rule P2). A record whose `src` is `"INPUTS <section>"`
-holds a value of that section. Paths are relative to `thermal_coating_study/`.
+holds a value of that section. Paths are relative to `thermal_multi_node_sim/`.
 
 | Section | File | Keys |
 |---|---|---|

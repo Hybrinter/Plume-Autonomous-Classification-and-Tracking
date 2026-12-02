@@ -14,7 +14,7 @@ Non-obvious content:
 - Sections 7 to 10 are reviewer additions: radiator latch states, vapor-limited transport
   between 0 and 20 C, ice migration by sublimation in a long cold soak, and tube strength.
 
-Run: uv run python thermal_coating_study/research/scoping/check_heat_pipes.py
+Run: uv run python thermal_multi_node_sim/research/scoping/check_heat_pipes.py
 Units: SI. Temperatures in deg C unless a name ends in _k.
 """
 

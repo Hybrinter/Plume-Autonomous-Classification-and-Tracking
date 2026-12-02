@@ -60,7 +60,7 @@ The on-facility example follows the Aegis answers of 2026-12-01 (3.1, 4.6). The 
 are listed in 4.8.
 
 Files of this revision. The example files were moved out of this folder into the tool
-folder (paths below are relative to `thermal_coating_study/`); only this spec and
+folder (paths below are relative to `thermal_multi_node_sim/`); only this spec and
 `environment_investigation.md` stay here.
 
 | File | Now at | Content |
@@ -162,7 +162,7 @@ first study's tables.
    search, tornado, lever sweeps or decision matrix.
 6. Charts: temperature against time, min/max against beta, coating bars, heat-flow map.
 7. Interactive HTML view and a validation report. No sky viewer.
-8. Restructure in place in `thermal_coating_study/`, standalone, physics core reused.
+8. Restructure in place in `thermal_multi_node_sim/`, standalone, physics core reused.
 9. Coatings: AZ-93, AZW/LA-II, silver Teflon 5 mil, silver Teflon 10 mil (the tapes with
    their limitations noted). One finish on every exposed
    surface, except lens fronts, Jetson, camera bodies, thermal straps and motor face.
@@ -600,7 +600,7 @@ document EC-4833 (4.6).
 ### 5.1 Files and layout
 
 ```
-thermal_coating_study/
+thermal_multi_node_sim/
   README.md  INPUTS.md  thermal.py  study.json  pytest.ini  .gitignore
   graphs/
     README.md                 schema reference and edit rules for an agent
@@ -1317,7 +1317,7 @@ runs/<graph name>/
 
 ### 5.13 Command line
 
-One entry script, `thermal_coating_study/thermal.py`:
+One entry script, `thermal_multi_node_sim/thermal.py`:
 
 ```
 thermal.py check    graphs/baseline.json [--env on_facility]

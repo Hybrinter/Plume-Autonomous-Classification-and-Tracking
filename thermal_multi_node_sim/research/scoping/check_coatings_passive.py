@@ -13,7 +13,7 @@ Non-obvious points:
   3.2 and 3.3: Jetson and motor footprints on the kickplates, the backstop covering
   0.0165 m^2 of the 0.0225 m^2 wake face, the whole ram face, and the whole zenith face.
 
-Run: uv run python thermal_coating_study/research/scoping/check_coatings_passive.py
+Run: uv run python thermal_multi_node_sim/research/scoping/check_coatings_passive.py
 """
 
 from __future__ import annotations

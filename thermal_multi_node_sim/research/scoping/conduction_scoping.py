@@ -2,7 +2,7 @@
 
 Standalone: numpy only, no repository imports. SI units. Prints a short summary.
 Every input is tagged in the companion note research/conduction_network.md.
-Run from the repository root: uv run python thermal_coating_study/research/scoping/conduction_scoping.py
+Run from the repository root: uv run python thermal_multi_node_sim/research/scoping/conduction_scoping.py
 """
 
 import numpy as np

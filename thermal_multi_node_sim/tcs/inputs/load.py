@@ -219,7 +219,7 @@ def load_inputs(graph_path: Path, env_paths: Sequence[Path], study_path: Path) -
 def read_inputs_sections(path: Path = INPUTS_MD) -> frozenset[str]:
     """Section numbers of ``INPUTS.md`` (for rule P2).
 
-    Inputs: path (Path): defaults to ``thermal_coating_study/INPUTS.md``.
+    Inputs: path (Path): defaults to ``thermal_multi_node_sim/INPUTS.md``.
     Outputs: frozenset[str]: e.g. ``{"2", "2.1", "5.1A", "8A", "8A.1"}``; empty when
     the file cannot be read.
     """

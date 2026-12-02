@@ -13,8 +13,10 @@ The goal of a design change is that the largest and the smallest temperature of 
 node stay inside the limits of that node. The tool does not score, rank or choose designs.
 
 The folder is standalone. It imports nothing from the rest of the repository and is not
-part of the repository gates. The folder name `thermal_coating_study` is from its first
-use, a coating trade study (closed on 2026-12-01).
+part of the repository gates. Until 2026-12-02 the folder had the name
+`thermal_coating_study`, from its first use, a coating trade study (closed on
+2026-12-01). The package keeps its short name `tcs`, and the schema ids keep the prefix
+`tcs-`.
 
 ## Read first
 
@@ -65,12 +67,12 @@ one line.
 One example each:
 
 ```
-uv run python thermal_coating_study/thermal.py check thermal_coating_study/graphs/baseline.json
-uv run python thermal_coating_study/thermal.py run thermal_coating_study/graphs/baseline.json thermal_coating_study/cases/baseline.json
-uv run python thermal_coating_study/thermal.py plot thermal_coating_study/runs/baseline/baseline
-uv run python thermal_coating_study/thermal.py heatflow thermal_coating_study/graphs/baseline.json thermal_coating_study/cases/baseline.json --case of_hot_bound --flux high_combined
-uv run python thermal_coating_study/thermal.py diff thermal_coating_study/graphs/baseline.json thermal_coating_study/graphs/<new name>.json thermal_coating_study/cases/baseline.json
-uv run python thermal_coating_study/thermal.py fmt thermal_coating_study/cases/baseline.json --check
+uv run python thermal_multi_node_sim/thermal.py check thermal_multi_node_sim/graphs/baseline.json
+uv run python thermal_multi_node_sim/thermal.py run thermal_multi_node_sim/graphs/baseline.json thermal_multi_node_sim/cases/baseline.json
+uv run python thermal_multi_node_sim/thermal.py plot thermal_multi_node_sim/runs/baseline/baseline
+uv run python thermal_multi_node_sim/thermal.py heatflow thermal_multi_node_sim/graphs/baseline.json thermal_multi_node_sim/cases/baseline.json --case of_hot_bound --flux high_combined
+uv run python thermal_multi_node_sim/thermal.py diff thermal_multi_node_sim/graphs/baseline.json thermal_multi_node_sim/graphs/<new name>.json thermal_multi_node_sim/cases/baseline.json
+uv run python thermal_multi_node_sim/thermal.py fmt thermal_multi_node_sim/cases/baseline.json --check
 ```
 
 The `diff` line needs a second graph (step 1 of "How to make a design change").
@@ -109,10 +111,10 @@ of its side, or only for `--flux`. Other files of the run folder stay as they ar
 Gates of this folder:
 
 ```
-uv run ruff check thermal_coating_study/tcs thermal_coating_study/tests thermal_coating_study/thermal.py
-uv run ruff format --check thermal_coating_study/tcs thermal_coating_study/tests thermal_coating_study/thermal.py
-uv run mypy thermal_coating_study/tcs thermal_coating_study/thermal.py
-uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q
+uv run ruff check thermal_multi_node_sim/tcs thermal_multi_node_sim/tests thermal_multi_node_sim/thermal.py
+uv run ruff format --check thermal_multi_node_sim/tcs thermal_multi_node_sim/tests thermal_multi_node_sim/thermal.py
+uv run mypy thermal_multi_node_sim/tcs thermal_multi_node_sim/thermal.py
+uv run pytest -c thermal_multi_node_sim/pytest.ini thermal_multi_node_sim/tests -q
 ```
 
 ## Inputs
@@ -447,7 +449,7 @@ every run.
 ## Layout
 
 ```
-thermal_coating_study/
+thermal_multi_node_sim/
   thermal.py          entry script
   study.json          orbit, solar constant, mission window, flux sets, schedules
   graphs/             payload graph files (baseline.json is the example)

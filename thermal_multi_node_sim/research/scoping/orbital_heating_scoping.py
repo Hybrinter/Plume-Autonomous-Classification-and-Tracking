@@ -1,7 +1,7 @@
 """Scoping calculation: environmental heat load on the faces of an LVLH box at ISS altitude.
 
 Standalone throwaway script (numpy only). Run from the repository root:
-    uv run python thermal_coating_study/research/scoping/orbital_heating_scoping.py
+    uv run python thermal_multi_node_sim/research/scoping/orbital_heating_scoping.py
 
 What it does (all SI, fluxes in W/m^2, temperatures printed in deg C):
 1. Builds the Earth cap seen from a circular orbit as a grid of surface points on the
@@ -375,7 +375,7 @@ def main():
     print("Off-facility single-node bounds (orbit-average, deg C):")
     for line in summary:
         print("  " + line)
-    print("Full tables: thermal_coating_study/research/scoping/orbital_heating_tables.txt")
+    print("Full tables: thermal_multi_node_sim/research/scoping/orbital_heating_tables.txt")
 
 
 if __name__ == "__main__":

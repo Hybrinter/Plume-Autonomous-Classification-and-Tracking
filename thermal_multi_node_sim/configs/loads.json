@@ -1,5 +1,0 @@
-{
-  "schema": "tcs-config-loads/1",
-  "description": "Flux samples per orbit of the reference loads.",
-  "flux_steps_per_orbit": 1440
-}

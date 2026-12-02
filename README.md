@@ -10,6 +10,11 @@ The flight software is a **Python-only `uv` workspace** under `packages/`, built
 **subsystem-apps** communicating over a typed in-process message bus. (The pre-restructure
 `src/pact` architecture and the earlier Rust-migration plan have both been retired.)
 
+> **Thermal simulation moved:** the multi-node thermal sim that lived in
+> `thermal_multi_node_sim/` is now its own repository,
+> [Hybrinter/thermal-multi-node-sim](https://github.com/Hybrinter/thermal-multi-node-sim).
+> Its history up to the move stays in this repository's git log.
+
 ---
 
 ## What It Does

@@ -1,9 +1,0 @@
-{
-  "schema": "tcs-config-geometry/1",
-  "description": "Settings of the geometry trace. The cache key takes the first four values; chunk_rays does not change the result.",
-  "rays_per_surface": 800000,
-  "ray_seed": 20261125,
-  "visibility_directions": 8000,
-  "visibility_points_per_surface": 576,
-  "chunk_rays": 8192
-}

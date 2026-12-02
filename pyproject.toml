@@ -27,9 +27,6 @@ dev = [
     "pact-gse",
     "pact-analysis",
     "pact-xeryon-vendor",
-    # Compiled kernels of thermal_multi_node_sim/; listed here too so a later
-    # `uv sync --extra dev` does not uninstall it (the tool then falls back to slow numpy).
-    "numba>=0.68.1",
 ]
 # Lean CI sync for flight/sim/gse/analysis test shards (no torch/CUDA wheels).
 dev-ci-flight = [
@@ -51,13 +48,6 @@ dev-ci-flight = [
 # syncs `dev` alone and stays free of both. Use: uv sync --extra dev --extra train
 train = [
     "pact-tools[export,data]",
-]
-# Dependency set of the standalone tool thermal_multi_node_sim/.
-thermal = [
-    "numpy>=1.24",
-    "scipy>=1.11",
-    "matplotlib>=3.8",
-    "numba>=0.68.1",
 ]
 
 [tool.pytest.ini_options]

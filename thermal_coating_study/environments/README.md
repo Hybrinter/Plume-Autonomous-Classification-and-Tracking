@@ -34,7 +34,8 @@ The keys `cases`, `bars` and `heatflow` of earlier versions are unknown keys (S2
 
 ## Node
 
-- Boundary: `{"id", "label", "kind": "boundary", "temp_c": {"high": .., "low": .., tag}, "surfaces": [...]}`.
+- Boundary:
+  `{"id", "label", "kind": "boundary", "temp_c": {"high": .., "low": .., tag}, "surfaces": [...]}`.
   `high` and `low` are the two sides of the flux sets: a case with a `high` flux set
   (and a hot bound) takes `high`, a case with a `low` flux set (and a cold bound) takes
   `low`. Both keys are required (S4). The tag of `temp_c` is required.

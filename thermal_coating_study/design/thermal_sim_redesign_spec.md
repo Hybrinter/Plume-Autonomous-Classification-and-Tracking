@@ -281,7 +281,8 @@ Each case is one point. Kinds: `bound_hot`, `bound_cold`, `orbit`, `transient`.
 point field it does not write itself: environment, pose, attitude or orientation, beta,
 flux set, schedule, duty, life. A transient with a set duration can write any of these
 except `environment` (for example the schedule `off` for a loss of power; see section
-13, item 9). A transient with `until_settled` writes none of them, so its point is the point of the reference.
+13, item 9). A transient with `until_settled` writes none of them, so its point is the
+point of the reference.
 
 Orientation in a free environment (`transfer`, `worksite`): one orientation per case; no
 sweep of the 24. It is written so that a reader needs no table:
@@ -578,9 +579,10 @@ runs/<graph>/
 (See section 13, items 1, 5, 7, 11, 13 and 18 for the tree as built.)
 
 - `summary.csv` (see section 13, item 2): one row per case, flux set and node. An
-  `orbit` or `transient` case has one flux set. A bound case has three rows per node, one per flux set. For a hot bound
-  each row also gives the envelope load of the node and the beta and orbit angle at which
-  it occurs; the two load totals of section 3.1 are in `run.json`.
+  `orbit` or `transient` case has one flux set. A bound case has three rows per node,
+  one per flux set. For a hot bound each row also gives the envelope load of the node
+  and the beta and orbit angle at which it occurs; the two load totals of section 3.1
+  are in `run.json`.
 - `margins.csv`: section 3.4. Its bound columns hold, per node, the highest (hot) or
   lowest (cold) of the three flux sets.
 - Charts: (a) per node, the bounds and the repeating-orbit range against the limits, one
@@ -741,9 +743,8 @@ and `README.md` describe the result.
     S5.
 13. Heat-flow files. Of a bound case: one pair per flux set, `flows_<flux>.csv` and
     `heatflow_<flux>.html`. Of an `orbit` case: `flows.csv` and `heatflow.html`. Both in
-    `cases/<case id>/`. (To be confirmed: the `heatflow` command and the pages were being
-    converted when this revision was written; the paths are those of
-    `tcs/report/tables.py`.)
+    `cases/<case id>/`. `heatflow` takes a bound or an `orbit` case only, and its
+    `--workers` defaults to 1.
 14. `check` accepts `--workers` for a uniform command line, but the trace runs in one
     process until the change of `geometry_trace_speedup_spec.md` is made.
 15. Orientation. The orientation of a free environment in the installed case file

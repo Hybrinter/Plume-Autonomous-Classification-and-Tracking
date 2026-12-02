@@ -82,7 +82,7 @@ Options:
 | `--config-dir DIR` | `check`, `run`, `heatflow`, `diff` | the configuration folder (default `configs/` of this folder). A different set of values is a copy of the folder |
 | `--study FILE` | `check`, `run`, `heatflow`, `diff` | the study file (default `study.json` of this folder) |
 | `--out DIR` | `check`, `run`, `heatflow`, `diff` | the output folder (default `runs/` of this folder) |
-| `--workers N` | `check`, `run`, `heatflow`, `diff` | worker processes (default: the number of CPUs). `run` solves the cases in parallel. The trace runs in one process; `check` accepts the option for a uniform command line |
+| `--workers N` | `check`, `run`, `heatflow`, `diff` | worker processes (default: the number of CPUs; 1 for `heatflow`). `run` solves the cases in parallel. The trace runs in one process; `check` accepts the option for a uniform command line |
 | `--no-cache` | `check`, `run`, `heatflow`, `diff` | do not read or write the geometry cache |
 | `--cases FILE` | `check` | load only the environments the cases name and trace only the (environment, pose) pairs they use |
 | `--env a,b` | `check` | only these environments (with `--cases`: only these of the traced pairs) |
@@ -98,11 +98,13 @@ only the (environment, pose) pairs of its cases; it has no `--env`.
 written), 2 when the new run folder cannot be swapped in or the case file has the name of
 an environment of the run, else 0.
 
-`heatflow` (to be confirmed: the command is being converted at the time of writing). It
-solves the case and the cases it refers to and writes into `runs/<graph>/<cases>/cases/<id>/`:
-for an `orbit` case `flows.csv` and `heatflow.html`; for a bound case one pair
-`flows_<flux>.csv`, `heatflow_<flux>.html` for each flux set of its side, or only for
-`--flux`. A case with `"heatflow": true` gets the same files from `run`.
+`heatflow` takes a bound or an `orbit` case. It traces the (environment, pose) pairs of
+that case and of the cases it refers to, solves them and writes into
+`runs/<graph>/<cases>/cases/<id>/`: for an `orbit` case `flows.csv` and `heatflow.html`;
+for a bound case one pair `flows_<flux>.csv`, `heatflow_<flux>.html` for each flux set
+of its side, or only for `--flux`. Other files of the run folder stay as they are. Its
+`--workers` defaults to 1. A case with `"heatflow": true` gets the same files from
+`run`.
 
 Gates of this folder:
 

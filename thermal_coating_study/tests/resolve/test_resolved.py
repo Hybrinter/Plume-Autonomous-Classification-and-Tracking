@@ -32,18 +32,28 @@ def _resolved() -> Resolved:
         {"hot_operating_c": 45.0}, {},
     )  # fmt: skip
     env_node = ResolvedNode(
-        "f", "boundary", "environment", None, None, None, None, 0.0, {}, {}, {"hot": 45.0}
+        "f",
+        "boundary",
+        "environment",
+        None,
+        None,
+        None,
+        None,
+        0.0,
+        {},
+        {},
+        {"high": 45.0, "low": -35.0},
     )
     surf = ResolvedSurface(
         id="s", node="a", origin="payload", shape="rect", normal=(0.0, -1.0, 0.0), axis=None,
-        center_m=(0.0, -0.075, 0.075), area_m2=0.021, holes_m2=0.009, finish="swept",
+        center_m=(0.0, -0.075, 0.075), area_m2=0.021, holes_m2=0.009, finish="grey",
         back_hit=0.0, sees=(("space", 0.7469123), ("p", 0.2395)), space_fraction=0.7469123,
         sky=(("r", 0.0),), earth_view=0.2938605, earth_view_clear=0.2938605,
         geometry={"shape": "rect", "holes": []},
     )  # fmt: skip
     load = ReferenceLoad(
         "hot", "XVV_POS", None, 75.0, "s", Bands(1.0, 0.5, 0.25), Bands(1.0, 0.5, 0.25),
-        {"bol": {"c": 0.4}, "eol": {"c": 0.41}},
+        {"bol": 0.4, "eol": 0.41},
     )  # fmt: skip
     return Resolved(
         graph=FileRef("g", "0" * 64),
@@ -59,7 +69,7 @@ def _resolved() -> Resolved:
         ),
         surfaces=(surf,),
         sky=(SkyShare("r", "f", 0.2222222),),
-        radiation=(RadEntry("rad:a:space", "a", "space", {"c": 0.0125}, {"c": 0.0765}),),
+        radiation=(RadEntry("rad:a:space", "a", "space", 0.0125, 0.0765123456),),
         reference_loads=(load,),
         checks=Checks(1.1e-16, 6.0e-11, 0.0015, 0.0045, 0.0, 2e-16),
     )
@@ -78,12 +88,16 @@ def test_json_is_deterministic_and_parses() -> None:
     assert a == b and a.endswith("}\n") and a.isascii()
     data = json.loads(a)
     assert list(data)[:4] == ["schema", "graph", "environment", "pose"]
-    assert data["schema"] == "tcs-resolved/1"
+    assert data["schema"] == "tcs-resolved/2"
     assert list(data["surfaces"][0]["sees"]) == ["space", "p"]
     assert data["surfaces"][0]["sees"]["space"] == 0.746912
     assert data["conductors"][0]["g_w_per_k"] == 0.739483
     assert "g_w_per_k" not in data["conductors"][1]
-    assert data["reference_loads_w"][0]["absorbed"]["eol"]["c"] == 0.41
+    assert data["reference_loads_w"][0]["absorbed"] == {"bol": 0.4, "eol": 0.41}
+    assert data["radiation"][0]["ea_m2"] == 0.0125
+    assert data["radiation"][0]["g300_w_per_k"] == 0.0765123
+    assert data["nodes"][1]["temp_c"] == {"high": 45.0, "low": -35.0}
+    assert data["surfaces"][0]["finish"] == "grey"
 
 
 def test_one_record_per_line() -> None:

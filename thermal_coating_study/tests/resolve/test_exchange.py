@@ -1,4 +1,4 @@
-"""Tests of tcs.resolve.exchange against gray-body network solutions, sinks, coating life
+"""Tests of tcs.resolve.exchange against gray-body network solutions, sinks, finish life
 and the absorption bookkeeping (rule E3)."""
 
 import math
@@ -9,9 +9,8 @@ import pytest
 from tcs.geometry.cache import GeometrySettings, compute_geometry
 from tcs.geometry.place import SurfaceKind, place
 from tcs.geometry.sky import make_patch, split_all
-from tcs.inputs.graph_schema import NO_PROVENANCE, FixedFinish
+from tcs.inputs.graph_schema import NO_PROVENANCE, Finish
 from tcs.inputs.load import load_environment, load_graph
-from tcs.inputs.study_schema import Coating
 from tcs.resolve.exchange import (
     Exchange,
     Life,
@@ -22,11 +21,12 @@ from tcs.resolve.exchange import (
     surface_optics,
     surface_shares,
 )
+from tcs.settings import Configs
 from tcs.solve import solve_steady
 from tcs.types import SIGMA_W_PER_M2_K4, Network, Node, RadLink
 
 ROOT = Path(__file__).resolve().parents[2]
-COAT = Coating("c", None, None, 0.2, 0.3, 0.85, None, NO_PROVENANCE)
+AGES = Finish("c", 0.2, 0.3, 0.85, None, NO_PROVENANCE)
 
 
 def _ex(
@@ -117,12 +117,13 @@ def test_regions_on_one_node_merge_and_add_to_its_surfaces() -> None:
 
 
 def test_infrared_links_identical_at_both_lives() -> None:
-    """Emittance does not depend on coating life, so the links are identical."""
-    fixed = {"glass": FixedFinish("glass", 0.9, 0.84, NO_PROVENANCE)}
-    finishes = [None, "glass", None]
-    _, e_bol = surface_optics(finishes, fixed, COAT, Life.BOL)
-    a_eol, e_eol = surface_optics(finishes, fixed, COAT, Life.EOL)
+    """Emittance does not depend on life, so the links are identical."""
+    table = {"c": AGES, "glass": Finish("glass", 0.9, 0.9, 0.84, None, NO_PROVENANCE)}
+    finishes = ["c", "glass", "c"]
+    a_bol, e_bol = surface_optics(finishes, table, Life.BOL)
+    a_eol, e_eol = surface_optics(finishes, table, Life.EOL)
     assert np.array_equal(e_bol, e_eol) and a_eol[0] == 0.3 and a_eol[1] == 0.9
+    assert a_bol[0] == 0.2 and a_bol[1] == 0.9 and e_bol[0] == 0.85
     f = np.array([[0.0, 0.3, 0.1, 0.6], [0.2, 0.0, 0.2, 0.6], [0.05, 0.1, 0.0, 0.85]])
     ex = _ex(f, [1.0, 1.5, 2.0], ["a", "b", "c"])
     assert ir_links(ex, e_bol) == ir_links(ex, e_eol)
@@ -133,7 +134,7 @@ def test_sunlit_plate_absorbs_in_the_ratio_of_absorptances() -> None:
     ex = _ex(np.array([[0.0, 1.0]]), [0.04], ["a"])
     out = {}
     for life in (Life.BOL, Life.EOL):
-        alpha, _ = surface_optics([None], {}, COAT, life)
+        alpha, _ = surface_optics(["c"], {"c": AGES}, life)
         out[life] = float(np.array([100.0]) @ absorption(ex, alpha).to_nodes[:, 0])
     assert out[Life.BOL] == pytest.approx(20.0, rel=1e-14)
     assert out[Life.BOL] / out[Life.EOL] == pytest.approx(0.2 / 0.3, rel=1e-14)
@@ -152,12 +153,18 @@ def test_absorbed_plus_lost_is_incident() -> None:
     np.testing.assert_allclose(np.sum(shares, axis=1), 1.0, rtol=1e-12)
 
 
+def test_unknown_finish_is_refused() -> None:
+    """A finish id that the table lacks raises ValueError."""
+    with pytest.raises(ValueError, match="not defined"):
+        surface_optics(["c", "x"], {"c": AGES}, Life.BOL)
+
+
 def test_g300() -> None:
     """g300 = 4 sigma 300^3 ea."""
     assert g300_w_per_k(0.0125) == pytest.approx(4 * SIGMA_W_PER_M2_K4 * 2.7e7 * 0.0125)
 
 
-def test_two_hemispheres_at_one_temperature() -> None:
+def test_two_hemispheres_at_one_temperature(configs: Configs) -> None:
     """Sky regions over both hemispheres on boundary nodes at T: nothing reaches space and
     the unpowered payload settles at T.
 
@@ -187,6 +194,6 @@ def test_two_hemispheres_at_one_temperature() -> None:
     t_k = 250.0
     names = sorted({n for link in links for n in (link.node_a, link.node_b)})
     net_nodes = tuple(Node(n, 1.0, n in ("upper", "lower"), t_k) for n in names)
-    result = solve_steady(Network(net_nodes, (), links), np.zeros(len(names)))
+    result = solve_steady(Network(net_nodes, (), links), np.zeros(len(names)), configs.steady)
     assert result.converged
     np.testing.assert_allclose(result.temps_k, t_k, rtol=1e-9)

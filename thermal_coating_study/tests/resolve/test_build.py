@@ -9,6 +9,7 @@ sqrt(0.24 x 0.76 / 40000) = 0.0021, so the acceptance tolerance of 0.01 is about
 standard errors; the map split adds a few 0.001.
 """
 
+import dataclasses
 import functools
 import json
 from pathlib import Path
@@ -20,10 +21,12 @@ from tcs.geometry.place import PlacedGeometry, place
 from tcs.inputs.env_schema import Environment
 from tcs.inputs.graph_schema import Graph
 from tcs.inputs.load import load_environment, load_graph, load_study
+from tcs.inputs.load_config import DEFAULT_CONFIG_DIR, load_configs
 from tcs.inputs.study_schema import Study
 from tcs.resolve.build import BuildResult, build_resolved, poses_used, reference_points
-from tcs.resolve.refloads import g8_findings
+from tcs.resolve.refloads import flux_params, g8_findings
 from tcs.resolve.resolved import resolved_json
+from tcs.settings import Configs
 from tcs.types import Severity
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,6 +63,24 @@ def _inputs() -> tuple[Graph, Environment, Environment, Study]:
 
 
 @functools.cache
+def _configs() -> Configs:
+    """The installed configuration."""
+    configs = load_configs(DEFAULT_CONFIG_DIR).value
+    assert configs is not None
+    return configs
+
+
+def _build(
+    graph: Graph, env: Environment, study: Study, placed: PlacedGeometry, geo: GeometryResult
+) -> BuildResult:
+    """build_resolved with fixed hashes and the installed configuration."""
+    cfg = _configs()
+    return build_resolved(
+        graph, env, study, placed, geo, ("g" * 64, "e" * 64), cfg.geometry, cfg.loads
+    )
+
+
+@functools.cache
 def _traced(
     env_name: str, pose: str, rays: int, dirs: int
 ) -> tuple[PlacedGeometry, GeometryResult]:
@@ -76,7 +97,7 @@ def _built(env_name: str, pose: str, rays: int, dirs: int) -> BuildResult:
     graph, on, tr, study = _inputs()
     env = on if env_name == "on_facility" else tr
     placed, geo = _traced(env_name, pose, rays, dirs)
-    return build_resolved(graph, env, study, placed, geo, ("g" * 64, "e" * 64))
+    return _build(graph, env, study, placed, geo)
 
 
 def test_reference_view_factors() -> None:
@@ -125,8 +146,23 @@ def test_reference_loads_shading_and_lives() -> None:
     port75 = next(r for r in loads if r.surface == "port_outer" and r.beta_deg == 75)
     assert port75.incident_clear.solar > 1.0
     assert port75.incident.solar == 0.0
-    assert port75.absorbed["eol"]["az93"] > port75.absorbed["bol"]["az93"]
+    assert port75.absorbed["eol"] > port75.absorbed["bol"]
     assert len(loads) == 2 * 40
+
+
+def test_flux_params_solar_value() -> None:
+    """Explicit solar is kept; otherwise the window maximum (high) or minimum (low)."""
+    _, _, _, study = _inputs()
+    high = flux_params(study, "high_olr")
+    assert high.solar_w_per_m2 == pytest.approx(1407.6502701568897, rel=1e-12)
+    assert (high.name, high.albedo, high.olr_w_per_m2) == ("high_olr", 0.22, 274.0)
+    low = flux_params(study, "low_albedo")
+    assert low.solar_w_per_m2 == pytest.approx(1316.6315951590095, rel=1e-12)
+    for fixed in (1414.0, 0.0):
+        sets = dict(study.flux_sets)
+        sets["low_albedo"] = dataclasses.replace(sets["low_albedo"], solar_w_per_m2=fixed)
+        explicit = dataclasses.replace(study, flux_sets=sets)
+        assert flux_params(explicit, "low_albedo").solar_w_per_m2 == fixed
 
 
 def test_g8_rule() -> None:
@@ -139,20 +175,41 @@ def test_g8_rule() -> None:
 
 
 def test_totals_and_earth_view() -> None:
-    """Areas swept and fixed; the clear Earth view of a side face is 0.294."""
+    """Payload area; the clear Earth view of a side face is 0.294; finishes are ids."""
     r = _built("on_facility", "operating", 40000, 1000).resolved
-    assert r.totals["area_fixed_m2"] == pytest.approx(0.0258475, rel=1e-5)
-    assert r.totals["area_swept_m2"] == pytest.approx(0.230202, rel=1e-5)
+    assert r.totals["area_m2"] == pytest.approx(0.0258475 + 0.230202, rel=1e-5)
+    assert "area_swept_m2" not in r.totals and "area_fixed_m2" not in r.totals
     port = next(s for s in r.surfaces if s.id == "port_outer")
     assert port.earth_view_clear == pytest.approx(0.2939, abs=5e-4)
-    assert port.finish == "swept" and port.origin == "payload"
+    assert port.finish == "silver_teflon_10mil" and port.origin == "payload"
+
+
+def test_resolved_file_without_coating_keys() -> None:
+    """Numbers for radiation, absorbed per life, temp_c per side, numerics from the config."""
+    data = json.loads(resolved_json(_built("on_facility", "operating", 40000, 1000).resolved))
+    assert data["schema"] == "tcs-resolved/2"
+    geo = _configs().geometry
+    assert data["numerics"]["rays_per_surface"] == geo.rays_per_surface
+    assert data["numerics"]["ray_seed"] == geo.ray_seed
+    assert data["numerics"]["visibility_directions"] == geo.visibility_directions
+    assert data["numerics"]["visibility_points_per_surface"] == geo.visibility_points_per_surface
+    for link in data["radiation"]:
+        assert isinstance(link["ea_m2"], float) and isinstance(link["g300_w_per_k"], float)
+    for row in data["reference_loads_w"]:
+        assert set(row["absorbed"]) == {"bol", "eol"}
+        assert isinstance(row["absorbed"]["bol"], float)
+    facility = next(n for n in data["nodes"] if n["id"] == "facility")
+    assert facility["temp_c"] == {"high": 45.0, "low": -35.0}
+    assert all(s["finish"] != "swept" for s in data["surfaces"])
 
 
 def test_poses_used() -> None:
-    """Poses the cases use, in first-use order (inherited through at for transient cases)."""
+    """The poses the environment declares, else every pose of the graph."""
     graph, on, tr, _ = _inputs()
+    assert on.poses is None
     assert poses_used(graph, on) == ("operating", "stowed")
     assert poses_used(graph, tr) == ("stowed",)
+    assert poses_used(graph, dataclasses.replace(tr, poses=None)) == ("operating", "stowed")
 
 
 def test_free_environment_frame() -> None:
@@ -169,6 +226,6 @@ def test_same_inputs_same_bytes() -> None:
     """Two builds of the same traced geometry give identical text."""
     graph, _, tr, study = _inputs()
     placed, geo = _traced("transfer", "stowed", 4000, 300)
-    a = resolved_json(build_resolved(graph, tr, study, placed, geo, ("a", "b")).resolved)
-    b = resolved_json(build_resolved(graph, tr, study, placed, geo, ("a", "b")).resolved)
+    a = resolved_json(_build(graph, tr, study, placed, geo).resolved)
+    b = resolved_json(_build(graph, tr, study, placed, geo).resolved)
     assert a == b

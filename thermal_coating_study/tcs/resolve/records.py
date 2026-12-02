@@ -6,8 +6,9 @@ Non-obvious behaviour:
     - The ``mount`` conductor (payload mount node to the environment node) is listed after
       the graph's conductors and before the environment's; an environment without a
       ``mount`` lists none (adiabatic).
-    - Areas are net areas (holes subtracted). ``area_swept_m2`` sums payload surfaces
-      without a fixed finish, ``area_fixed_m2`` the others; near surfaces count in neither.
+    - Areas are net areas (holes subtracted). The ``totals`` area ``area_m2`` sums the
+      payload surfaces; near surfaces do not count.
+    - ``temp_c`` of a boundary node is keyed by side (``high``, ``low``), in that order.
     - ``surface_geometry`` writes the placed kernel shape and its holes in the site frame
       for the viewer (rect: corner and edges; disc: centre, normal, radius; cylinder:
       centre, axis, radius, length, side).
@@ -29,7 +30,7 @@ from ..inputs.derive import (
 )
 from ..inputs.env_schema import Environment, EnvNodeKind
 from ..inputs.graph_schema import ConductorDef, Graph, Limits, Material
-from ..types import FloatArray, k_to_c
+from ..types import FloatArray, Side, k_to_c
 from .resolved import JsonValue, ResolvedConductor, ResolvedNode, coord, sig
 
 
@@ -60,6 +61,14 @@ def _limits(limits: Limits | None) -> dict[str, float]:
     return out
 
 
+def _side_temps_c(temps_k: dict[Side, float]) -> dict[str, float]:
+    """Boundary temperatures by side word in deg C, ``high`` before ``low``.
+
+    Inputs: temps_k (dict[Side, float]): K by side. Outputs: dict[str, float].
+    """
+    return {s.value.lower(): k_to_c(temps_k[s]) for s in (Side.HIGH, Side.LOW) if s in temps_k}
+
+
 def node_records(graph: Graph, env: Environment, placed: PlacedGeometry) -> list[ResolvedNode]:
     """Payload nodes, then environment nodes.
 
@@ -86,7 +95,7 @@ def node_records(graph: Graph, env: Environment, placed: PlacedGeometry) -> list
         )
     for e in env.nodes:
         boundary = e.kind is EnvNodeKind.BOUNDARY
-        temps = {} if e.temp is None else {k: k_to_c(v) for k, v in e.temp.temps_k.items()}
+        temps = {} if e.temp is None else _side_temps_c(e.temp.temps_k)
         out.append(
             ResolvedNode(
                 id=e.id,
@@ -145,21 +154,11 @@ def conductor_records(graph: Graph, env: Environment) -> list[ResolvedConductor]
 def totals_record(graph: Graph, placed: PlacedGeometry) -> dict[str, JsonValue]:
     """The ``totals`` block. Inputs: graph; placed. Outputs: dict[str, JsonValue]."""
     t = graph_totals(graph)
-    swept = sum(
-        surface_area(p.surface)
-        for p in placed.surfaces
-        if p.kind is SurfaceKind.PAYLOAD and p.finish is None
-    )
-    fixed = sum(
-        surface_area(p.surface)
-        for p in placed.surfaces
-        if p.kind is SurfaceKind.PAYLOAD and p.finish is not None
-    )
+    area = sum(surface_area(p.surface) for p in placed.surfaces if p.kind is SurfaceKind.PAYLOAD)
     return {
         "mass_kg": sig(t.mass_kg),
         "c_j_per_k": sig(t.c_j_per_k),
-        "area_swept_m2": sig(swept),
-        "area_fixed_m2": sig(fixed),
+        "area_m2": sig(area),
         "power_w": {k: sig(v) for k, v in t.power_w.items()},
     }
 

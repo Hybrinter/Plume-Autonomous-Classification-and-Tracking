@@ -1,5 +1,5 @@
 """Data classes of the resolved graph and their deterministic text (spec 5.9, schema
-``tcs-resolved/1``), plus the view-factor matrix as CSV.
+``tcs-resolved/2``), plus the view-factor matrix as CSV.
 
 Layout of the JSON text: one top-level key per line in a fixed order; a top-level list
 holds one record per line; keys inside a record keep a fixed order. Numbers are rounded
@@ -11,17 +11,22 @@ depends on the dict order of a run: the same inputs give the same bytes.
 Records the spec's example does not show (decided here):
     - ``frame``: the attitude (station) or orientation (free) that ``sees``, ``sky``,
       ``earth_view`` and ``radiation`` are given for.
-    - ``numerics``: rays per surface, seed, visibility directions and the geometry cache
+    - ``numerics``: the trace settings of ``configs/geometry.json`` (rays per surface,
+      seed, visibility directions, visibility points per surface) and the geometry cache
       key of the trace used.
     - ``nodes``: payload nodes and environment nodes (``origin``), boundary nodes with
-      ``temp_c`` per flux set, diffusion environment nodes with ``c_j_per_k``.
+      ``temp_c`` per side (``high``, ``low``), diffusion environment nodes with
+      ``c_j_per_k``.
     - ``conductors``: a switched conductor has ``switch`` instead of ``g_w_per_k``.
     - ``surfaces``: ``origin`` (payload or near), ``sky`` (share of the view per region),
       ``earth_view_clear`` (closed form, no blockage; ``earth_view`` is with visibility
       and regions) and ``geometry`` (the placed shape and holes in the site frame, for the
       viewer).
-    - ``reference_loads_w``: one record per point and surface; ``absorbed`` is the power the
-      surface absorbs at each life and coating, all bands, with reflections (R11).
+    - ``surfaces``: ``finish`` is always a finish id (every surface names one).
+    - ``radiation``: ``ea_m2`` and ``g300_w_per_k`` are numbers (one set of finishes).
+    - ``reference_loads_w``: one record per point and surface; ``absorbed`` maps each life
+      (``bol``, ``eol``) to the power the surface absorbs, all bands, with reflections
+      (R11).
     - ``checks``: ``max_back_hit`` and ``bookkeeping_error`` (rule E3) besides the spec's.
 
 Classes: FileRef, ResolvedNode, ResolvedConductor, ResolvedSurface, SkyShare, RadEntry,
@@ -37,7 +42,7 @@ from dataclasses import dataclass
 
 from .exchange import Exchange
 
-SCHEMA = "tcs-resolved/1"
+SCHEMA = "tcs-resolved/2"
 
 type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
 
@@ -106,7 +111,7 @@ class ResolvedConductor:
 class ResolvedSurface:
     """A surface. Fields: id, node, origin, shape (str); normal, axis (tuple | None);
     center_m (tuple[float, float, float]); area_m2, holes_m2 (float); finish (str):
-    ``swept`` or a fixed finish id; back_hit (float); sees (tuple[(str, float), ...]);
+    finish id; back_hit (float); sees (tuple[(str, float), ...]);
     space_fraction (float); sky (tuple[(str, float), ...]); earth_view,
     earth_view_clear (float); geometry (dict[str, JsonValue]).
     """
@@ -141,15 +146,15 @@ class SkyShare:
 
 @dataclass(frozen=True, slots=True)
 class RadEntry:
-    """A radiation link. Fields: id, a, b (str); ea_m2, g300_w_per_k (dict[str, float]) per
-    coating id.
+    """A radiation link. Fields: id, a, b (str); ea_m2 (float): area factor, m2;
+    g300_w_per_k (float): the link linearised at 300 K.
     """
 
     id: str
     a: str
     b: str
-    ea_m2: dict[str, float]
-    g300_w_per_k: dict[str, float]
+    ea_m2: float
+    g300_w_per_k: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,8 +171,8 @@ class ReferenceLoad:
     """Loads of one surface at one reference point.
 
     Fields: flux (str); attitude (str | None); orientation (int | None); beta_deg (float);
-    surface (str); incident, incident_clear (Bands); absorbed (dict[str, dict[str,
-    float]]): life (``bol`` / ``eol``) -> coating -> W.
+    surface (str); incident, incident_clear (Bands); absorbed (dict[str, float]): life
+    (``bol`` / ``eol``) -> W.
     """
 
     flux: str
@@ -177,7 +182,7 @@ class ReferenceLoad:
     surface: str
     incident: Bands
     incident_clear: Bands
-    absorbed: dict[str, dict[str, float]]
+    absorbed: dict[str, float]
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,10 +297,7 @@ def _reference(r: ReferenceLoad) -> dict[str, JsonValue]:
     out["surface"] = r.surface
     out["incident"] = _bands(r.incident)
     out["incident_clear"] = _bands(r.incident_clear)
-    out["absorbed"] = {
-        life: {c: share(v) for c, v in by_coating.items()}
-        for life, by_coating in r.absorbed.items()
-    }
+    out["absorbed"] = {life: share(v) for life, v in r.absorbed.items()}
     return out
 
 
@@ -324,8 +326,8 @@ def resolved_dict(r: Resolved) -> dict[str, JsonValue]:
                 "id": e.id,
                 "a": e.a,
                 "b": e.b,
-                "ea_m2": {k: sig(v) for k, v in e.ea_m2.items()},
-                "g300_w_per_k": {k: sig(v) for k, v in e.g300_w_per_k.items()},
+                "ea_m2": sig(e.ea_m2),
+                "g300_w_per_k": sig(e.g300_w_per_k),
             }
             for e in r.radiation
         ],

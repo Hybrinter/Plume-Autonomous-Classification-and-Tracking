@@ -1,27 +1,36 @@
-"""Point conditions + coating + life -> ``Network`` and ``LoadSchedule`` (spec 5.6 steps
-6 to 8, 5.7; notes R7, R10, R11, R12, R13, R33).
+"""Point -> ``Network`` and ``LoadSchedule`` (spec 3.1, 3.2; notes R7, R10, R11, R12, R13,
+R33).
 
-``Assembler`` holds one environment (graph, environment, study and the traced geometry
-of every pose) and builds the solver input of any point. It reuses work: the geometry
-is traced once (``EnvSetup``), the load view once per pose and frame, the incident loads
-once per (pose, frame, beta, flux set) (a small LRU, so the caller should take all
-lives and coatings of a point together), and only the absorption matrices and the
-infrared links change per coating and life.
+``Assembler`` holds one environment (graph, environment, study, configuration and the
+traced geometry of every pose) and builds the solver input of any ``Point``. It reuses
+work: the geometry is traced once (``EnvSetup``), the load view once per pose and frame,
+the incident loads once per (pose, frame, beta, flux set) (an LRU of ``LRU_SIZE``
+entries), the absorption matrices once per (pose, orientation, life) and the infrared
+links once per (pose, orientation).
 
 Network (node order): payload nodes in graph order (diffusion, heat capacity from the
 mass items), environment nodes in file order (boundary nodes at the temperature of the
-case's flux set, diffusion nodes with their heat capacity), then ``space`` (boundary, at
-``space_temp_k``). Sky-region nodes are environment boundary nodes; with ``space`` they
-are the black sinks of the exchange (R7). Conductors: the graph's (switches mapped to
-``ThermalSwitch``), ``mount`` (payload mount node to the environment node), the
-environment's. Radiation: ``exchange.ir_links`` of the coating's emittances.
+side of the point's flux set, diffusion nodes with their heat capacity), then ``space``
+(boundary, at ``space_temp_k``). Sky-region nodes are environment boundary nodes; with
+``space`` they are the black sinks of the exchange (R7). Conductors: the graph's
+(switches mapped to ``ThermalSwitch``), ``mount`` (payload mount node to the environment
+node), the environment's. Radiation: ``exchange.ir_links`` of the finish emittances.
 
 Loads: per band the incident power per surface (flux x net area) times the absorption
-matrix of that band (R11), summed into nodes; plus the power of the schedule's modes.
-The load schedule is periodic with the orbit period; its samples are the flux grid plus
-the 1 s step samples of the power (R13); the flux is interpolated linearly and
-periodically at the extra samples. The steady loads are ``network.steady_loads`` of that
-schedule: the orbit mean of the absorbed loads plus the time-weighted mean power (R12).
+matrix of that band at the point's life (R11), summed into nodes; plus the power of the
+schedule's modes. The load schedule is periodic with the orbit period; its samples are
+the flux grid plus the 1 s step samples of the power (R13); the flux is interpolated
+linearly and periodically at the extra samples. The steady loads are the orbit mean of
+the absorbed loads plus the time-weighted mean power (R12).
+
+Constant power (``steady_problem``): the caller gives the environment loads per node and
+a graph mode; the problem has no schedule, and its mode plan is that of a constant
+schedule in that mode. A point without a schedule (a bound case) uses this path;
+``flux_bands`` does not need the schedule either.
+
+LRU size. A hot bound takes 11 betas for 3 flux sets (33 incident entries); ``LRU_SIZE``
+64 covers that with room. One entry holds three (T, S) float64 arrays: at 1440 samples and
+38 surfaces about 1.3 MB, so a full cache holds about 84 MB.
 
 Frames: a station environment uses ``station_frames(attitude)``; a free one
 ``free_frames(orientation)``. The exchange depends on the orientation only in a free
@@ -30,7 +39,7 @@ environment with sky regions (``build.exchange_for`` per orientation).
 Classes: EnvSetup, Problem, Bands, Assembler. Functions: periodic_interp, periodic_mean,
 node_names, output_nodes.
 
-Satisfies: spec 5.6 steps 6 to 8, 5.7, notes R7, R10, R11, R12, R13, R33.
+Satisfies: spec 3.1, 3.2, 4.2, 4.3, notes R7, R10, R11, R12, R13, R33.
 """
 
 from collections import OrderedDict
@@ -47,30 +56,31 @@ from ..cases.envload import (
     prepare_view,
     station_frames,
 )
+from ..env import orbit_period_s
 from ..geometry.cache import GeometryResult
 from ..geometry.place import PlacedGeometry, kernel_regions
 from ..inputs.derive import conductor_g_w_per_k, node_heat_capacity_j_per_k
 from ..inputs.env_schema import Environment, EnvNodeKind
-from ..inputs.graph_schema import ConductorDef, FixedFinish, Graph
-from ..inputs.study_schema import Coating, Study
-from ..resolve.build import exchange_for
+from ..inputs.graph_schema import ConductorDef, Graph
+from ..inputs.study_schema import Study
+from ..resolve.build import exchange_for, finish_table
 from ..resolve.exchange import (
     SPACE,
     Absorption,
     Exchange,
-    Life,
     absorption,
     gebhart_full,
     ir_links,
     surface_optics,
 )
 from ..resolve.refloads import flux_params
-from ..types import Conductor, FloatArray, LoadSchedule, Network, Node, RadLink
-from .points import Conditions, is_free
-from .schedule import ModePlan, mode_plan, power_at, sample_times
+from ..settings import Configs
+from ..types import Conductor, FloatArray, Life, LoadSchedule, Network, Node, RadLink
+from .point import Point, is_free
+from .schedule import ModePlan, mode_plan, node_power, power_at, sample_times
 
 DEFAULT_START_K: float = 293.15
-LRU_SIZE: int = 16
+LRU_SIZE: int = 64
 
 FrameKey = tuple[str, int | str]
 
@@ -79,23 +89,27 @@ FrameKey = tuple[str, int | str]
 class EnvSetup:
     """One environment ready to assemble.
 
-    Inputs: graph (Graph); env (Environment); study (Study); geometry (dict[str,
-        tuple[PlacedGeometry, GeometryResult]]): by pose, every pose the cases use.
+    Inputs: graph (Graph); env (Environment); study (Study); configs (Configs): every
+        numerical setting (the flux samples per orbit come from ``configs.loads``);
+        geometry (dict[str, tuple[PlacedGeometry, GeometryResult]]): by pose, every pose
+        the points use.
     """
 
     graph: Graph
     env: Environment
     study: Study
+    configs: Configs
     geometry: dict[str, tuple[PlacedGeometry, GeometryResult]]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Problem:
-    """Solver input of one point, coating and life.
+    """Solver input of one point.
 
     Inputs: network (Network); schedule (LoadSchedule | None): periodic loads, None when
-        only the steady state is needed; mean_loads_w (FloatArray, (N,)): steady loads;
-        plan (ModePlan); beta_deg, altitude_m (float): for the sunlit flag;
+        only the steady state is needed or the power is constant; mean_loads_w
+        (FloatArray, (N,)): steady loads; plan (ModePlan); beta_deg, altitude_m (float):
+        for the sunlit flag;
         mount_index (int | None): conductor index of ``mount``; outputs (tuple[int,
         ...]): indices of the nodes written to the tables; e3_error (float): largest
         relative bookkeeping error of the two bands (rule E3).
@@ -186,68 +200,81 @@ class Assembler:
         self.names = node_names(setup.graph, setup.env)
         self.index = {name: i for i, name in enumerate(self.names)}
         self.regions = kernel_regions(setup.env)
-        fixed: dict[str, FixedFinish] = dict(setup.graph.finishes)
-        fixed.update(setup.env.finishes)
-        self.fixed = fixed
+        self.finishes = finish_table(setup.graph, setup.env)
         self._views: dict[tuple[str, FrameKey], LoadView] = {}
         self._exchanges: dict[tuple[str, int | None], Exchange] = {}
-        self._absorb: dict[tuple[str, int | None, str, Life], tuple[Absorption, Absorption]] = {}
-        self._links: dict[tuple[str, int | None, str], tuple[RadLink, ...]] = {}
+        self._absorb: dict[tuple[str, int | None, Life], tuple[Absorption, Absorption]] = {}
+        self._links: dict[tuple[str, int | None], tuple[RadLink, ...]] = {}
         self._incident: OrderedDict[tuple[str, FrameKey, float, str], SurfaceLoads] = OrderedDict()
         outs = output_nodes(setup.graph, setup.env)
         self.outputs = tuple(self.index[name] for name in outs)
 
-    def frames(self, cond: Conditions) -> tuple[FrameKey, Frames]:
-        """Frame key and frames of a point. Inputs: cond. Outputs: (FrameKey, Frames)."""
+    def frames(self, point: Point) -> tuple[FrameKey, Frames]:
+        """Frame key and frames of a point.
+
+        Inputs: point (Point). Outputs: (FrameKey, Frames).
+        Notes: a free environment without an orientation uses orientation 0; a station
+            environment without an attitude raises ValueError.
+        """
         if is_free(self.setup.env):
-            k = cond.orientation if cond.orientation is not None else 0
+            k = point.orientation if point.orientation is not None else 0
             return ("O", k), free_frames(k)
-        if cond.attitude is None:
+        if point.attitude is None:
             raise ValueError("a station environment needs an attitude for every case.")
-        return ("A", cond.attitude.value), station_frames(cond.attitude)
+        return ("A", point.attitude.value), station_frames(point.attitude)
 
     def _geo(self, pose: str) -> tuple[PlacedGeometry, GeometryResult]:
-        """Placed geometry and trace of a pose. Inputs: pose. Outputs: tuple."""
+        """Placed geometry and trace of a pose. Inputs: pose (str). Outputs: tuple."""
         if pose not in self.setup.geometry:
             raise ValueError(f"pose '{pose}' was not traced; it is not used by any case.")
         return self.setup.geometry[pose]
 
-    def exchange_key(self, cond: Conditions) -> tuple[str, int | None]:
-        """Key of the exchange of a point (pose and, if it matters, the orientation)."""
-        if is_free(self.setup.env) and self.setup.env.sky:
-            return cond.pose, cond.orientation if cond.orientation is not None else 0
-        return cond.pose, None
+    def exchange_key(self, point: Point) -> tuple[str, int | None]:
+        """Key of the exchange of a point: the pose and, if it matters, the orientation.
 
-    def exchange(self, cond: Conditions) -> Exchange:
-        """Exchange matrix of a point (cached). Inputs: cond. Outputs: Exchange."""
-        key = self.exchange_key(cond)
+        Inputs: point (Point). Outputs: tuple[str, int | None].
+        """
+        if is_free(self.setup.env) and self.setup.env.sky:
+            return point.pose, point.orientation if point.orientation is not None else 0
+        return point.pose, None
+
+    def exchange(self, point: Point) -> Exchange:
+        """Exchange matrix of a point (cached). Inputs: point (Point). Outputs: Exchange."""
+        key = self.exchange_key(point)
         if key not in self._exchanges:
-            placed, geo = self._geo(cond.pose)
-            self._exchanges[key] = exchange_for(placed, geo, self.setup.env, self.frames(cond)[1])
+            placed, geo = self._geo(point.pose)
+            frames = self.frames(point)[1]
+            self._exchanges[key] = exchange_for(placed, geo, self.setup.env, frames)
         return self._exchanges[key]
 
-    def view(self, cond: Conditions) -> LoadView:
-        """Load view of a point (cached per pose and frame). Outputs: LoadView."""
-        fkey, frames = self.frames(cond)
-        key = (cond.pose, fkey)
+    def view(self, point: Point) -> LoadView:
+        """Load view of a point (cached per pose and frame).
+
+        Inputs: point (Point). Outputs: LoadView.
+        """
+        fkey, frames = self.frames(point)
+        key = (point.pose, fkey)
         if key not in self._views:
-            geo = self._geo(cond.pose)[1]
+            geo = self._geo(point.pose)[1]
             altitude = self.setup.study.orbit.altitude_m
             self._views[key] = prepare_view(geo.visibility, frames, self.regions, altitude)
         return self._views[key]
 
-    def incident(self, cond: Conditions) -> SurfaceLoads:
-        """Incident flux of a point (LRU cache). Inputs: cond. Outputs: SurfaceLoads."""
-        key = (cond.pose, self.frames(cond)[0], float(cond.beta_deg), cond.flux)
+    def incident(self, point: Point) -> SurfaceLoads:
+        """Incident flux of a point (LRU cache by pose, frame, beta and flux set).
+
+        Inputs: point (Point). Outputs: SurfaceLoads.
+        """
+        key = (point.pose, self.frames(point)[0], float(point.beta_deg), point.flux)
         if key in self._incident:
             self._incident.move_to_end(key)
             return self._incident[key]
         study = self.setup.study
         loads = incident_loads(
-            self.view(cond),
-            cond.beta_deg,
-            flux_params(study, cond.flux),
-            study.numerics.flux_steps_per_orbit,
+            self.view(point),
+            point.beta_deg,
+            flux_params(study, point.flux),
+            self.setup.configs.loads.flux_steps_per_orbit,
             study.orbit.albedo_sza_correction,
             False,
         )
@@ -256,48 +283,60 @@ class Assembler:
             self._incident.popitem(last=False)
         return loads
 
-    def _finishes(self, pose: str) -> list[str | None]:
-        """Fixed finish per placed surface. Inputs: pose. Outputs: list[str | None]."""
+    def _surface_finishes(self, pose: str) -> list[str]:
+        """Finish id per placed surface. Inputs: pose (str). Outputs: list[str]."""
         return [p.finish for p in self._geo(pose)[0].surfaces]
 
-    def absorptions(
-        self, cond: Conditions, coating: Coating, life: Life
-    ) -> tuple[Absorption, Absorption]:
-        """Absorption matrices of the solar and the infrared band (cached).
+    def absorptions(self, point: Point) -> tuple[Absorption, Absorption]:
+        """Absorption matrices of the solar and the infrared band at the point's life.
 
-        Inputs: cond; coating; life. Outputs: (solar, infrared) Absorption.
+        Inputs: point (Point). Outputs: (solar, infrared) Absorption.
+        Notes: cached by pose, orientation (where it matters) and life.
         """
-        ekey = self.exchange_key(cond)
-        key = (ekey[0], ekey[1], coating.id, life)
+        ekey = self.exchange_key(point)
+        key = (ekey[0], ekey[1], point.life)
         if key not in self._absorb:
-            ex = self.exchange(cond)
-            alpha, eps = surface_optics(self._finishes(cond.pose), self.fixed, coating, life)
+            ex = self.exchange(point)
+            finishes = self._surface_finishes(point.pose)
+            alpha, eps = surface_optics(finishes, self.finishes, point.life)
             self._absorb[key] = (absorption(ex, alpha), absorption(ex, eps))
         return self._absorb[key]
 
-    def links(self, cond: Conditions, coating: Coating) -> tuple[RadLink, ...]:
-        """Infrared links of a point and coating (cached; emittance has no life)."""
-        ekey = self.exchange_key(cond)
-        key = (ekey[0], ekey[1], coating.id)
+    def _emittances(self, point: Point) -> FloatArray:
+        """Emittance per placed surface (no life). Inputs: point. Outputs: FloatArray, (S,)."""
+        finishes = self._surface_finishes(point.pose)
+        return surface_optics(finishes, self.finishes, Life.BOL)[1]
+
+    def links(self, point: Point) -> tuple[RadLink, ...]:
+        """Infrared links of a point (cached by pose and orientation; emittance has no life).
+
+        Inputs: point (Point). Outputs: tuple[RadLink, ...].
+        """
+        key = self.exchange_key(point)
         if key not in self._links:
-            _, eps = surface_optics(self._finishes(cond.pose), self.fixed, coating, Life.BOL)
-            self._links[key] = ir_links(self.exchange(cond), eps)
+            self._links[key] = ir_links(self.exchange(point), self._emittances(point))
         return self._links[key]
 
-    def space_factors(self, cond: Conditions, coating: Coating) -> FloatArray:
+    def space_factors(self, point: Point) -> FloatArray:
         """``eps_i A_i B[i, space]`` of every real surface (for net flows to space).
 
-        Inputs: cond; coating. Outputs: FloatArray, (S,), m^2.
+        Inputs: point (Point). Outputs: FloatArray, (S,), m^2.
         """
-        ex = self.exchange(cond)
-        _, eps = surface_optics(self._finishes(cond.pose), self.fixed, coating, Life.BOL)
+        ex = self.exchange(point)
+        eps = self._emittances(point)  # np.ndarray[float64, (S,)]
         b = gebhart_full(ex, eps)  # np.ndarray[float64, (S, S + K)]
         out: FloatArray = eps * ex.areas_m2 * b[:, len(ex.ids)]
         return out
 
-    def network(self, cond: Conditions, coating: Coating) -> Network:
-        """Network of a point and coating (see module notes). Outputs: Network."""
+    def network(self, point: Point) -> Network:
+        """Network of a point (see module notes).
+
+        Inputs: point (Point). Outputs: Network.
+        Notes: a boundary node takes its temperature of the side of the point's flux set;
+            raises ValueError when it has none.
+        """
         graph, env, study = self.setup.graph, self.setup.env, self.setup.study
+        side = study.flux_sets[point.flux].side
         nodes: list[Node] = [
             Node(n.id, node_heat_capacity_j_per_k(n, graph.materials), False, DEFAULT_START_K)
             for n in graph.nodes
@@ -305,9 +344,10 @@ class Assembler:
         for e in env.nodes:
             if e.kind is EnvNodeKind.BOUNDARY:
                 temps = e.temp.temps_k if e.temp is not None else {}
-                if cond.flux not in temps:
-                    raise ValueError(f"node '{e.id}' has no temperature for flux '{cond.flux}'.")
-                nodes.append(Node(e.id, 0.0, True, temps[cond.flux]))
+                if side not in temps:
+                    word = side.value.lower()
+                    raise ValueError(f"node '{e.id}' has no temperature for side '{word}'.")
+                nodes.append(Node(e.id, 0.0, True, temps[side]))
             else:
                 cap = e.heat_capacity_j_per_k if e.heat_capacity_j_per_k is not None else 0.0
                 nodes.append(Node(e.id, cap, False, DEFAULT_START_K))
@@ -321,7 +361,7 @@ class Assembler:
             )
         for c in env.conductors:
             conductors.append(self._conductor(c, graph))
-        return Network(tuple(nodes), tuple(conductors), self.links(cond, coating))
+        return Network(tuple(nodes), tuple(conductors), self.links(point))
 
     @staticmethod
     def _conductor(c: ConductorDef, graph: Graph) -> Conductor:
@@ -339,16 +379,17 @@ class Assembler:
         return out
 
     def flux_bands(
-        self, cond: Conditions, coating: Coating, life: Life
+        self, point: Point
     ) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray, float]:
         """Absorbed load per node and band on the flux grid, and the E3 error.
 
-        Inputs: cond; coating; life.
-        Outputs: (t_s (T,), solar (T, N), albedo (T, N), earth_ir (T, N), e3 (float)).
+        Inputs: point (Point): its schedule and duty are not used.
+        Outputs: (t_s (T,), solar (T, N), albedo (T, N), earth_ir (T, N), e3 (float)),
+            W per network node; the three bands are kept separate.
         """
-        inc = self.incident(cond).incident
-        areas = self.exchange(cond).areas_m2  # np.ndarray[float64, (S,)]
-        a_sol, a_ir = self.absorptions(cond, coating, life)
+        inc = self.incident(point).incident
+        areas = self.exchange(point).areas_m2  # np.ndarray[float64, (S,)]
+        a_sol, a_ir = self.absorptions(point)
         m_sol, m_ir = self._to_network(a_sol), self._to_network(a_ir)
         p_dir = inc.solar_w_per_m2 * areas  # np.ndarray[float64, (T, S)]
         p_alb = inc.albedo_w_per_m2 * areas  # np.ndarray[float64, (T, S)]
@@ -363,68 +404,108 @@ class Assembler:
         earth_ir = p_ir @ a_ir.to_nodes @ m_ir  # np.ndarray[float64, (T, N)]
         return inc.t_s, solar, albedo, earth_ir, e3
 
-    def plan(self, cond: Conditions) -> ModePlan:
-        """Mode plan of a point. Inputs: cond. Outputs: ModePlan."""
-        period = self.incident(cond).incident.period_s
-        return mode_plan(self.setup.study, cond.schedule, cond.duty, cond.beta_deg, period)
+    def plan(self, point: Point) -> ModePlan:
+        """Mode plan of a point.
 
-    def bands_at(self, cond: Conditions, coating: Coating, life: Life, times: FloatArray) -> Bands:
+        Inputs: point (Point). Outputs: ModePlan.
+        Notes: raises ValueError for a point without a schedule (use ``steady_problem``).
+        """
+        if point.schedule is None:
+            raise ValueError("a point without a schedule has no mode plan; give a mode.")
+        period = self.incident(point).incident.period_s
+        return mode_plan(self.setup.study, point.schedule, point.duty, point.beta_deg, period)
+
+    def bands_at(self, point: Point, times: FloatArray) -> Bands:
         """Absorbed loads per surface and band, and power, at given times (heat-flow tables).
 
-        Inputs: cond; coating; life; times (FloatArray, (M,)), s from orbit noon.
+        Inputs: point (Point); times (FloatArray, (M,)), s from orbit noon.
         Outputs: Bands.
         Notes: the surface loads are mapped from the incident loads on the flux grid and
             then interpolated; interpolation is linear, so their sum per node equals the
-            node loads of ``problem`` at the same times to rounding.
+            node loads of ``problem`` at the same times to rounding. Needs a schedule.
         """
-        inc = self.incident(cond).incident
-        areas = self.exchange(cond).areas_m2  # np.ndarray[float64, (S,)]
-        a_sol, a_ir = self.absorptions(cond, coating, life)
+        inc = self.incident(point).incident
+        areas = self.exchange(point).areas_m2  # np.ndarray[float64, (S,)]
+        a_sol, a_ir = self.absorptions(point)
         s_sol, s_ir = a_sol.to_surfaces, a_ir.to_surfaces  # np.ndarray[float64, (S, S)]
         period = inc.period_s
         return Bands(
             periodic_interp(inc.t_s, (inc.solar_w_per_m2 * areas) @ s_sol, period, times),
             periodic_interp(inc.t_s, (inc.albedo_w_per_m2 * areas) @ s_sol, period, times),
             periodic_interp(inc.t_s, (inc.earth_ir_w_per_m2 * areas) @ s_ir, period, times),
-            power_at(self.plan(cond), self.setup.graph, self.names, times),
+            power_at(self.plan(point), self.setup.graph, self.names, times),
         )
 
-    def sample_times(self, cond: Conditions) -> tuple[FloatArray, float]:
+    def sample_times(self, point: Point) -> tuple[FloatArray, float]:
         """Sample times of the load schedule of a point and the period.
 
-        Inputs: cond. Outputs: (FloatArray, (M,), period (float)).
+        Inputs: point (Point). Outputs: (FloatArray, (M,), period (float)).
         """
-        inc = self.incident(cond).incident
-        return sample_times(inc.t_s, self.plan(cond)), inc.period_s
+        inc = self.incident(point).incident
+        return sample_times(inc.t_s, self.plan(point)), inc.period_s
 
-    def problem(
-        self, cond: Conditions, coating: Coating, life: Life, with_schedule: bool
-    ) -> Problem:
-        """Solver input of one point, coating and life.
+    def _mount_index(self, network: Network) -> int | None:
+        """Conductor index of ``mount``. Inputs: network. Outputs: int | None."""
+        return next((i for i, c in enumerate(network.conductors) if c.name == "mount"), None)
 
-        Inputs: cond; coating; life; with_schedule (bool): False leaves the periodic
-            schedule out (steady solves only).
+    def problem(self, point: Point, with_schedule: bool) -> Problem:
+        """Solver input of one point with its power schedule.
+
+        Inputs: point (Point): needs a schedule; with_schedule (bool): False leaves the
+            periodic schedule out (steady solves only).
         Outputs: Problem.
         """
-        t_s, solar, albedo, earth_ir, e3 = self.flux_bands(cond, coating, life)
-        period = self.incident(cond).incident.period_s
-        plan = self.plan(cond)
+        t_s, solar, albedo, earth_ir, e3 = self.flux_bands(point)
+        period = self.incident(point).incident.period_s
+        plan = self.plan(point)
         env_load = solar + albedo + earth_ir  # np.ndarray[float64, (T, N)]
         times = sample_times(t_s, plan)  # np.ndarray[float64, (M,)]
         q = periodic_interp(t_s, env_load, period, times)  # np.ndarray[float64, (M, N)]
         q = q + power_at(plan, self.setup.graph, self.names, times)
         mean = periodic_mean(times, q, period)  # np.ndarray[float64, (N,)]
         schedule = LoadSchedule(times, q, period) if with_schedule else None
-        network = self.network(cond, coating)
-        mount = next((i for i, c in enumerate(network.conductors) if c.name == "mount"), None)
+        network = self.network(point)
         return Problem(
             network=network,
             schedule=schedule,
             mean_loads_w=mean,
             plan=plan,
-            beta_deg=cond.beta_deg,
+            beta_deg=point.beta_deg,
             altitude_m=self.setup.study.orbit.altitude_m,
-            mount_index=mount,
+            mount_index=self._mount_index(network),
             outputs=self.outputs,
             e3_error=e3,
+        )
+
+    def steady_problem(
+        self, point: Point, env_loads_w: FloatArray, mode: str, e3_error: float
+    ) -> Problem:
+        """Solver input of constant environment loads and the constant power of one mode.
+
+        Inputs: point (Point): its schedule and duty are not used; env_loads_w
+            (FloatArray, (N,)): absorbed environment loads, W, in network node order;
+            mode (str): graph power mode (``off`` or a mode the graph does not list gives
+            zero power); e3_error (float): E3 error of the bands the loads come from.
+        Outputs: Problem: ``schedule`` None, ``mean_loads_w`` = env_loads_w + mode power,
+            ``plan`` that of a constant schedule in ``mode`` (``duty_actual`` None).
+        Notes: raises ValueError when ``env_loads_w`` is not (N,).
+        """
+        loads = np.asarray(env_loads_w, dtype=np.float64)  # np.ndarray[float64, (N,)]
+        if loads.shape != (len(self.names),):
+            raise ValueError(f"env_loads_w has shape {loads.shape}; expected ({len(self.names)},)")
+        study = self.setup.study
+        period = orbit_period_s(study.orbit.altitude_m)
+        plan = ModePlan(mode, mode, 0.5 * period, period, None)
+        mean = loads + node_power(self.setup.graph, mode, self.names)  # (N,)
+        network = self.network(point)
+        return Problem(
+            network=network,
+            schedule=None,
+            mean_loads_w=mean,
+            plan=plan,
+            beta_deg=point.beta_deg,
+            altitude_m=study.orbit.altitude_m,
+            mount_index=self._mount_index(network),
+            outputs=self.outputs,
+            e3_error=e3_error,
         )

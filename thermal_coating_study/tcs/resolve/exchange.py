@@ -1,5 +1,5 @@
 """Radiative exchange of a placed geometry: the full view-factor matrix with black sinks,
-infrared node links per coating, and the absorption matrices of each band (notes R7,
+infrared node links, and the absorption matrices of each band (notes R7,
 R11, R33; spec 5.6 steps 6 and 8).
 
 Columns. Real surfaces (payload and near, in trace order) then the black sinks: ``space``
@@ -25,21 +25,41 @@ Absorption (``absorption``, R11). For incident power P_i on surface i, node n ab
 keeps the same shares per real surface (before the sum into nodes), so that the power a
 surface absorbs, ``sum_i P_i to_surfaces[i, j]``, can be reported per surface.
 
-Classes: Life, Exchange, Absorption. Functions: build_exchange, gebhart_full, ir_links,
+Optics (``surface_optics``). Every surface names a finish; the absorptance is that of the
+finish at the life of the point, the emittance does not change with life.
+
+``Life`` is defined in ``tcs.types`` and imported here for the callers of this module.
+
+Classes: Exchange, Absorption. Functions: build_exchange, gebhart_full, ir_links,
 absorption, surface_optics, g300_w_per_k.
 
 Satisfies: spec 5.6 steps 6 and 8, notes R7, R11, R33.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
-from ..inputs.graph_schema import FixedFinish
-from ..inputs.study_schema import Coating
+from ..inputs.graph_schema import Finish
 from ..radiation import gebhart
 from ..types import SIGMA_W_PER_M2_K4, FloatArray, Life, RadLink
+
+__all__ = [
+    "SPACE",
+    "T_LINEAR_K",
+    "Absorption",
+    "Exchange",
+    "Life",
+    "absorption",
+    "build_exchange",
+    "g300_w_per_k",
+    "gebhart_full",
+    "ir_links",
+    "sink_nodes",
+    "surface_optics",
+    "surface_shares",
+]
 
 SPACE = "space"
 T_LINEAR_K: float = 300.0
@@ -215,42 +235,23 @@ def absorption(ex: Exchange, absorptivity: FloatArray) -> Absorption:
     return Absorption(names, to_nodes, lost, to_surfaces)
 
 
-def coating_absorptance(coating: Coating, life: Life) -> float:
-    """Absorptance of a coating at a life.
-
-    Inputs: coating (Coating); life (Life). Outputs: float.
-    Notes: raises ValueError when the value is missing (rule S5 reports it first).
-    """
-    value = coating.absorptance_bol if life is Life.BOL else coating.absorptance_eol
-    if value is None:
-        raise ValueError(f"coating '{coating.id}': no {life.value.lower()} absorptance")
-    return value
-
-
 def surface_optics(
-    finishes: Sequence[str | None],
-    fixed: dict[str, FixedFinish],
-    coating: Coating,
-    life: Life,
+    finishes: Sequence[str], table: Mapping[str, Finish], life: Life
 ) -> tuple[FloatArray, FloatArray]:
-    """Absorptance and emittance of every surface for one coating and life.
+    """Absorptance and emittance of every surface at one life.
 
-    Inputs: finishes (Sequence[str | None]): fixed finish id per surface, None for the
-    swept coating; fixed (dict[str, FixedFinish]): the graph's and the environment's
-    finishes merged; coating (Coating); life (Life).
+    Inputs: finishes (Sequence[str]): finish id per surface; table (Mapping[str,
+        Finish]): the graph's and the environment's finishes merged; life (Life).
     Outputs: (absorptance, emittance), FloatArray (S,) each.
     Notes: raises ValueError for an unknown finish id (rule S4 reports it first).
     """
     alpha = np.empty(len(finishes), dtype=np.float64)  # np.ndarray[float64, (S,)]
     eps = np.empty(len(finishes), dtype=np.float64)  # np.ndarray[float64, (S,)]
-    coat_alpha = coating_absorptance(coating, life)
     for i, finish in enumerate(finishes):
-        if finish is None:
-            alpha[i], eps[i] = coat_alpha, coating.emittance
-        elif finish in fixed:
-            alpha[i], eps[i] = fixed[finish].absorptance, fixed[finish].emittance
-        else:
+        record = table.get(finish)
+        if record is None:
             raise ValueError(f"finish '{finish}' is not defined; add it to 'finishes'")
+        alpha[i], eps[i] = record.absorptance(life), record.emittance
     return alpha, eps
 
 

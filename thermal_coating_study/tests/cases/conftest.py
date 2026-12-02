@@ -1,18 +1,27 @@
 """Shared fixtures of the case tests: small hand-written graphs, environments and studies
-in a temporary folder, and their EnvSetup (traced with few rays, no cache).
+in a temporary folder, their EnvSetup (traced with few rays, no cache) and ready points.
+
+Flux sets of the bench study (added to the installed six): ``bench_high`` (side high,
+solar 1414 W/m2, no albedo, 1e-9 W/m2 Earth infrared, since rule S5 wants it above 0) and
+``bench_low`` (side low, solar 1322 W/m2, albedo 0.16, OLR 200 W/m2).
 
 Benches:
     - ``chain``: payload nodes a (1 kJ/K, 10 W in mode ``on``) and b (2 kJ/K, mount node),
-      conductor a-b 0.5 W/K, mount b to boundary ``sink`` 0.25 W/K (20 C hot, 0 C cold).
+      conductor a-b 0.5 W/K, mount b to boundary ``sink`` 0.25 W/K (20 C high, 0 C low).
       b has one surface with absorptance and emittance 0: conduction only.
     - ``plate``: one payload node with one 0.1 m x 0.1 m plate facing -y (the Sun at beta
-      +90 in XVV_POS), the swept coating, no conductor; flux set ``hot`` with no albedo
-      and 1e-9 W/m2 Earth infrared (rule S5 wants it above 0). Equilibrium
+      +90 in XVV_POS), finish ``az93`` (absorptance 0.15 bol, 0.16 eol, emittance 0.87),
+      no conductor; flux set ``bench_high``. Equilibrium
       ``(a S / (e sigma) + T_space^4)^(1/4)``.
     - ``corner``: two payload nodes, wall (plate facing -y, 2 W in mode ``on``) and floor
       (plate facing +z in front of the wall), both grey (absorptance 0.3, emittance 0.5),
       conductor 0.02 W/K; the plates see each other, so each absorbs reflections of the
-      other's loads. A steady case at beta 60 and an orbit case at beta 0.
+      other's loads. Points at beta 60 and beta 0, schedule ``win``.
+
+Points (fixtures ``chain_points``, ``plate_points``, ``corner_points``): dicts by name of
+``Point`` objects in XVV_POS, pose ``p``, flux ``bench_high``, life ``bol``; the names
+are those of the cases the benches had before (``st_<beta>``, ``orb_<beta>``).
+``make_point`` builds any other point of a setup.
 """
 
 import copy
@@ -23,13 +32,18 @@ from typing import Any
 
 import pytest
 from tcs.cases.assemble import EnvSetup
+from tcs.cases.point import Point, schedule_duty
 from tcs.geometry.cache import GeometrySettings, compute_geometry
 from tcs.geometry.place import place
 from tcs.inputs.load import load_inputs
 from tcs.resolve.build import poses_used
+from tcs.settings import Configs
+from tcs.types import Attitude, Life, Severity
 
 ROOT = Path(__file__).resolve().parents[2]
 T = "ASSUMED"
+HIGH = "bench_high"
+LOW = "bench_low"
 
 CHAIN_GRAPH: dict[str, Any] = {
     "schema": "tcs-graph/1", "name": "chain", "description": "two nodes", "frame": "body",
@@ -53,37 +67,25 @@ CHAIN_ENV: dict[str, Any] = {
     "attitude": {"kind": "station"}, "mount": {"to": "sink", "g_w_per_k": 0.25, "tag": T},
     "finishes": {},
     "nodes": [{"id": "sink", "kind": "boundary",
-               "temp_c": {"hot": 20.0, "cold": 0.0, "tag": T}, "surfaces": []}],
+               "temp_c": {"high": 20.0, "low": 0.0, "tag": T}, "surfaces": []}],
     "conductors": [], "sky": [],
-    "cases": [
-        {"id": "st", "kind": "steady_sweep", "pose": "p", "attitude": "XVV_POS", "flux": "hot",
-         "schedule": "on", "beta_deg": [0, 45]},
-        {"id": "orb", "kind": "cyclic_sweep", "pose": "p", "attitude": "XVV_POS",
-         "flux": "hot", "schedule": "win", "beta_deg": [0, 30],
-         "time_charts": [{"beta_deg": 0}, {"pick": "min_hot_margin"}]},
-        {"id": "tr", "kind": "transient", "at": {"case": "st", "where": {"beta_deg": 0}},
-         "start": {"uniform_c": 0.0}, "duration_h": 5.0},
-    ],
-    "bars": [{"id": "all", "hot_cases": ["st", "orb"], "cold_cases": ["orb"]}],
-    "heatflow": [{"case": "orb", "pick": "min_hot_margin"}],
 }  # fmt: skip
 
 PLATE_GRAPH: dict[str, Any] = {
     "schema": "tcs-graph/1", "name": "plate", "description": "one plate", "frame": "body",
     "materials": {"m": {"cp_j_per_kg_k": 900.0, "tag": T}},
-    "finishes": {}, "poses": {"p": {"note": "as written"}}, "power": [],
+    "finishes": {"az93": {"absorptance": {"bol": 0.15, "eol": 0.16}, "emittance": 0.87,
+                          "tag": T}},
+    "poses": {"p": {"note": "as written"}}, "power": [],
     "nodes": [{"id": "pl", "mass": [{"material": "m", "mass_kg": 0.05, "tag": T}],
                "surfaces": [{"id": "face", "normal": "-y", "x_m": [0.0, 0.1], "y_m": 0.0,
-                             "z_m": [0.0, 0.1], "tag": T}]}],
+                             "z_m": [0.0, 0.1], "finish": "az93", "tag": T}]}],
     "conductors": [],
 }  # fmt: skip
 
 PLATE_ENV: dict[str, Any] = {
     "schema": "tcs-env/1", "name": "sun", "description": "d", "frame": "f",
     "attitude": {"kind": "station"}, "finishes": {}, "nodes": [], "conductors": [], "sky": [],
-    "cases": [{"id": "st", "kind": "steady_sweep", "pose": "p", "attitude": "XVV_POS",
-               "flux": "hot", "schedule": "off", "beta_deg": [90]}],
-    "bars": [], "heatflow": [],
 }  # fmt: skip
 
 
@@ -107,28 +109,33 @@ CORNER_GRAPH: dict[str, Any] = {
 CORNER_ENV: dict[str, Any] = {
     "schema": "tcs-env/1", "name": "sun", "description": "d", "frame": "f",
     "attitude": {"kind": "station"}, "finishes": {}, "nodes": [], "conductors": [], "sky": [],
-    "cases": [{"id": "st", "kind": "steady_sweep", "pose": "p", "attitude": "XVV_POS",
-               "flux": "hot", "schedule": "win", "duty": [0.3], "beta_deg": [60]},
-              {"id": "orb", "kind": "cyclic_sweep", "pose": "p", "attitude": "XVV_POS",
-               "flux": "hot", "schedule": "win", "beta_deg": [0]}],
-    "bars": [], "heatflow": [],
 }  # fmt: skip
 
 
 def study_dict() -> dict[str, Any]:
-    """The installed study with the bench schedules, few rays and no albedo correction."""
+    """The installed study with the bench schedules and flux sets, no albedo correction."""
     study: dict[str, Any] = json.loads((ROOT / "study.json").read_text("utf-8"))
     study["schedules"] = {
         "off": {"kind": "constant", "mode": "off"},
         "on": {"kind": "constant", "mode": "on"},
         "win": {"kind": "noon_window", "on_mode": "on", "off_mode": "off", "duty": 0.3},
     }
-    study["numerics"]["rays_per_surface"] = 2000
-    study["numerics"]["visibility_directions"] = 200
     study["orbit"]["albedo_sza_correction"] = False
-    study["flux_sets"]["hot"]["albedo"] = 0.0
-    study["flux_sets"]["hot"]["olr_w_per_m2"] = 1e-9
-    return study
+    study["flux_sets"][HIGH] = {
+        "side": "high",
+        "solar_w_per_m2": 1414.0,
+        "albedo": 0.0,
+        "olr_w_per_m2": 1e-9,
+        "tag": T,
+    }
+    study["flux_sets"][LOW] = {
+        "side": "low",
+        "solar_w_per_m2": 1322.0,
+        "albedo": 0.16,
+        "olr_w_per_m2": 200.0,
+        "tag": T,
+    }
+    return study  # fmt: skip
 
 
 Bench = tuple[Path, Path, Path]
@@ -148,9 +155,10 @@ def write_bench(
     return g, e, s
 
 
-def setup_of(bench: Bench) -> EnvSetup:
+def setup_of(bench: Bench, configs: Configs) -> EnvSetup:
     """Load a bench and trace its geometry (2000 rays, 200 directions, no cache)."""
     inputs = load_inputs(bench[0], [bench[1]], bench[2])
+    assert not [f for f in inputs.findings if f.severity is Severity.ERROR], inputs.findings
     graph, study = inputs.graph, inputs.study
     assert graph is not None and study is not None and inputs.environments
     env = inputs.environments[0]
@@ -159,7 +167,20 @@ def setup_of(bench: Bench) -> EnvSetup:
     for pose in poses_used(graph, env):
         placed = place(graph, env, pose)
         geometry[pose] = (placed, compute_geometry(placed.kernel(), settings))
-    return EnvSetup(graph, env, study, geometry)
+    return EnvSetup(graph, env, study, configs, geometry)
+
+
+def point_of(
+    setup: EnvSetup,
+    beta_deg: float,
+    schedule: str | None,
+    flux: str = HIGH,
+    life: Life = Life.BOL,
+) -> Point:
+    """A bench point in XVV_POS, pose p; the duty is that of the schedule in the study."""
+    duty = None if schedule is None else schedule_duty(setup.study, schedule)
+    return Point(setup.env.name, "p", Attitude.XVV_POS, None, float(beta_deg), flux,
+                 schedule, duty, life)  # fmt: skip
 
 
 @pytest.fixture
@@ -177,15 +198,42 @@ def plate(tmp_path: Path) -> Bench:
 
 
 @pytest.fixture
-def chain_setup(chain: Bench) -> EnvSetup:
+def chain_setup(chain: Bench, configs: Configs) -> EnvSetup:
     """EnvSetup of the chain bench."""
-    return setup_of(chain)
+    return setup_of(chain, configs)
 
 
 @pytest.fixture
-def plate_setup(plate: Bench) -> EnvSetup:
+def plate_setup(plate: Bench, configs: Configs) -> EnvSetup:
     """EnvSetup of the plate bench."""
-    return setup_of(plate)
+    return setup_of(plate, configs)
+
+
+@pytest.fixture
+def make_point() -> Callable[..., Point]:
+    """The bench point builder ``point_of(setup, beta, schedule, flux, life)``."""
+    return point_of
+
+
+@pytest.fixture
+def chain_points(chain_setup: EnvSetup) -> dict[str, Point]:
+    """Points of the chain bench: schedule on at beta 0 and 45, win at beta 0 and 30."""
+    s = chain_setup
+    return {"st_0": point_of(s, 0.0, "on"), "st_45": point_of(s, 45.0, "on"),
+            "orb_0": point_of(s, 0.0, "win"), "orb_30": point_of(s, 30.0, "win")}  # fmt: skip
+
+
+@pytest.fixture
+def plate_points(plate_setup: EnvSetup) -> dict[str, Point]:
+    """Points of the plate bench: schedule off at beta 90."""
+    return {"st_90": point_of(plate_setup, 90.0, "off")}
+
+
+@pytest.fixture
+def corner_points(corner_setup: EnvSetup) -> dict[str, Point]:
+    """Points of the corner bench: schedule win at beta 60 and at beta 0."""
+    s = corner_setup
+    return {"st_60": point_of(s, 60.0, "win"), "orb_0": point_of(s, 0.0, "win")}
 
 
 @pytest.fixture
@@ -201,7 +249,7 @@ def chain_dicts() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
 
 
 @pytest.fixture
-def corner_setup(tmp_path: Path) -> EnvSetup:
+def corner_setup(tmp_path: Path, configs: Configs) -> EnvSetup:
     """EnvSetup of the corner bench."""
     return setup_of(write_bench(tmp_path / "in", copy.deepcopy(CORNER_GRAPH),
-                                copy.deepcopy(CORNER_ENV), study_dict()))  # fmt: skip
+                                copy.deepcopy(CORNER_ENV), study_dict()), configs)  # fmt: skip

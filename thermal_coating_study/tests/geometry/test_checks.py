@@ -113,7 +113,7 @@ def test_g3_coplanar_overlap() -> None:
     node = next(x for x in g["nodes"] if x["id"] == "kick_port_rest")
     node["surfaces"].append(
         {"id": "port_patch", "normal": "-y", "x_m": [-0.09, -0.06], "y_m": -0.075,
-         "z_m": [0.01, 0.02], "tag": "ASSUMED"}
+         "z_m": [0.01, 0.02], "finish": "silver_teflon_10mil", "tag": "ASSUMED"}
     )  # fmt: skip
     found = _static(g, RAW_ENV)
     assert _rules(found) == {"G3"} and len(found) == 1
@@ -126,7 +126,7 @@ def test_g3_not_raised_for_a_shared_edge() -> None:
     node = next(x for x in g["nodes"] if x["id"] == "kick_port_rest")
     node["surfaces"].append(
         {"id": "port_tab", "normal": "-y", "x_m": [0.1, 0.12], "y_m": -0.075,
-         "z_m": [0.0, 0.15], "tag": "ASSUMED"}
+         "z_m": [0.0, 0.15], "finish": "silver_teflon_10mil", "tag": "ASSUMED"}
     )  # fmt: skip
     assert _static(g, RAW_ENV) == []
 
@@ -170,7 +170,7 @@ def test_g5_missing_inner_face() -> None:
 
 def _ps(surface: Surface, kind: SurfaceKind) -> PlacedSurface:
     """A placed surface on a node named after it."""
-    return PlacedSurface(surface, surface.id, kind, None, f"t.json:{surface.id}")
+    return PlacedSurface(surface, surface.id, kind, "grey", f"t.json:{surface.id}")
 
 
 def test_g6_near_row_above_one() -> None:

@@ -10,7 +10,13 @@ loads at orientation 0 and at the orientation named by ``reference_loads`` (once
 Reference loads (and rules G8 and E3) are computed by ``refloads``; this module raises
 the E3 finding from their largest bookkeeping error.
 
-Functions: poses_used, reference_frame, reference_points, exchange_for, build_resolved.
+Poses (``poses_used``): the poses an environment declares (``poses``), else every pose of
+the graph. The radiation links use the emittances of the finishes, which do not change
+with life. The ``numerics`` block takes the trace settings from ``GeometryConfig``; the
+flux samples per orbit of the reference loads come from ``LoadsConfig``.
+
+Functions: poses_used, finish_table, reference_frame, reference_points, exchange_for,
+build_resolved.
 
 Satisfies: spec 5.6 steps 5 to 8, 5.9, rules G8, E3 (reference points); notes R7, R10,
 R11, R20.
@@ -33,9 +39,10 @@ from ..geometry.checks import sky_agreement
 from ..geometry.place import PlacedGeometry, SurfaceKind, kernel_regions
 from ..geometry.shapes import ShapeKind, holes_area, shape_center, shape_normal, surface_area
 from ..geometry.sky import sphere_shares, split_all
-from ..inputs.env_schema import AttitudeKind, Case, Environment
-from ..inputs.graph_schema import FixedFinish, Graph
+from ..inputs.env_schema import AttitudeKind, Environment
+from ..inputs.graph_schema import Finish, Graph
 from ..inputs.study_schema import Study
+from ..settings import GeometryConfig, LoadsConfig
 from ..types import Attitude, Finding, FloatArray, Severity
 from .exchange import (
     Exchange,
@@ -46,7 +53,7 @@ from .exchange import (
     surface_optics,
 )
 from .records import conductor_records, node_records, shape_word, surface_geometry, totals_record
-from .refloads import E3_REL, RefOut, RefPoint, reference_point
+from .refloads import E3_REL, RefContext, RefOut, RefPoint, reference_point
 from .resolved import (
     Checks,
     FileRef,
@@ -73,27 +80,16 @@ class BuildResult:
     findings: tuple[Finding, ...]
 
 
-def _case_pose(env: Environment, case: Case, depth: int = 0) -> str | None:
-    """Pose of a case after inheritance through ``at``. Outputs: str | None."""
-    if case.pose is not None or not case.at or depth > len(env.cases):
-        return case.pose
-    for other in env.cases:
-        if other.id == case.at[0].case:
-            return _case_pose(env, other, depth + 1)
-    return None
-
-
 def poses_used(graph: Graph, env: Environment) -> tuple[str, ...]:
-    """Poses the cases of an environment use, in first-use order.
+    """Poses that can occur in an environment.
 
-    Inputs: graph; env. Outputs: tuple[str, ...]; every graph pose when no case names one.
+    Inputs: graph (Graph); env (Environment).
+    Outputs: tuple[str, ...]: ``env.poses`` in file order when the environment declares
+        them, else every pose of the graph in file order.
     """
-    out: list[str] = []
-    for case in env.cases:
-        pose = _case_pose(env, case)
-        if pose is not None and pose in graph.poses and pose not in out:
-            out.append(pose)
-    return tuple(out) if out else tuple(graph.poses)
+    if env.poses is not None:
+        return tuple(env.poses)
+    return tuple(graph.poses)
 
 
 def reference_frame(env: Environment) -> RefPoint:
@@ -179,7 +175,7 @@ def _surfaces(
                 center_m=_t(shape_center(shape)),
                 area_m2=surface_area(p.surface),
                 holes_m2=holes_area(p.surface),
-                finish="swept" if p.finish is None else p.finish,
+                finish=p.finish,
                 back_hit=float(geo.trace.back_hit[i]),
                 sees=_sees(ex, i),
                 space_fraction=float(ex.f[i, n_s]),
@@ -197,33 +193,36 @@ def _t(values: FloatArray) -> tuple[float, float, float]:
     return float(values[0]), float(values[1]), float(values[2])
 
 
-def _fixed(graph: Graph, env: Environment) -> dict[str, FixedFinish]:
-    """Fixed finishes of the graph and the environment merged. Outputs: dict."""
+def finish_table(graph: Graph, env: Environment) -> dict[str, Finish]:
+    """Finishes of the graph and the environment merged (the environment's win a clash).
+
+    Inputs: graph (Graph); env (Environment). Outputs: dict[str, Finish].
+    """
     out = dict(graph.finishes)
     out.update(env.finishes)
     return out
 
 
 def _radiation(
-    ex: Exchange, finishes: list[str | None], fixed: dict[str, FixedFinish], study: Study
+    ex: Exchange, finishes: tuple[str, ...], table: dict[str, Finish]
 ) -> tuple[RadEntry, ...]:
-    """Infrared links per coating merged by link id (emittance does not depend on life).
+    """Infrared links of the finishes (emittance does not depend on life).
 
-    Outputs: tuple[RadEntry, ...] sorted by id; a coating without the link gets 0.
+    Inputs: ex (Exchange); finishes (tuple[str, ...]): finish id per surface; table.
+    Outputs: tuple[RadEntry, ...] sorted by id.
     """
-    per: dict[str, dict[str, float]] = {}
-    ends: dict[str, tuple[str, str]] = {}
-    for coating in study.coatings:
-        _, eps = surface_optics(finishes, fixed, coating, Life.BOL)
-        for link in ir_links(ex, eps):
-            per.setdefault(link.name, {})[coating.id] = link.area_factor_m2
-            ends[link.name] = (link.node_a, link.node_b)
-    out: list[RadEntry] = []
-    for name in sorted(per):
-        ea = {c.id: per[name].get(c.id, 0.0) for c in study.coatings}
-        g = {k: g300_w_per_k(v) for k, v in ea.items()}
-        out.append(RadEntry(name, ends[name][0], ends[name][1], ea, g))
-    return tuple(out)
+    _, eps = surface_optics(finishes, table, Life.BOL)
+    links = sorted(ir_links(ex, eps), key=lambda link: link.name)
+    return tuple(
+        RadEntry(
+            link.name,
+            link.node_a,
+            link.node_b,
+            link.area_factor_m2,
+            g300_w_per_k(link.area_factor_m2),
+        )
+        for link in links
+    )
 
 
 def build_resolved(
@@ -233,12 +232,15 @@ def build_resolved(
     placed: PlacedGeometry,
     geo: GeometryResult,
     hashes: tuple[str, str],
+    geometry_cfg: GeometryConfig,
+    loads_cfg: LoadsConfig,
 ) -> BuildResult:
     """Resolve one environment and pose.
 
     Inputs: graph; env; study; placed (PlacedGeometry of ``placed.pose``); geo
     (GeometryResult of that placement); hashes (tuple[str, str]): SHA-256 of the graph
-    and environment files (R16).
+    and environment files (R16); geometry_cfg (GeometryConfig): written to
+    ``numerics``; loads_cfg (LoadsConfig): flux samples per orbit.
     Outputs: BuildResult.
     Notes: assumes inputs without static ERROR findings; raises ValueError otherwise.
     """
@@ -247,8 +249,8 @@ def build_resolved(
     ref = reference_frame(env)
     ex = exchange_for(placed, geo, env, ref.frames)
     view = prepare_view(geo.visibility, ref.frames, regions, altitude)
-    finishes = [p.finish for p in placed.surfaces]
-    fixed = _fixed(graph, env)
+    finishes = tuple(p.finish for p in placed.surfaces)
+    table = finish_table(graph, env)
     acc = RefOut([], [], 0.0)
     if env.reference_loads is not None:
         for point in reference_points(env):
@@ -258,8 +260,9 @@ def build_resolved(
                 if point is ref
                 else prepare_view(geo.visibility, point.frames, regions, altitude)
             )
+            steps = loads_cfg.flux_steps_per_orbit
+            ctx = RefContext(placed, p_ex, study, finishes, table, steps)
             for beta in env.reference_loads.beta_deg:
-                ctx = (placed, p_ex, study, finishes, fixed)
                 reference_point(acc, ctx, point, p_view, beta, env.reference_loads.flux)
     if acc.worst > E3_REL:
         message = (
@@ -278,9 +281,10 @@ def build_resolved(
         pose=placed.pose,
         frame=frame,
         numerics={
-            "rays_per_surface": tr.rays_per_surface,
-            "seed": tr.seed,
-            "visibility_directions": int(geo.visibility.directions.shape[0]),
+            "rays_per_surface": geometry_cfg.rays_per_surface,
+            "ray_seed": geometry_cfg.ray_seed,
+            "visibility_directions": geometry_cfg.visibility_directions,
+            "visibility_points_per_surface": geometry_cfg.visibility_points_per_surface,
             "geometry_key": geo.key,
         },
         totals=totals_record(graph, placed),
@@ -288,7 +292,7 @@ def build_resolved(
         conductors=tuple(conductor_records(graph, env)),
         surfaces=tuple(_surfaces(placed, geo, ex, env, view)),
         sky=tuple(SkyShare(r.id, r.node, float(shares[k])) for k, r in enumerate(env.sky)),
-        radiation=_radiation(ex, finishes, fixed, study),
+        radiation=_radiation(ex, finishes, table),
         reference_loads=tuple(acc.rows),
         checks=Checks(
             row_sum_error=tr.row_sum_error,

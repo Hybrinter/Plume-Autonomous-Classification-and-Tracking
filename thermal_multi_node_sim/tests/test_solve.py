@@ -1,25 +1,32 @@
 """Tests for tcs.solve: steady, branch, transient and cyclic solvers.
 
-The last four tests are independent review checks (a Radau reference, a cycle energy
-balance, an analytic load step, an analytic periodic mean).
+Four tests after the switch tests are independent review checks (a Radau reference, a
+cycle energy balance, an analytic load step, an analytic periodic mean). The tests at the
+end compare the compiled time-step kernel with the Python path and check where it hands
+steps back to Python.
 """
 
 import dataclasses
 import math
 import time
+from collections.abc import Callable
 
 import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
+from tcs import accel, solve
 from tcs.network import (
+    CompiledNetwork,
+    compile_network,
     conductor_flows,
+    link_conductances,
     loads_at_times,
     node_residual,
     radiation_flows,
     schedule_at,
     steady_loads,
 )
-from tcs.settings import Configs
+from tcs.settings import Configs, IntegratorConfig
 from tcs.solve import (
     OrbitStepper,
     solve_cyclic,
@@ -38,6 +45,7 @@ from tcs.types import (
     RadLink,
     SwitchSense,
     ThermalSwitch,
+    TransientResult,
 )
 
 
@@ -422,6 +430,7 @@ def test_performance_20_nodes(configs: Configs) -> None:
     period = 93.0 * 60.0
     ts = np.linspace(0.0, period, 120, endpoint=False)  # np.ndarray[float64, (M,)]
     q = np.outer(1.0 + 0.5 * np.sin(2 * math.pi * ts / period), loads)  # (M, N)
+    solve_transient(net, LoadSchedule(ts, q, period), res.temps_k, 60.0, 15.0, configs.integrator)
     t0 = time.perf_counter()
     solve_transient(net, LoadSchedule(ts, q, period), res.temps_k, period, 15.0, configs.integrator)
     t_orbit = time.perf_counter() - t0
@@ -611,8 +620,8 @@ def test_orbit_stepper_part_orbit_matches_transient(configs: Configs) -> None:
     )
 
 
-def test_solve_cyclic_equals_manual_stepper_loop(configs: Configs) -> None:
-    """solve_cyclic and a manual OrbitStepper loop give bit-identical arrays."""
+def test_solve_cyclic_equals_manual_stepper_loop(configs: Configs, kernel: str) -> None:
+    """solve_cyclic and a manual OrbitStepper loop give bit-identical arrays (both kernels)."""
     net, sched, start = _orbit_case()
     out = solve_cyclic(net, sched, _DT_S, 1.0e-12, 4, configs.steady, configs.integrator, start)
     stepper = OrbitStepper(net, sched, start, _DT_S, configs.integrator)
@@ -656,3 +665,347 @@ def test_orbit_stepper_rejects_bad_use(configs: Configs) -> None:
         stepper.step()
     with pytest.raises(ValueError):
         stepper.step_to(0.5 * _P_S)
+
+
+# Compiled time-step kernel against the Python path (speed-up spec 8.2).
+
+_KERNEL_TOL_K = 1.0e-11
+
+_AdvanceCalls = list[tuple[float, int]]
+
+
+def _need_numba() -> None:
+    """Skip the test when the compiled kernel cannot run."""
+    if not accel.numba_available():
+        pytest.skip(f"Numba is not available: {accel.fallback_reason()}")
+
+
+def _record_advance(monkeypatch: pytest.MonkeyPatch) -> _AdvanceCalls:
+    """Record (t1, depth) of every call of solve._advance, the recursive ones included."""
+    calls: _AdvanceCalls = []
+    real = solve._advance
+
+    def wrapped(
+        cn: CompiledNetwork,
+        schedule: LoadSchedule,
+        temps_n: FloatArray,
+        hist: solve._History,
+        t0: float,
+        t1: float,
+        loads_new: FloatArray,
+        depth: int,
+        cfg: IntegratorConfig,
+    ) -> FloatArray:
+        """Record the call and run the real _advance."""
+        calls.append((t1, depth))
+        return real(cn, schedule, temps_n, hist, t0, t1, loads_new, depth, cfg)
+
+    monkeypatch.setattr(solve, "_advance", wrapped)
+    return calls
+
+
+def _split_steps(calls: _AdvanceCalls) -> list[float]:
+    """End times of the depth-0 calls that were split (followed by a deeper call)."""
+    nexts = [*calls[1:], (0.0, 0)]
+    return [t for (t, d), nxt in zip(calls, nexts, strict=True) if d == 0 and nxt[1] > 0]
+
+
+def _top_steps(calls: _AdvanceCalls) -> list[float]:
+    """End times of the depth-0 calls (with the kernel: the hand-backs)."""
+    return [t for t, d in calls if d == 0]
+
+
+def _both[T](
+    run: Callable[[], T], monkeypatch: pytest.MonkeyPatch
+) -> tuple[T, T, list[float], list[float]]:
+    """Run with the Python path, then the kernel; return both, Python splits, hand-backs."""
+    _need_numba()
+    calls = _record_advance(monkeypatch)
+    accel.set_disabled(True)
+    try:
+        ref = run()
+    finally:
+        accel.set_disabled(False)
+    splits = _split_steps(calls)
+    calls.clear()
+    new = run()
+    return ref, new, splits, _top_steps(calls)
+
+
+def _periodic_loads(n: int, nodes: int, period: float, seed: int) -> LoadSchedule:
+    """Periodic schedule of random sinusoids on the first n nodes, sampled every 60 s."""
+    rng = np.random.default_rng(seed)
+    ts = np.arange(0.0, period, 60.0)  # np.ndarray[float64, (M,)]
+    q = np.zeros((ts.size, nodes))  # np.ndarray[float64, (M, N)]
+    for i in range(n):
+        q[:, i] = rng.uniform(0.0, 8.0) * (1.0 + np.sin(2.0 * math.pi * ts / period + i))
+    return LoadSchedule(ts, q, period)
+
+
+@pytest.mark.parametrize(("seed", "n_free"), [(1, 3), (5, 12), (9, 30)])
+def test_kernel_transient_matches_python(
+    seed: int, n_free: int, configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transient of random networks of several sizes: within 1e-11 K, no hand-back."""
+    net = _random_net(seed, n_free)
+    sched = _periodic_loads(n_free, n_free + 2, 5400.0, seed)
+    start = np.append(np.linspace(250.0, 330.0, n_free), [T_SPACE_K, 290.0])
+
+    def run() -> FloatArray:
+        """Two periods of transient."""
+        out = solve_transient(net, sched, start, 10800.0, 15.0, configs.integrator)
+        return out.temps_k
+
+    ref, new, splits, backs = _both(run, monkeypatch)
+    assert ref.shape == new.shape
+    assert np.max(np.abs(ref - new)) <= _KERNEL_TOL_K
+    assert splits == [] and backs == []
+
+
+def test_kernel_orbit_stepper_and_cyclic_match_python(
+    configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OrbitStepper over several orbits and solve_cyclic agree with the Python path."""
+    net = _random_net(5, 12)
+    sched = _periodic_loads(12, 14, 5400.0, 2)
+    start = np.append(np.full(12, 300.0), [T_SPACE_K, 290.0])
+
+    def run() -> tuple[list[FloatArray], TransientResult]:
+        """Four stepper orbits, a part orbit, and a cyclic solve."""
+        stepper = OrbitStepper(net, sched, start, 15.0, configs.integrator)
+        segs = [stepper.step().temps_k for _ in range(4)]
+        segs.append(stepper.step_to(2000.0).temps_k)
+        cyc = solve_cyclic(net, sched, 15.0, 1e-3, 30, configs.steady, configs.integrator)
+        return segs, cyc
+
+    (ref_segs, ref_cyc), (new_segs, new_cyc), splits, backs = _both(run, monkeypatch)
+    for a, b in zip(ref_segs, new_segs, strict=True):
+        assert np.max(np.abs(a - b)) <= _KERNEL_TOL_K
+    assert np.max(np.abs(ref_cyc.temps_k - new_cyc.temps_k)) <= _KERNEL_TOL_K
+    assert ref_cyc.orbits_run == new_cyc.orbits_run
+    assert ref_cyc.converged == new_cyc.converged
+    assert splits == [] and backs == []
+
+
+def _hot_net() -> Network:
+    """A heavy plate and a light hot node that radiates; the hot node takes a 500 W step."""
+    return Network(
+        (_node("plate", 900.0), _node("hot", 20.0), _bound("space", 3.0), _bound("fac", 288.15)),
+        (Conductor("p_h", "plate", "hot", 0.2, None), Conductor("p_f", "plate", "fac", 1.0, None)),
+        (RadLink("p_s", "plate", "space", 0.05), RadLink("h_s", "hot", "space", 0.001)),
+    )
+
+
+def test_kernel_hands_back_split_steps_mid_grid(
+    configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A load step that needs splits mid-grid goes to Python exactly where Python splits."""
+    few = dataclasses.replace(configs.integrator, max_iterations_per_step=3)
+    q = np.zeros((3, 4))  # np.ndarray[float64, (M, N)]
+    q[2, 1] = 500.0
+    sched = LoadSchedule(np.array([0.0, 1000.0, 1000.001]), q, None)
+    start = np.array([290.0, 290.0, 3.0, 288.15])  # np.ndarray[float64, (N,)]
+
+    def run() -> FloatArray:
+        """A 3000 s transient."""
+        return solve_transient(_hot_net(), sched, start, 3000.0, 15.0, few).temps_k
+
+    ref, new, splits, backs = _both(run, monkeypatch)
+    assert splits and min(splits) > 1000.0
+    assert backs == splits
+    assert np.max(np.abs(ref - new)) <= _KERNEL_TOL_K
+
+
+def test_kernel_split_at_orbit_end_carries_empty_history(
+    configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A split on the last step of an orbit leaves no history for the next orbit's first step."""
+    few = dataclasses.replace(configs.integrator, max_iterations_per_step=3)
+    period = 5400.0
+    q = np.zeros((3, 4))  # np.ndarray[float64, (M, N)]
+    q[0, 1] = 500.0
+    q[2, 1] = 500.0
+    sched = LoadSchedule(np.array([0.0, period - 10.001, period - 10.0]), q, period)
+    start = np.array([290.0, 290.0, 3.0, 288.15])  # np.ndarray[float64, (N,)]
+    empty_after: list[bool] = []
+
+    def run() -> list[FloatArray]:
+        """Three orbits of the stepper."""
+        stepper = OrbitStepper(_hot_net(), sched, start, 15.0, few)
+        out = []
+        for _ in range(3):
+            out.append(stepper.step().temps_k)
+            empty_after.append(stepper._hist.temps_prev is None)
+        return out
+
+    ref, new, splits, backs = _both(run, monkeypatch)
+    assert splits.count(period) == 3
+    assert backs == splits
+    assert empty_after == [True] * 6
+    for a, b in zip(ref, new, strict=True):
+        assert np.max(np.abs(a - b)) <= _KERNEL_TOL_K
+
+
+def test_kernel_hands_back_singular_matrix(
+    configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Underflowing capacitance and link make the matrix singular: every step goes to Python."""
+    net = Network(
+        (_node("a", 500.0), _node("dead", 5e-324, 200.0), _bound("space", 3.0), _bound("p", 290.0)),
+        (Conductor("ap", "a", "p", 1.0, None),),
+        (RadLink("as", "a", "space", 0.02), RadLink("ds", "dead", "space", 1e-320)),
+    )
+    sched = _periodic_loads(1, 4, 5400.0, 3)
+    start = np.array([300.0, 200.0, 3.0, 290.0])  # np.ndarray[float64, (N,)]
+    lstsq_calls = [0]
+    real_lstsq = np.linalg.lstsq
+
+    def counting_lstsq(
+        a: FloatArray, b: FloatArray, rcond: float | None = None
+    ) -> tuple[FloatArray, FloatArray, int, FloatArray]:
+        """Count the least-squares fallbacks of the Python path."""
+        lstsq_calls[0] += 1
+        x, res, rank, sv = real_lstsq(a, b, rcond=rcond)
+        return x, res, int(rank), sv
+
+    monkeypatch.setattr(np.linalg, "lstsq", counting_lstsq)
+
+    def run() -> FloatArray:
+        """One period of transient."""
+        return solve_transient(net, sched, start, 5400.0, 15.0, configs.integrator).temps_k
+
+    ref, new, splits, backs = _both(run, monkeypatch)
+    n_steps = ref.shape[0] - 1
+    assert splits == []
+    assert len(backs) == n_steps
+    assert lstsq_calls[0] >= 2 * n_steps
+    assert np.max(np.abs(ref - new)) <= _KERNEL_TOL_K
+
+
+def test_kernel_not_entered_for_switch_network(
+    configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A network with a switch runs every step in Python, bit-identical to the fallback."""
+    net, sched = _thermostat(0.5, 300.0, 295.0)
+    start = np.array([250.0, 250.0])  # np.ndarray[float64, (N,)]
+
+    def refuse(
+        cn: CompiledNetwork,
+        grid: FloatArray,
+        loads: FloatArray,
+        temps_out: FloatArray,
+        first: int,
+        hist: solve._History,
+        g: FloatArray,
+        q_max: FloatArray,
+        cfg: IntegratorConfig,
+    ) -> int:
+        """Fail if the kernel is entered."""
+        raise AssertionError("kernel entered for a switch network")
+
+    monkeypatch.setattr(solve, "_kernel_steps", refuse)
+
+    def run() -> TransientResult:
+        """A 30000 s thermostat transient."""
+        return solve_transient(net, sched, start, 30000.0, 15.0, configs.integrator)
+
+    ref, new, _, backs = _both(run, monkeypatch)
+    assert len(backs) == new.t_s.size - 1
+    assert np.array_equal(ref.temps_k, new.temps_k)
+    assert np.array_equal(ref.switch_on, new.switch_on)
+
+
+def test_kernel_step_ratio_above_limit_uses_backward_euler(
+    configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a 1 ms step the 15 s step exceeds the BDF2 ratio; the kernel chooses as Python."""
+    sched = LoadSchedule(
+        np.array([0.0, 1000.0, 1000.001]), np.array([[0.0, 0.0], [0.0, 0.0], [10.0, 0.0]]), None
+    )
+    start = np.array([300.0, 300.0])  # np.ndarray[float64, (N,)]
+
+    def run() -> FloatArray:
+        """A 3000 s transient of the RC node."""
+        return solve_transient(_rc(), sched, start, 3000.0, 15.0, configs.integrator).temps_k
+
+    ref, new, splits, backs = _both(run, monkeypatch)
+    assert splits == [] and backs == []
+    assert np.max(np.abs(ref - new)) <= _KERNEL_TOL_K
+    wide = dataclasses.replace(configs.integrator, bdf2_max_step_ratio=1.0e9)
+    bdf2 = solve_transient(_rc(), sched, start, 3000.0, 15.0, wide).temps_k
+    assert not np.array_equal(bdf2, new)
+
+
+def test_kernel_step_tolerance_exit(configs: Configs, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With C / h near 1e14 and no iteration left, only the update test converges a step."""
+    sched = LoadSchedule(
+        np.array([0.0, 1000.0, 1000.001]), np.array([[0.0, 0.0], [0.0, 0.0], [1000.0, 0.0]]), None
+    )
+    start = np.array([300.0, 300.0])  # np.ndarray[float64, (N,)]
+    net = _rc(1.0e15, 1.0, 300.0)
+    zero = dataclasses.replace(configs.integrator, max_iterations_per_step=0)
+
+    def run() -> FloatArray:
+        """A 3000 s transient with a single residual evaluation per step."""
+        return solve_transient(net, sched, start, 3000.0, 15.0, zero).temps_k
+
+    ref, new, splits, backs = _both(run, monkeypatch)
+    assert splits == [] and backs == []
+    assert np.max(np.abs(ref - new)) <= _KERNEL_TOL_K
+    assert new[-1, 0] > 300.0
+    no_exit = dataclasses.replace(zero, step_tol_k=0.0)
+    calls = _record_advance(monkeypatch)
+    solve_transient(net, sched, start, 3000.0, 15.0, no_exit)
+    assert _top_steps(calls)
+
+
+def _python_fixed_states(
+    cn: CompiledNetwork,
+    sched: LoadSchedule,
+    grid: FloatArray,
+    loads: FloatArray,
+    start: FloatArray,
+    hist: solve._History,
+    cfg: IntegratorConfig,
+) -> FloatArray:
+    """Reference: _advance on every step with the switch states held fixed."""
+    out = np.empty((grid.size, cn.n))  # np.ndarray[float64, (S + 1, N)]
+    out[0] = start
+    temps = start.copy()
+    for i in range(1, grid.size):
+        temps = solve._advance(
+            cn, sched, temps, hist, float(grid[i - 1]), float(grid[i]), loads[i], 0, cfg
+        )
+        out[i] = temps
+    return out
+
+
+def test_kernel_soft_power_limit_near_knee(configs: Configs) -> None:
+    """Called directly with an ON switch, the kernel follows the soft limit through its knee."""
+    _need_numba()
+    sw = ThermalSwitch(3.0, 0.3, 277.0, 272.0, SwitchSense.COLDER_END, 60.0, True)
+    net = Network(
+        (_node("body", 4000.0, 280.0), _node("rad", 300.0, 262.0), _bound("space", T_SPACE_K)),
+        (Conductor("pipe", "body", "rad", 0.0, sw),),
+        (RadLink("body_sp", "body", "space", 0.03), RadLink("rad_sp", "rad", "space", 0.0546)),
+    )
+    cn = compile_network(net)
+    q = np.array([[0.0, 0.0, 0.0], [120.0, 0.0, 0.0]])  # np.ndarray[float64, (M, N)]
+    sched = LoadSchedule(np.array([0.0, 3000.0]), q, None)
+    grid = solve._time_grid(sched, 20000.0, 15.0)
+    loads = loads_at_times(sched, grid)
+    start = np.array([280.0, 262.0, T_SPACE_K])  # np.ndarray[float64, (N,)]
+    ref = _python_fixed_states(
+        cn, sched, grid, loads, start, solve._History(None, 15.0, (True,)), configs.integrator
+    )
+    g, q_max = link_conductances(cn, (True,))
+    out = np.empty((grid.size, cn.n))  # np.ndarray[float64, (S + 1, N)]
+    out[0] = start
+    hist = solve._History(None, 15.0, (True,))
+    stop = solve._kernel_steps(cn, grid, loads, out, 1, hist, g, q_max, configs.integrator)
+    assert stop == grid.size
+    assert np.max(np.abs(ref - out)) <= _KERNEL_TOL_K
+    ratio = 3.0 * np.abs(ref[:, 0] - ref[:, 1]) / 60.0
+    assert ratio.min() < 0.95 and ratio.max() > 1.2
+    assert hist.temps_prev is not None and np.array_equal(hist.temps_prev, out[-2])
+    assert hist.h_prev == pytest.approx(float(grid[-1] - grid[-2]))

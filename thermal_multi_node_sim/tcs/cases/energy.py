@@ -4,8 +4,10 @@ the per-node statistics of a history (spec 5.7, 5.14; notes R14, R24).
 Non-obvious behaviour:
     - ``link_flows`` evaluates every conductor (soft power limit and switch state of each
       time included) and every radiation link at every time with the kept compiled
-      network (radiation as ``rad_flows_c``, vectorised over time); switch states that
-      vary in time are handled per distinct state.
+      network (radiation as ``rad_flows_c``, vectorised over time). The conductors are
+      computed for all rows of one distinct switch state in one array expression, with
+      the elementwise formula of ``network._limited`` (``cond_flows_c``), so the values
+      are bit-identical to one ``cond_flows_c`` call per row.
     - E1 (R24). Steady: ``P_in`` is the sum of the loads on diffusion nodes, ``P_out``
       the net flow into boundary nodes (``space`` and region nodes included); the
       imbalance is ``|P_in - P_out| / max(|P_in|, |P_out|, 1e-12)``. A history: the same
@@ -31,10 +33,11 @@ Satisfies: spec 5.7 rate of change, 5.14 rule E1, notes R14, R24.
 
 import numpy as np
 
-from ..network import compile_network, cond_flows_c, link_conductances
+from ..network import compile_network, link_conductances
 from ..types import SIGMA_W_PER_M2_K4, BoolArray, FloatArray, Network
 
 SECONDS_PER_MINUTE: float = 60.0
+_RATIO_CLIP = 1.0e30  # ratio clip of the soft power limit, as ``network._limited``
 
 
 def link_flows(
@@ -44,16 +47,20 @@ def link_flows(
 
     Inputs: net (Network); temps_k (FloatArray, (T, N)); states (BoolArray, (T, K)).
     Outputs: (conductors (FloatArray, (T, L)), radiation (FloatArray, (T, R))), W.
+    Notes: conductor flows are ``q_lin (1 + r^8)^(-1/8)`` with ``q_lin = g (T_a - T_b)``
+    and ``r = min(|q_lin| / q_max, 1e30)``, all rows of one switch state at once.
     """
     cn = compile_network(net)
     temps = np.atleast_2d(np.asarray(temps_k, dtype=np.float64))  # (T, N)
     sw = np.asarray(states, dtype=np.bool_).reshape(temps.shape[0], -1)  # (T, K)
     q_c = np.zeros((temps.shape[0], len(net.conductors)), dtype=np.float64)  # (T, L)
-    for combo in {tuple(bool(x) for x in row) for row in sw}:
-        rows = np.flatnonzero(np.all(sw == np.array(combo, dtype=np.bool_), axis=1))
-        g, q_max = link_conductances(cn, combo)
-        for i in rows:
-            q_c[i] = cond_flows_c(cn, temps[i], g, q_max)
+    for combo in np.unique(sw, axis=0):  # np.ndarray[bool, (K,)] per distinct state
+        rows = np.flatnonzero(np.all(sw == combo, axis=1))  # (T_c,)
+        g, q_max = link_conductances(cn, tuple(bool(x) for x in combo))
+        sub = temps[rows]  # np.ndarray[float64, (T_c, N)]
+        q_lin = g[None, :] * (sub[:, cn.cond_a] - sub[:, cn.cond_b])  # (T_c, L)
+        ratio = np.minimum(np.abs(q_lin) / q_max[None, :], _RATIO_CLIP)  # (T_c, L)
+        q_c[rows] = q_lin * (1.0 + ratio**8) ** (-0.125)
     q_r: FloatArray = (
         SIGMA_W_PER_M2_K4 * cn.rad_af[None, :] * (temps[:, cn.rad_a] ** 4 - temps[:, cn.rad_b] ** 4)
     )  # np.ndarray[float64, (T, R)]

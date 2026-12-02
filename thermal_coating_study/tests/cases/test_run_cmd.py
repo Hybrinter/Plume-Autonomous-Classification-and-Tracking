@@ -1,87 +1,388 @@
-"""End-to-end tests of the run command (tcs.cases.run_cmd) on the chain bench."""
+"""Tests of tcs.cases.run_cmd: whole runs of the tray bench with reduced geometry and the
+chart call replaced: the run folder tree, the tables, run.json, findings.md, worker
+count, a changed configs copy, a blocked case, state-file starts, stops before the solve
+and the swap of the run folder."""
 
+import contextlib
+import io
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
-from tcs.cli import main
-from tcs.report.tables import read_case_table, read_summary
+import tcs.cases.run_cmd as run_cmd
+from tcs.cases.bounds import bound_fluxes
+from tcs.cases.run_cmd import RunRequest, execute_run, request_of
+from tcs.check_cmd import TOOL_ROOT
+from tcs.cli import build_parser
+from tcs.inputs.load import load_study
+from tcs.inputs.load_config import CONFIG_FILES, DEFAULT_CONFIG_DIR
+from tcs.report.tables import MARGIN_COLUMNS, SUMMARY_COLUMNS, read_summary
+from tcs.types import Side
+
+PLACE: dict[str, Any] = {"environment": "bench", "pose": "p", "attitude": "XVV_POS"}
+ORBIT: dict[str, Any] = {**PLACE, "id": "o", "kind": "orbit", "beta_deg": 0.0,
+                         "flux": "bench_low", "schedule": "win", "life": "bol"}  # fmt: skip
+CASES: list[dict[str, Any]] = [
+    {**PLACE, "id": "hot", "kind": "bound_hot", "mode": "on", "beta_search_deg": [0, 30]},
+    {**PLACE, "id": "cold", "kind": "bound_cold", "mode": "off"},
+    ORBIT,
+    {"id": "settle", "kind": "transient", "like": "o", "start": {"end_of": "o"},
+     "until_settled": {"reference": "o"}},
+    {"id": "warm", "kind": "transient", "like": "o", "start": {"uniform_c": 20.0},
+     "duration_orbits": 2},
+]  # fmt: skip
+NAME = "bench_cases"
+NODES = ("a", "b", "tray")
+CHART = Path("charts") / "margins_bench.png"
 
 
-def _run(files: tuple[Path, Path, Path], out: Path, *extra: str) -> int:
-    """Run the command on a bench into ``out``."""
-    graph, env, study = files
-    args = ["run", str(graph), "--env", str(env), "--study", str(study), "--out", str(out),
-            "--workers", "1", "--no-cache", *extra]  # fmt: skip
-    return main(args)
+def _fake_charts(run_dir: Path) -> list[Path]:
+    """Stand-in for the chart code: one file in the run folder."""
+    path = run_dir / CHART
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"png")
+    return [path]
 
 
-def test_run_writes_the_folder(chain: tuple[Path, Path, Path], tmp_path: Path,
-                               capsys: pytest.CaptureFixture[str]) -> None:  # fmt: skip
-    """A full run writes every file; a --life run replaces only that life."""
-    out = tmp_path / "runs"
-    assert _run(chain, out) == 0, capsys.readouterr().out
-    run = out / "chain"
-    for rel in (
-        "run.json",
-        "summary.csv",
-        "validation.md",
-        "view.html",
-        "input/chain.json",
-        "input/study.json",
+class Bench(Protocol):
+    """The run bench of the conftest (``RunBench``)."""
+
+    @property
+    def root(self) -> Path:
+        """Tool-like folder."""
+        ...
+
+    @property
+    def graph(self) -> Path:
+        """Graph file."""
+        ...
+
+    @property
+    def study(self) -> Path:
+        """Study file."""
+        ...
+
+    @property
+    def configs(self) -> Path:
+        """Reduced configs folder."""
+        ...
+
+
+def _request(
+    bench: Bench, cases: Path, out: Path, workers: int = 1, config_dir: Path | None = None
+) -> RunRequest:
+    """A run request of a bench."""
+    return RunRequest(
+        bench.graph, cases, bench.study, config_dir or bench.configs, out, workers, True,
+        bench.root / "cache", bench.root,
+    )  # fmt: skip
+
+
+def _files(folder: Path) -> set[str]:
+    """Every file under a folder, as POSIX paths relative to it."""
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+
+
+@dataclass(frozen=True)
+class Base:
+    """The base run: bench, case file, output root, exit code and printed text."""
+
+    bench: Bench
+    cases: Path
+    out: Path
+    code: int
+    printed: str
+
+    @property
+    def run_dir(self) -> Path:
+        """The run folder."""
+        return self.out / "chain" / NAME
+
+
+@pytest.fixture(scope="module")
+def base(
+    tmp_path_factory: pytest.TempPathFactory,
+    tray_run_bench_writer: Callable[[Path], Bench],
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+) -> Iterator[Base]:
+    """One run of the tray bench with every case kind, one worker."""
+    folder = tmp_path_factory.mktemp("base")
+    bench = tray_run_bench_writer(folder / "tool")
+    cases = case_file_writer(folder / "cases", NAME, CASES)
+    out = folder / "runs"
+    buffer = io.StringIO()
+    with pytest.MonkeyPatch.context() as mp, contextlib.redirect_stdout(buffer):
+        mp.setattr(run_cmd, "draw_charts", _fake_charts)
+        code = execute_run(_request(bench, cases, out))
+    yield Base(bench, cases, out, code, buffer.getvalue())
+
+
+@pytest.fixture
+def charts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace the chart call for one test."""
+    monkeypatch.setattr(run_cmd, "draw_charts", _fake_charts)
+
+
+def test_run_writes_the_tree(base: Base) -> None:
+    """The run folder holds exactly the files of spec 6; the check files sit beside it."""
+    assert base.code == 0, base.printed
+    expected = {
+        "run.json", "summary.csv", "margins.csv", "findings.md", CHART.as_posix(),
+        "input/graph.json", "input/study.json", "input/cases.json",
         "input/environments/bench.json",
-        "bench/resolved/p.json",
-        "bench/bol/tables/orb.csv",
-        "bench/eol/states/tr__run.json",
-        "bench/bol/charts/time_orb__beta+0.png",
-        "bench/eol/charts/bars_all.png",
-    ):
-        assert (run / rel).is_file(), rel
-    data: dict[str, Any] = json.loads((run / "run.json").read_text("utf-8"))
-    assert data["quick"] is False and data["lives"] == ["bol", "eol"]
-    assert data["solves"] == {"steady": 16, "cyclic": 16, "transient": 8}
-    summary = read_summary(run / "summary.csv")
-    assert {r.life for r in summary} == {"bol", "eol"}
-    marker = run / "bench" / "eol" / "marker.txt"
-    marker.write_text("keep")
-    assert _run(chain, out, "--life", "bol") == 0
-    assert marker.is_file()
-    assert {r.life for r in read_summary(run / "summary.csv")} == {"bol", "eol"}
-    assert not list(out.glob("*.tmp-*")) and not list(out.glob("*.old-*"))
+        *(f"input/configs/{name}" for name in CONFIG_FILES),
+        "cases/o/history.csv", "cases/o/state.json",
+        "cases/settle/peaks.csv", "cases/settle/state.json",
+        "cases/warm/peaks.csv", "cases/warm/state.json",
+    }  # fmt: skip
+    assert _files(base.run_dir) == expected
+    graph_dir = base.out / "chain"
+    assert (graph_dir / "validation.md").is_file() and (graph_dir / "view.html").is_file()
+    assert (graph_dir / "bench" / "resolved" / "p.json").is_file()
+    assert not list(graph_dir.glob("*.tmp-*"))
+    assert "run chain/bench_cases: 0 ERROR" in base.printed
+    assert "seconds: trace" in base.printed
 
 
-def test_steady_only_and_partial(chain: tuple[Path, Path, Path], tmp_path: Path) -> None:
-    """--steady and --only write their own folders and never a full run."""
+def test_summary_and_margins(base: Base) -> None:
+    """Header, rows per case (a bound has one row per flux set of its side and node)."""
+    text = (base.run_dir / "summary.csv").read_text("utf-8")
+    assert text.splitlines()[0] == ",".join(SUMMARY_COLUMNS)
+    study = load_study(base.bench.study).value
+    assert study is not None
+    n_high = len(bound_fluxes(study, Side.HIGH))
+    n_low = len(bound_fluxes(study, Side.LOW))
+    rows = read_summary(base.run_dir / "summary.csv")
+    assert len(rows) == len(NODES) * (n_high + n_low + 3)
+    hot = [r for r in rows if r.case == "hot"]
+    assert [r.flux for r in hot[:: len(NODES)]] == list(bound_fluxes(study, Side.HIGH))
+    assert [r.node for r in hot[: len(NODES)]] == list(NODES)
+    assert [r.case for r in rows[-3 * len(NODES) :: len(NODES)]] == ["o", "settle", "warm"]
+    margins = (base.run_dir / "margins.csv").read_text("utf-8").splitlines()
+    assert margins[0] == ",".join(MARGIN_COLUMNS)
+    assert margins[1].startswith("bench,operating,a,")
+    assert any(line.startswith("bench,survival,a,") for line in margins)
+
+
+def test_run_json(base: Base) -> None:
+    """run.json: schema, hashes, seven config hashes, seconds, cases, load totals."""
+    data = json.loads((base.run_dir / "run.json").read_text("utf-8"))
+    assert data["schema"] == "tcs-run/2"
+    assert data["graph"]["name"] == "chain" and len(data["graph"]["sha256"]) == 64
+    assert data["cases"] == {
+        "name": NAME, "file": f"{NAME}.json", "sha256": data["cases"]["sha256"],
+    }  # fmt: skip
+    assert set(data["environments"]) == {"bench"}
+    assert list(data["configs"]["files"]) == list(CONFIG_FILES)
+    assert all(len(v) == 64 for v in data["configs"]["files"].values())
+    assert set(data["seconds"]) == {"total", "trace", "solve", "report"}
+    assert data["seconds"]["total"] >= data["seconds"]["solve"] > 0.0
+    assert data["workers"] == 1 and len(data["tool_sha256"]) == 64
+    assert data["geometry"] == {"traced": 1, "from_cache": 0}
+    assert data["solved"] == {"bound_hot": 1, "bound_cold": 1, "orbit": 1, "transient": 2}
+    assert data["findings"]["ERROR"] == 0
+    by_id = {c["id"]: c for c in data["case_results"]}
+    assert list(by_id) == ["hot", "cold", "o", "settle", "warm"]
+    assert all(c["status"] == "solved" for c in by_id.values())
+    assert by_id["settle"]["stopped"] == "settled" and by_id["settle"]["settle_orbit"] >= 1
+    assert by_id["warm"] == {
+        "id": "warm", "kind": "transient", "environment": "bench", "status": "solved",
+        "orbits": 2, "stopped": "duration",
+    }  # fmt: skip
+    study = load_study(base.bench.study).value
+    assert study is not None
+    loads = data["bound_loads"]
+    assert [x["flux"] for x in loads] == list(bound_fluxes(study, Side.HIGH))
+    assert all(set(x) == {"case", "flux", "envelope_total_w", "instant_total_w"} for x in loads)
+
+
+def test_findings_md(base: Base) -> None:
+    """findings.md is written; with no case finding it says so."""
+    text = (base.run_dir / "findings.md").read_text("utf-8")
+    assert text.startswith("# Findings of the cases: chain / bench_cases")
+
+
+def test_worker_count_does_not_change_the_tables(base: Base, tmp_path: Path, charts: None) -> None:
+    """Two workers give byte-identical summary.csv and margins.csv."""
     out = tmp_path / "runs"
-    assert _run(chain, out, "--steady", "--life", "bol") == 0
-    rows = read_case_table(out / "chain__steady" / "bench" / "bol" / "tables" / "orb.csv")
-    assert all(r.t_min_c == r.t_max_c and r.max_rate_c_per_min is None for r in rows)
-    assert not (out / "chain__steady" / "bench" / "bol" / "tables" / "tr.csv").exists()
-    assert _run(chain, out, "--only", "tr", "--life", "eol", "--quick") == 0
-    tables = out / "chain__partial" / "bench" / "eol" / "tables"
-    assert sorted(p.name for p in tables.glob("*.csv") if "__" not in p.name) == [
-        "st.csv",
-        "tr.csv",
-    ]
-    assert json.loads((out / "chain__partial" / "run.json").read_text("utf-8"))["quick"] is True
-    assert not (out / "chain").exists()
+    assert execute_run(_request(base.bench, base.cases, out, workers=2)) == 0
+    for name in ("summary.csv", "margins.csv"):
+        assert (out / "chain" / NAME / name).read_bytes() == (base.run_dir / name).read_bytes()
+    data = json.loads((out / "chain" / NAME / "run.json").read_text("utf-8"))
+    assert data["workers"] == 2
 
 
-def test_errors_stop_before_solving(
-    bench_writer: Callable[..., tuple[Path, Path, Path]],
-    chain_dicts: tuple[dict[str, Any], ...],
+def test_config_dir_copy_changes_the_result(
+    base: Base,
     tmp_path: Path,
+    charts: None,
+    configs_writer: Callable[[Path, dict[str, dict[str, Any]]], Path],
 ) -> None:
-    """A where naming no point (S4) stops the run; bad options exit 2."""
-    graph, env, study = chain_dicts
-    env["cases"][2]["at"]["where"] = {"beta_deg": 10.0}
-    files = bench_writer(tmp_path / "in", graph, env, study)
+    """A configs copy with orbit.tol_k 0.5 runs fewer orbits; input/configs holds it."""
+    folder = configs_writer(tmp_path / "cfg", {"orbit.json": {"tol_k": 0.5}})
     out = tmp_path / "runs"
-    assert _run(files, out) == 1
-    text = (out / "chain" / "validation.md").read_text("utf-8")
-    assert "S4" in text and "no point of case" in text
-    assert not (out / "chain" / "bench" / "bol").exists()
-    assert _run(files, out, "--life", "mol") == 2
-    assert _run(files, out, "--only", "nope") == 2
+    assert execute_run(_request(base.bench, base.cases, out, config_dir=folder)) == 0
+    run_dir = out / "chain" / NAME
+
+    def orbits(path: Path) -> int | None:
+        """Orbits of case o."""
+        return next(r.orbits for r in read_summary(path / "summary.csv") if r.case == "o")
+
+    before, after = orbits(base.run_dir), orbits(run_dir)
+    assert before is not None and after is not None and after < before
+    copy = json.loads((run_dir / "input" / "configs" / "orbit.json").read_text("utf-8"))
+    assert copy["tol_k"] == 0.5
+    old = json.loads((base.run_dir / "run.json").read_text("utf-8"))["configs"]["files"]
+    new = json.loads((run_dir / "run.json").read_text("utf-8"))["configs"]["files"]
+    assert old["orbit.json"] != new["orbit.json"] and old["steady.json"] == new["steady.json"]
+
+
+def test_failed_reference_blocks_only_its_dependants(
+    base: Base,
+    tmp_path: Path,
+    charts: None,
+    configs_writer: Callable[[Path, dict[str, dict[str, Any]]], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With orbit.max_orbits 1 the orbit does not converge: its settle transient is blocked,
+    the other cases are solved, E2 names both and the exit code is 1."""
+    folder = configs_writer(tmp_path / "cfg", {"orbit.json": {"max_orbits": 1}})
+    out = tmp_path / "runs"
+    assert execute_run(_request(base.bench, base.cases, out, config_dir=folder)) == 1
+    run_dir = out / "chain" / NAME
+    data = json.loads((run_dir / "run.json").read_text("utf-8"))
+    status = {c["id"]: c["status"] for c in data["case_results"]}
+    assert status == {"hot": "solved", "cold": "solved", "o": "not_converged",
+                      "settle": "blocked", "warm": "solved"}  # fmt: skip
+    md = (run_dir / "findings.md").read_text("utf-8")
+    line = next(x for x in md.splitlines() if "cases[settle]" in x)
+    assert "| E2 | ERROR |" in line and "'settle'" in line and "'o'" in line
+    assert not (run_dir / "cases" / "settle").exists()
+    assert {r.case for r in read_summary(run_dir / "summary.csv")} == {"hot", "cold", "o", "warm"}
+    assert "ERROR E2" in capsys.readouterr().out
+
+
+def test_state_file_start_through_a_run(
+    base: Base, tmp_path: Path, charts: None,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+) -> None:  # fmt: skip
+    """A transient from the state file of the base run (path relative to the case file)
+    ends where the same transient from end_of ends."""
+    folder = tmp_path / "cases"
+    folder.mkdir()
+    (folder / "start.json").write_bytes((base.run_dir / "cases" / "o" / "state.json").read_bytes())
+    cases = case_file_writer(folder, "chained", [
+        ORBIT,
+        {"id": "via_end", "kind": "transient", "like": "o", "start": {"end_of": "o"},
+         "duration_orbits": 1},
+        {"id": "via_file", "kind": "transient", "like": "o",
+         "start": {"state_file": "start.json", "default_c": -50.0}, "duration_orbits": 1},
+    ])  # fmt: skip
+    out = tmp_path / "runs"
+    assert execute_run(_request(base.bench, cases, out)) == 0
+    run_dir = out / "chain" / "chained"
+    end = json.loads((run_dir / "cases" / "via_end" / "state.json").read_text("utf-8"))
+    via = json.loads((run_dir / "cases" / "via_file" / "state.json").read_text("utf-8"))
+    assert list(via["temps_c"]) == list(NODES)
+    for node in NODES:
+        assert via["temps_c"][node] == pytest.approx(end["temps_c"][node], abs=2e-6)
+    assert "No findings." in (run_dir / "findings.md").read_text("utf-8")
+
+
+def _forbid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the trace and the solve fail if they are reached."""
+
+    def boom(*_: object) -> None:
+        """Fail."""
+        raise AssertionError("reached")
+
+    monkeypatch.setattr(run_cmd, "trace_and_resolve", boom)
+    monkeypatch.setattr(run_cmd, "solve_cases", boom)
+
+
+def test_missing_state_file_stops_before_the_solve(
+    base: Base, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """A state file that does not exist is an I1 ERROR; nothing is traced or solved."""
+    _forbid(monkeypatch)
+    cases = case_file_writer(tmp_path / "cases", "lost", [
+        ORBIT,
+        {"id": "t", "kind": "transient", "like": "o",
+         "start": {"state_file": "none.json", "default_c": 0.0}, "duration_orbits": 1},
+    ])  # fmt: skip
+    out = tmp_path / "runs"
+    assert execute_run(_request(base.bench, cases, out)) == 1
+    printed = capsys.readouterr().out
+    assert "ERROR I1 lost.json:cases[t].start.state_file" in printed
+    assert "not solved" in printed
+    assert "I1" in (out / "chain" / "validation.md").read_text("utf-8")
+    assert not (out / "chain" / "lost").exists()
+
+
+def test_input_error_stops_before_the_trace(
+    base: Base, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+) -> None:  # fmt: skip
+    """An unknown flux set is an input ERROR: pages written, nothing traced or solved."""
+    _forbid(monkeypatch)
+    cases = case_file_writer(tmp_path / "cases", "bad", [{**ORBIT, "flux": "none"}])
+    out = tmp_path / "runs"
+    assert execute_run(_request(base.bench, cases, out)) == 1
+    assert (out / "chain" / "validation.md").is_file()
+    assert not (out / "chain" / "bad").exists()
+
+
+def test_failed_run_keeps_and_good_run_replaces_the_folder(
+    base: Base, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that fails while writing leaves the old folder untouched; the next one
+    replaces it whole."""
+    out = tmp_path / "runs"
+    monkeypatch.setattr(run_cmd, "draw_charts", _fake_charts)
+    assert execute_run(_request(base.bench, base.cases, out)) == 0
+    run_dir = out / "chain" / NAME
+    marker = run_dir / "marker.txt"
+    marker.write_text("old", encoding="utf-8")
+    before = (run_dir / "summary.csv").read_bytes()
+
+    def fail(run_dir: Path) -> list[Path]:
+        """Fail in the chart step."""
+        raise RuntimeError("chart failure")
+
+    monkeypatch.setattr(run_cmd, "draw_charts", fail)
+    with pytest.raises(RuntimeError, match="chart failure"):
+        execute_run(_request(base.bench, base.cases, out))
+    assert marker.is_file() and (run_dir / "summary.csv").read_bytes() == before
+    assert not list(run_dir.parent.glob(f"{NAME}.*"))
+    monkeypatch.setattr(run_cmd, "draw_charts", _fake_charts)
+    assert execute_run(_request(base.bench, base.cases, out)) == 0
+    assert not marker.exists() and (run_dir / "summary.csv").read_bytes() == before
+
+
+def test_case_file_named_like_an_environment_is_refused(
+    base: Base, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+) -> None:  # fmt: skip
+    """A case file named like an environment would replace its resolved files: exit 2."""
+    _forbid(monkeypatch)
+    cases = case_file_writer(tmp_path / "cases", "bench", [ORBIT])
+    assert execute_run(_request(base.bench, cases, tmp_path / "runs")) == 2
+
+
+def test_request_of_the_command_line() -> None:
+    """Defaults: tool folder paths, the CPU count, the cache on."""
+    args = build_parser().parse_args(["run", "g.json", "c.json"])
+    req = request_of(args)
+    assert (req.graph, req.cases) == (Path("g.json"), Path("c.json"))
+    assert req.study == TOOL_ROOT / "study.json" and req.out_root == TOOL_ROOT / "runs"
+    assert req.config_dir == DEFAULT_CONFIG_DIR and req.use_cache and req.workers >= 1
+    args = build_parser().parse_args(
+        ["run", "g.json", "c.json", "--workers", "0", "--no-cache", "--out", "o"]
+    )
+    req = request_of(args)
+    assert req.workers == 1 and not req.use_cache and req.out_root == Path("o")

@@ -1,9 +1,11 @@
-"""Tests of tcs.cli: the parser, check options and dispatch, and fmt."""
+"""Tests of tcs.cli: the parser, the options and dispatch of every command, and fmt."""
 
+import argparse
 import json
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -42,6 +44,97 @@ def test_check_is_dispatched(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     printed = capsys.readouterr().out
     assert "ERROR S1 none.json:(file)" in printed and "not traced" in printed
     assert (out / "none" / "validation.md").is_file()
+
+
+def test_run_options() -> None:
+    """run takes the graph, the case file, the configs folder and the common options."""
+    args = build_parser().parse_args(
+        ["run", "g.json", "c.json", "--config-dir", "cfg", "--workers", "3", "--no-cache",
+         "--study", "s.json", "--out", "o"]
+    )  # fmt: skip
+    assert (args.graph, args.cases, args.config_dir, args.workers) == ("g.json", "c.json", "cfg", 3)
+    assert (args.no_cache, args.study, args.out) == (True, "s.json", "o")
+    args = build_parser().parse_args(["run", "g.json", "c.json"])
+    assert args.config_dir is None and args.workers is None and not args.no_cache
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--quick"], ["--steady"], ["--only", "a"], ["--life", "bol"], ["--coating", "x"],
+     ["--env", "a"]],
+)  # fmt: skip
+def test_run_rejects_removed_options(extra: list[str]) -> None:
+    """The options of the old run are gone."""
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["run", "g.json", "c.json", *extra])
+
+
+def test_run_needs_the_case_file() -> None:
+    """run without a case file is a usage error."""
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["run", "g.json"])
+
+
+def test_plot_heatflow_diff_options() -> None:
+    """plot, heatflow and diff take their new arguments; old ones are rejected."""
+    args = build_parser().parse_args(["plot", "runs/g/c", "--all-nodes"])
+    assert (args.run_dir, args.all_nodes) == ("runs/g/c", True)
+    args = build_parser().parse_args(
+        ["heatflow", "g.json", "c.json", "--case", "hot", "--flux", "high_olr",
+         "--config-dir", "cfg", "--workers", "2", "--no-cache", "--study", "s", "--out", "o"]
+    )  # fmt: skip
+    assert (args.graph, args.cases, args.case, args.flux) == ("g.json", "c.json", "hot", "high_olr")
+    assert (args.config_dir, args.workers, args.no_cache) == ("cfg", 2, True)
+    assert build_parser().parse_args(["heatflow", "g", "c", "--case", "x"]).flux is None
+    for old in (["--env", "e"], ["--life", "bol"], ["--beta", "0"], ["--coating", "x"]):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["heatflow", "g", "c", "--case", "x", *old])
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["heatflow", "g", "c"])
+    args = build_parser().parse_args(
+        ["diff", "a.json", "b.json", "c.json", "--config-dir", "cfg", "--workers", "4"]
+    )
+    assert (args.graph_a, args.graph_b, args.cases) == ("a.json", "b.json", "c.json")
+    assert (args.config_dir, args.workers) == ("cfg", 4)
+    assert build_parser().parse_args(["diff", "a.json", "b.json"]).cases is None
+
+
+def _fake(monkeypatch: pytest.MonkeyPatch, module: str, name: str, seen: list[str]) -> None:
+    """Put a module with one handler into sys.modules; the handler records its command."""
+
+    def handler(args: argparse.Namespace) -> int:
+        """Record and return 7."""
+        seen.append(args.command)
+        return 7
+
+    fake = types.ModuleType(module)
+    setattr(fake, name, handler)
+    monkeypatch.setitem(sys.modules, module, fake)
+
+
+def test_dispatch(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """run, heatflow and diff reach their handlers; plot reaches draw_run."""
+    seen: list[str] = []
+    _fake(monkeypatch, "tcs.cases.run_cmd", "cmd_run", seen)
+    _fake(monkeypatch, "tcs.cases.heatflow_cmd", "cmd_heatflow", seen)
+    _fake(monkeypatch, "tcs.resolve.diff_cmd", "cmd_diff", seen)
+    assert main(["run", "g.json", "c.json"]) == 7
+    assert main(["heatflow", "g.json", "c.json", "--case", "x"]) == 7
+    assert main(["diff", "a.json", "b.json"]) == 7
+    assert seen == ["run", "heatflow", "diff"]
+    drawn: list[tuple[Path, bool]] = []
+
+    def draw_run(run_dir: Path, all_nodes: bool) -> list[Path]:
+        """Record the call."""
+        drawn.append((run_dir, all_nodes))
+        return [run_dir / "x.png"]
+
+    plot = types.ModuleType("tcs.report.plot")
+    setattr(plot, "draw_run", draw_run)
+    monkeypatch.setitem(sys.modules, "tcs.report.plot", plot)
+    assert main(["plot", "runs/g/c", "--all-nodes"]) == 0
+    assert drawn == [(Path("runs/g/c"), True)]
+    assert "1 charts" in capsys.readouterr().out
 
 
 def test_cli_imports_no_later_command() -> None:

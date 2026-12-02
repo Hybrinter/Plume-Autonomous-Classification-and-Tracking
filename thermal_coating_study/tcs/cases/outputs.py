@@ -1,146 +1,266 @@
-"""Files of one environment and coating life after solving: case tables, histories, state
-files and the flow tables of the environment's ``heatflow`` entries (spec 5.7, 5.11 (d),
-5.12; notes R25, R32).
+"""Files of a run folder after solving (spec 3.3, 3.4, 5.8, 6).
 
-Under ``<run>/<environment>/<life>/``:
-    - ``tables/<case>.csv`` for every case that ran (header only when no point solved),
-      in environment-file order;
-    - ``tables/<case>__<point>_history.csv`` and ``states/<case>__<point>.json`` for every
-      time-chart point of a repeating-orbit case and for every transient (point ``run``);
-    - ``tables/flows_<case>__<point>.csv`` and ``states/<case>__<point>.json`` for every
-      ``heatflow`` entry whose case ran. ``write_life_files`` also returns the flows of
-      those points (``FlowPoint``) so that the caller writes the heat-flow pages
-      (``report.heatflow_page``) without computing the flows twice.
+Under ``run_dir = runs/<graph>/<cases>/`` (the temporary folder while the run writes):
+    - ``summary.csv`` (rows given) and ``margins.csv`` (``margin_rows`` of the summary);
+    - ``findings.md``: the findings of the cases (rules I1, E1 to E8, B1);
+    - per case, ``cases/<case id>/``:
+        orbit: ``history.csv`` (the last orbit) and ``state.json`` (end state);
+        transient: ``peaks.csv``, ``state.json`` and, with ``"history": true``,
+        ``history.csv``; bound: nothing (the heat-flow page is written elsewhere);
+        a failed case: nothing;
+    - ``input/``: ``graph.json``, ``study.json``, ``cases.json``,
+      ``environments/<name>.json`` and ``configs/<file>.json``, exact byte copies under
+      fixed names.
 
-Functions: write_life, write_life_files, heatflow_points.
+Non-obvious behaviour:
+    - ``history.csv`` of an orbit: ``t_s`` from orbit noon (0 to the period), the
+      sunlit flag and the mode in force at that time, then the output nodes in deg C
+      (payload nodes, then environment diffusion nodes). Of a transient: ``t_s`` from the
+      start of the run, which starts at orbit noon, so the flag and the mode are those of
+      ``t_s`` modulo the period.
+    - ``peaks.csv``: one row per orbit and output node, orbits 1-based; a last part
+      orbit of a set duration is a row. ``d_max_k``, ``d_min_k`` and ``settled`` are
+      written only for ``until_settled``.
+    - ``findings.md``: a plain table (rule, severity, object, message), ERROR rows first,
+      then WARN, then INFO, each group in the order found; exact duplicates once. A ``|``
+      in a cell is written ``\\|``.
 
-Satisfies: spec 5.7 state files, 5.11 (d) table, 5.12, notes R25, R32.
+Classes: InputFiles. Functions: orbit_history, transient_history, peak_rows,
+write_case_files, copy_inputs, findings_md, write_run_files.
+
+Satisfies: spec 3.3 (output without the full history), 3.4, 5.8, 6.
 """
 
+import shutil
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
-from ..report.heatflow_page import FlowPoint
+from ..inputs.load_config import CONFIG_FILES
 from ..report.tables import (
-    FlowRow,
-    case_table_path,
-    flows_path,
+    History,
+    HistoryRow,
+    PeakRow,
+    SummaryRow,
+    case_dir,
     history_path,
-    write_case_table,
-    write_flows,
+    input_dir,
+    margin_rows,
+    margins_path,
+    peaks_path,
+    state_path,
+    summary_path,
     write_history,
+    write_margins,
+    write_peaks,
+    write_summary,
 )
-from ..resolve.exchange import Life
-from ..types import ZERO_C_K
-from .flows import node_temps_c, point_flows
-from .points import CasePoint
-from .results import PointSolution, end_label, final_temps, history_of
-from .runner import CaseState, EnvRun, life_word, resolve_ref
-from .state import StateFile, state_path, write_state
+from ..report.validation_md import unique_findings
+from ..types import ZERO_C_K, Finding, FloatArray, Severity, k_to_c
+from .assemble import Problem
+from .schedule import mode_at, sunlit_at
+from .solve_case import CaseSolution, OrbitSolution, TransientSolution
+from .state import state_of, write_state
+
+FINDINGS_FILE = "findings.md"
+SEVERITY_ORDER: tuple[Severity, ...] = (Severity.ERROR, Severity.WARN, Severity.INFO)
 
 
-def _state(er: EnvRun, state: CaseState, point: str, life: str, graph_sha: str) -> StateFile | None:
-    """State file of one point (every coating). Outputs: StateFile | None (nothing solved)."""
-    temps: dict[str, dict[str, float]] = {}
-    label = ""
-    for coating in er.setup.study.coatings:
-        sol = state.sols.get((point, coating.id))
-        if sol is None or sol.error is not None or not sol.branches:
-            continue
-        end = final_temps(sol)
-        temps[coating.id] = {er.asm.names[i]: float(end[i]) - ZERO_C_K for i in er.asm.outputs}
-        label = end_label(sol, state.case.kind)
-    if not temps:
-        return None
-    setup = er.setup
-    return StateFile(
-        setup.graph.name, graph_sha, setup.env.name, life, state.case.id, point, label, temps
+@dataclass(frozen=True, slots=True)
+class InputFiles:
+    """The input files of a run, copied into ``input/``.
+
+    Inputs (fields): graph, study, cases (Path); environments (tuple[tuple[str, Path],
+        ...]): (environment name, file) in load order; config_dir (Path): the folder of
+        the seven configuration files.
+    """
+
+    graph: Path
+    study: Path
+    cases: Path
+    environments: tuple[tuple[str, Path], ...]
+    config_dir: Path
+
+
+def _history(problem: Problem, beta_deg: float, t_s: FloatArray, temps_k: FloatArray) -> History:
+    """History table of a time series of one problem.
+
+    Inputs: problem (Problem); beta_deg (float); t_s (FloatArray (T,)): s, from orbit noon
+        or from a run that starts at orbit noon; temps_k (FloatArray (T, N)), K.
+    Outputs: History: the output nodes in deg C.
+    """
+    plan = problem.plan
+    sunlit = sunlit_at(beta_deg, problem.altitude_m, plan.period_s, t_s)
+    modes = mode_at(plan, t_s)
+    cols = list(problem.outputs)
+    temps_c = temps_k[:, cols] - ZERO_C_K  # np.ndarray[float64, (T, n)]
+    rows = tuple(
+        HistoryRow(float(t), bool(sunlit[i]), modes[i], tuple(float(v) for v in temps_c[i]))
+        for i, t in enumerate(t_s)
     )
+    names = tuple(problem.network.nodes[i].name for i in cols)
+    return History(names, rows)
 
 
-def _sols(er: EnvRun, state: CaseState, point: str) -> list[PointSolution]:
-    """Solutions of one point in study order. Outputs: list[PointSolution]."""
-    out: list[PointSolution] = []
-    for coating in er.setup.study.coatings:
-        sol = state.sols.get((point, coating.id))
-        if sol is not None:
-            out.append(sol)
+def orbit_history(solution: OrbitSolution) -> History:
+    """History of the last orbit of a repeating orbit.
+
+    Inputs: solution (OrbitSolution). Outputs: History, ``t_s`` from orbit noon.
+    """
+    series = solution.result.series
+    return _history(solution.problem, solution.point.beta_deg, series.t_s, series.temps_k)
+
+
+def transient_history(solution: TransientSolution) -> History | None:
+    """Full history of a transient run.
+
+    Inputs: solution (TransientSolution).
+    Outputs: History | None: None when the case did not ask for the history.
+    """
+    hist = solution.run.history
+    if hist is None:
+        return None
+    return _history(solution.problem, solution.point.beta_deg, hist.t_s, hist.temps_k)
+
+
+def peak_rows(solution: TransientSolution) -> list[PeakRow]:
+    """Rows of ``peaks.csv`` (see module notes).
+
+    Inputs: solution (TransientSolution). Outputs: list[PeakRow] by orbit, then node.
+    """
+    run = solution.run
+    nodes = solution.problem.network.nodes
+    out: list[PeakRow] = []
+    for o in range(run.orbit_max_k.shape[0]):
+        for i in solution.problem.outputs:
+            d_max = d_min = None
+            settled = None
+            if run.d_max_k is not None and run.d_min_k is not None and run.within is not None:
+                d_max = float(run.d_max_k[o, i])
+                d_min = float(run.d_min_k[o, i])
+                settled = bool(run.within[o, i])
+            out.append(
+                PeakRow(
+                    o + 1,
+                    nodes[i].name,
+                    k_to_c(float(run.orbit_max_k[o, i])),
+                    k_to_c(float(run.orbit_min_k[o, i])),
+                    d_max,
+                    d_min,
+                    settled,
+                )
+            )
     return out
 
 
-def heatflow_points(er: EnvRun, word: str) -> list[tuple[CaseState, CasePoint]]:
-    """The points of the environment's ``heatflow`` entries in one life (solved cases).
+def write_case_files(run_dir: Path, solution: CaseSolution, graph: tuple[str, str]) -> list[Path]:
+    """The files of one case folder (see module notes).
 
-    Inputs: er; word (life). Outputs: list of (case state, point), duplicates kept once.
+    Inputs: run_dir (Path); solution (CaseSolution); graph (tuple[str, str]): graph name
+        and SHA-256 for the state file.
+    Outputs: list[Path] written; empty for a bound or a failed case.
     """
-    out: list[tuple[CaseState, CasePoint]] = []
-    seen: set[tuple[str, str]] = set()
-    for i, ref in enumerate(er.setup.env.heatflow):
-        state = er.cases.get((word, ref.case))
-        if state is None or not state.ran:
-            continue
-        point = resolve_ref(er, word, ref, f"{er.setup.env.source}:heatflow[{i}]")
-        if point is not None and (ref.case, point.name) not in seen:
-            seen.add((ref.case, point.name))
-            out.append((state, point))
-    return out
-
-
-def write_life(er: EnvRun, life: Life, life_path: Path, graph_sha: str) -> list[Path]:
-    """Write every table, history, state and flow file of one environment and life.
-
-    Inputs: er (solved); life; life_path (``<run>/<env>/<life>``); graph_sha (str).
-    Outputs: list[Path] of the files written.
-    """
-    return write_life_files(er, life, life_path, graph_sha)[0]
-
-
-def write_life_files(
-    er: EnvRun, life: Life, life_path: Path, graph_sha: str
-) -> tuple[list[Path], list[FlowPoint]]:
-    """``write_life`` that also returns the flows of the ``heatflow`` points.
-
-    Inputs: er (solved); life; life_path (``<run>/<env>/<life>``); graph_sha (str).
-    Outputs: (files written, list[FlowPoint] in ``heatflow`` entry order).
-    """
-    word = life_word(life)
+    folder = case_dir(run_dir, solution.case.id)
     written: list[Path] = []
-    names = er.asm.names
-    states: dict[tuple[str, str], CaseState] = {}
-    for case in er.setup.env.cases:
-        state = er.cases.get((word, case.id))
-        if state is None or not state.ran:
-            continue
-        path = case_table_path(life_path, case.id)
-        write_case_table(path, state.rows)
-        written.append(path)
-        for chart in state.chart_points:
-            states[(case.id, chart)] = state
-            history = history_of(names, er.asm.outputs, _sols(er, state, chart))
-            if history is not None:
-                path = history_path(life_path, case.id, chart)
-                write_history(path, history)
-                written.append(path)
-    flow_points: list[FlowPoint] = []
-    for hf_state, hf_point in heatflow_points(er, word):
-        states[(hf_state.case.id, hf_point.name)] = hf_state
-        rows: list[FlowRow] = []
-        temps: dict[str, dict[str, tuple[float, float, float]]] = {}
-        for coating in er.setup.study.coatings:
-            sol = hf_state.sols.get((hf_point.name, coating.id))
-            if sol is not None:
-                rows += point_flows(er.asm, sol, coating, life)
-                node_t = node_temps_c(er.asm, sol)
-                if node_t:
-                    temps[coating.id] = node_t
-        path = flows_path(life_path, hf_state.case.id, hf_point.name)
-        write_flows(path, rows)
-        written.append(path)
-        pose = hf_point.cond.pose
-        flow_points.append(FlowPoint(hf_state.case.id, hf_point.name, pose, tuple(rows), temps))
-    for (case_id, name), owner in states.items():
-        content = _state(er, owner, name, word, graph_sha)
-        if content is not None:
-            path = state_path(life_path, case_id, name)
-            write_state(path, content)
-            written.append(path)
-    return written, flow_points
+    history: History | None = None
+    if isinstance(solution, OrbitSolution):
+        history = orbit_history(solution)
+    elif isinstance(solution, TransientSolution):
+        history = transient_history(solution)
+        write_peaks(peaks_path(folder), peak_rows(solution))
+        written.append(peaks_path(folder))
+    if history is not None:
+        write_history(history_path(folder), history)
+        written.append(history_path(folder))
+    state = state_of(solution, graph[0], graph[1])
+    if state is not None:
+        write_state(state_path(folder), state)
+        written.append(state_path(folder))
+    return written
+
+
+def copy_inputs(run_dir: Path, files: InputFiles) -> list[Path]:
+    """Exact copies of the inputs under ``input/`` with fixed names.
+
+    Inputs: run_dir (Path); files (InputFiles). Outputs: list[Path] written.
+    Notes: a configuration file that is absent from the folder is not copied (the run
+        does not start without the seven files, so this does not occur in a run).
+    """
+    folder = input_dir(run_dir)
+    pairs: list[tuple[Path, Path]] = [
+        (files.graph, folder / "graph.json"),
+        (files.study, folder / "study.json"),
+        (files.cases, folder / "cases.json"),
+    ]
+    pairs += [(path, folder / "environments" / f"{name}.json") for name, path in files.environments]
+    pairs += [
+        (files.config_dir / name, folder / "configs" / name)
+        for name in CONFIG_FILES
+        if (files.config_dir / name).is_file()
+    ]
+    for source, target in pairs:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    return [target for _, target in pairs]
+
+
+def _cell(text: str) -> str:
+    """A table cell: ``|`` escaped, line ends as spaces. Inputs: text (str). Outputs: str."""
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def findings_md(title: str, findings: Sequence[Finding]) -> str:
+    """Text of ``findings.md`` (see module notes).
+
+    Inputs: title (str): ``<graph> / <cases>``; findings (Sequence[Finding]).
+    Outputs: str, final line end.
+    """
+    unique = unique_findings(list(findings))
+    lines = [f"# Findings of the cases: {title}", ""]
+    if not unique:
+        lines.append("No findings.")
+        return "\n".join(lines) + "\n"
+    counts = ", ".join(
+        f"{sum(1 for f in unique if f.severity is s)} {s.value}" for s in SEVERITY_ORDER
+    )
+    lines += [counts + ".", "", "| Rule | Severity | Object | Message |", "|---|---|---|---|"]
+    for severity in SEVERITY_ORDER:
+        for f in unique:
+            if f.severity is severity:
+                cells = (f.rule, f.severity.value, _cell(f.obj), _cell(f.message))
+                lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def write_run_files(
+    run_dir: Path,
+    solutions: Mapping[str, CaseSolution],
+    rows: Sequence[SummaryRow],
+    findings: Sequence[Finding],
+    graph: tuple[str, str],
+    files: InputFiles,
+) -> list[Path]:
+    """Every table and file of a run folder except ``run.json`` and the charts.
+
+    Inputs: run_dir (Path); solutions (Mapping[str, CaseSolution]): by case id in file
+        order; rows (Sequence[SummaryRow]): ``results.summary_rows``; findings
+        (Sequence[Finding]): of the cases; graph (tuple[str, str]): name and SHA-256;
+        files (InputFiles): the inputs to copy.
+    Outputs: list[Path] written.
+    Notes: the title of ``findings.md`` is ``<graph name> / <case-file stem>`` (the stem
+        equals the case-file name, rule S9); the name of ``run_dir`` is not used, since
+        it is the temporary name while the run writes.
+    """
+    run_dir.mkdir(parents=True, exist_ok=True)
+    write_summary(summary_path(run_dir), rows)
+    write_margins(margins_path(run_dir), margin_rows(rows))
+    written = [summary_path(run_dir), margins_path(run_dir)]
+    md = run_dir / FINDINGS_FILE
+    md.write_text(
+        findings_md(f"{graph[0]} / {files.cases.stem}", findings), encoding="utf-8", newline="\n"
+    )
+    written.append(md)
+    for solution in solutions.values():
+        written += write_case_files(run_dir, solution, graph)
+    written += copy_inputs(run_dir, files)
+    return written

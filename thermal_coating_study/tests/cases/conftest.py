@@ -20,6 +20,12 @@ Benches:
       conductor 0.02 W/K; the plates see each other, so each absorbs reflections of the
       other's loads. Points at beta 60 and beta 0, schedule ``win``.
 
+Run benches (``RunBench``, ``write_run_bench``, ``write_case_file``, ``write_configs``;
+fixtures ``tray_run_bench``, ``tray_run_bench_writer``, ``case_file_writer``,
+``configs_writer``): a tool-like folder for whole runs (``run``, ``heatflow``) with
+``environments/``, the graph and the study, and a copy of ``configs/`` with reduced
+geometry (2000 rays, 200 directions, 36 points) and optional changed keys.
+
 Points (fixtures ``chain_points``, ``plate_points``, ``corner_points``): dicts by name of
 ``Point`` objects in XVV_POS, pose ``p``, flux ``bench_high``, life ``bol``; the names
 are those of the cases the benches had before (``st_<beta>``, ``orb_<beta>``).
@@ -28,7 +34,9 @@ are those of the cases the benches had before (``st_<beta>``, ``orb_<beta>``).
 
 import copy
 import json
+import shutil
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -257,9 +265,8 @@ def corner_setup(tmp_path: Path, configs: Configs) -> EnvSetup:
                                 copy.deepcopy(CORNER_ENV), study_dict()), configs)  # fmt: skip
 
 
-@pytest.fixture
-def tray_setup(tmp_path: Path, configs: Configs) -> EnvSetup:
-    """EnvSetup of the chain with an environment diffusion node (the tray bench)."""
+def tray_env() -> dict[str, Any]:
+    """The environment of the tray bench: the chain's with a diffusion node ``tray``."""
     env = copy.deepcopy(CHAIN_ENV)
     env["mount"]["to"] = "tray"
     env["nodes"].append(
@@ -274,5 +281,95 @@ def tray_setup(tmp_path: Path, configs: Configs) -> EnvSetup:
     env["conductors"] = [
         {"id": "tray_sink", "a": "tray", "b": "sink", "parts": [{"g_w_per_k": 0.5, "tag": T}]}
     ]
-    return setup_of(write_bench(tmp_path / "in", copy.deepcopy(CHAIN_GRAPH), env,
+    return env
+
+
+@pytest.fixture
+def tray_setup(tmp_path: Path, configs: Configs) -> EnvSetup:
+    """EnvSetup of the chain with an environment diffusion node (the tray bench)."""
+    return setup_of(write_bench(tmp_path / "in", copy.deepcopy(CHAIN_GRAPH), tray_env(),
                                 study_dict()), configs)  # fmt: skip
+
+
+REDUCED_GEOMETRY: dict[str, int] = {
+    "rays_per_surface": 2000,
+    "visibility_directions": 200,
+    "visibility_points_per_surface": 36,
+    "chunk_rays": 4096,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class RunBench:
+    """A tool-like folder for whole runs: ``root/environments/<env>.json``, the graph and
+    the study under ``root/in/``, a configs copy with reduced geometry at ``configs``."""
+
+    root: Path
+    graph: Path
+    study: Path
+    configs: Path
+
+
+def write_configs(folder: Path, changes: dict[str, dict[str, Any]]) -> Path:
+    """A copy of the installed configs/ with reduced geometry and the given changes
+    (file name -> keys)."""
+    shutil.copytree(ROOT / "configs", folder)
+    edits: dict[str, dict[str, Any]] = {"geometry.json": dict(REDUCED_GEOMETRY)}
+    for name, keys in changes.items():
+        edits.setdefault(name, {}).update(keys)
+    for name, keys in edits.items():
+        path = folder / name
+        raw = json.loads(path.read_text("utf-8"))
+        raw.update(keys)
+        path.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+    return folder
+
+
+def write_run_bench(
+    folder: Path, graph: dict[str, Any], env: dict[str, Any], study: dict[str, Any]
+) -> RunBench:
+    """Write a run bench (see ``RunBench``) with the reduced configs copy."""
+    g, e, s = write_bench(folder / "in", graph, env, study)
+    (folder / "environments").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(e, folder / "environments" / e.name)
+    return RunBench(folder, g, s, write_configs(folder / "configs", {}))
+
+
+def write_case_file(folder: Path, name: str, cases: list[dict[str, Any]]) -> Path:
+    """Write ``<folder>/<name>.json`` (schema tcs-cases/1); a case without a title gets
+    its id as title."""
+    entries = [{"title": c["id"], **c} for c in cases]
+    path = folder / f"{name}.json"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = json.dumps({"schema": "tcs-cases/1", "name": name, "cases": entries}, indent=1)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def write_tray_run_bench(folder: Path) -> RunBench:
+    """Run bench of the tray bench (environment ``bench``, graph ``chain``) in a folder."""
+    return write_run_bench(folder, copy.deepcopy(CHAIN_GRAPH), tray_env(), study_dict())
+
+
+@pytest.fixture
+def tray_run_bench(tmp_path: Path) -> RunBench:
+    """Run bench of the tray bench in a temporary folder."""
+    return write_tray_run_bench(tmp_path / "tool")
+
+
+@pytest.fixture(scope="session")
+def tray_run_bench_writer() -> Callable[[Path], RunBench]:
+    """``write_tray_run_bench`` (for module-scoped fixtures)."""
+    return write_tray_run_bench
+
+
+@pytest.fixture(scope="session")
+def case_file_writer() -> Callable[[Path, str, list[dict[str, Any]]], Path]:
+    """``write_case_file(folder, name, cases)``."""
+    return write_case_file
+
+
+@pytest.fixture(scope="session")
+def configs_writer() -> Callable[[Path, dict[str, dict[str, Any]]], Path]:
+    """``write_configs(folder, changes)``: a reduced configs copy with changed keys."""
+    return write_configs

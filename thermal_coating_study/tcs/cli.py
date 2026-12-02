@@ -3,10 +3,13 @@
 
     - ``check GRAPH [--cases FILE] [--env a,b] [--config-dir DIR] [--study FILE]
       [--out DIR] [--workers N] [--no-cache]``: ``check_cmd.cmd_check``;
-    - ``run``: ``cases.run_cmd.cmd_run``;
+    - ``run GRAPH CASES [--config-dir DIR] [--workers N] [--no-cache] [--study FILE]
+      [--out DIR]``: ``cases.run_cmd.cmd_run``;
     - ``plot RUN_DIR [--all-nodes]``: ``report.plot.draw_run``;
-    - ``heatflow``: ``cases.heatflow_cmd.cmd_heatflow``;
-    - ``diff``: ``resolve.diff_cmd.cmd_diff``;
+    - ``heatflow GRAPH CASES --case ID [--flux SET] [--config-dir DIR] [--workers N]
+      [--no-cache] [--study FILE] [--out DIR]``: ``cases.heatflow_cmd.cmd_heatflow``;
+    - ``diff GRAPH_A GRAPH_B [CASES] [--config-dir DIR] [--workers N] [--no-cache]
+      [--study FILE] [--out DIR]``: ``resolve.diff_cmd.cmd_diff``;
     - ``fmt FILE... [--check]``: canonical layout (``inputs.fmt``); ``--check`` only
       reports and gives exit code 1 if a file is not canonical.
 
@@ -16,7 +19,8 @@ Non-obvious behaviour:
 
 Functions: build_parser, cmd_plot, cmd_fmt, main.
 
-Satisfies: spec 5.2 (``check`` options), 5.7 (``fmt``).
+Satisfies: spec 5.2 (``check``), 5.3 (``run``), 5.4 (``heatflow``), 5.5 (``plot``), 5.6
+(``diff``), 5.7 (``fmt``).
 """
 
 import argparse
@@ -33,6 +37,13 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-cache", action="store_true", help="do not use the geometry cache")
 
 
+def _config_dir(parser: argparse.ArgumentParser) -> None:
+    """The ``--config-dir`` option. Inputs: parser. Outputs: None."""
+    parser.add_argument(
+        "--config-dir", help="configs folder (default: configs/ of the tool folder)"
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser with every command. Outputs: argparse.ArgumentParser."""
     parser = argparse.ArgumentParser(prog="thermal.py", description="Thermal tool.")
@@ -41,32 +52,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("graph")
     p.add_argument("--cases", help="case file: trace only the environments and poses it uses")
     p.add_argument("--env", help="environments, comma separated (default: all)")
-    p.add_argument("--config-dir", help="configs folder (default: configs/ of the tool folder)")
+    _config_dir(p)
     _common(p)
-    p = sub.add_parser("run", help="check, then solve the cases and write the run folder")
+    p = sub.add_parser("run", help="check, trace, solve the cases and write the run folder")
     p.add_argument("graph")
-    p.add_argument("--env")
-    p.add_argument("--life", help="bol, eol or both (default)")
-    p.add_argument("--only", help="cases, comma separated")
-    p.add_argument("--quick", action="store_true")
-    p.add_argument("--steady", action="store_true")
+    p.add_argument("cases", help="case file")
+    _config_dir(p)
     _common(p)
     p = sub.add_parser("plot", help="redraw the charts of a run from its tables")
-    p.add_argument("run_dir")
-    p.add_argument("--all-nodes", action="store_true")
-    p = sub.add_parser("heatflow", help="solve one point and write its heat-flow map")
+    p.add_argument("run_dir", help="runs/<graph>/<cases>")
+    p.add_argument("--all-nodes", action="store_true", help="a panel for every node")
+    p = sub.add_parser("heatflow", help="solve one case and write its heat-flow page")
     p.add_argument("graph")
-    p.add_argument("--env", required=True, help="one environment")
-    p.add_argument("--life", required=True, help="bol or eol")
-    p.add_argument("--case", required=True, help="a case id")
-    p.add_argument("--beta", type=float, required=True, help="beta angle, deg")
-    p.add_argument("--coating", help="one coating")
-    p.add_argument("--duty", type=float, help="duty 0..1")
-    p.add_argument("--attitude", type=int, help="orientation 0..23 (free environments)")
+    p.add_argument("cases", help="case file")
+    p.add_argument("--case", required=True, help="a case id of the case file")
+    p.add_argument("--flux", help="one flux set of a bound case (default: every one)")
+    _config_dir(p)
     _common(p)
     p = sub.add_parser("diff", help="what changed between two graphs")
     p.add_argument("graph_a")
     p.add_argument("graph_b")
+    p.add_argument("cases", nargs="?", help="case file: also compare the two summaries")
+    _config_dir(p)
     _common(p)
     p = sub.add_parser("fmt", help="rewrite files in canonical layout")
     p.add_argument("files", nargs="+")

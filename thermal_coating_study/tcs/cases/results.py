@@ -1,274 +1,275 @@
-"""Rows of the case tables, histories, end states and point picking (spec 5.7, 5.12;
-notes R3, R14, R15, R23, R25, R32).
+"""Rows of ``summary.csv`` from the solutions of a case file (spec 3.1 to 3.4, 6).
 
-Non-obvious behaviour:
-    - Row order (the writers do not sort): coating in study order, point in grid order,
-      branch, node (payload nodes in graph order, then environment diffusion nodes).
-      Boundary nodes and ``space`` are not written.
-    - Steady rows: ``t_min_c = t_max_c = t_mean_c = t_steady_c``, no rate, no cycle error.
-      Repeating-orbit rows: one row per steady branch with the same orbit values and the
-      branch's ``t_steady_c``. Under ``--steady`` a repeating-orbit case is written like a
-      steady case (its kind stays ``cyclic_sweep``). Transient rows: statistics over the
-      run, ``t_steady_c`` the steady state of the run's own conditions, ``converged`` and
-      ``cycle_error_k`` empty.
-    - Limits and margins (R15): ``limits.applicable_limits`` of the node for the point's
-      schedule; environment nodes have no limits.
-    - Picks (R3): one point per case, environment and life: the smallest margin over
-      every coating, node and branch with an applicable limit on that side; ties keep the
-      first point in grid order. Without any such limit: the highest maximum (hot) or the
-      lowest minimum (cold), and the caller adds an INFO finding.
-    - A point whose solve failed has no rows (rule E2 reports it).
+``summary_rows`` gives one ``SummaryRow`` per case, flux set and node, in file order:
+cases in case-file order, flux sets in study order (a bound has one row per flux set of
+its side, an ``orbit`` or ``transient`` one flux set), nodes in ``problem.outputs`` order
+(payload nodes, then environment diffusion nodes). A ``Failed`` case gives no rows.
 
-Classes: PointSolution, RowContext. Functions: solution_rows, case_rows, pick_point,
-final_temps, history_of, end_label.
+Cells by kind (a cell that does not apply is None, an empty cell):
+    - Every kind: ``pose``; ``attitude`` (the attitude word) or ``orientation``
+      (``x=ram z=nadir``) and ``orientation_index``; ``regime`` (``regime_of`` of the
+      schedule of an orbit or transient, of the mode of a bound); ``limit_cold_c`` and
+      ``limit_hot_c`` (``applicable_limits`` of the node in that regime, deg C;
+      environment nodes have none).
+    - Bound: ``t_max_c = t_min_c`` = the temperature of branch 0; ``mode``;
+      ``converged``, ``energy_imbalance`` of branch 0; ``q_mount_mean_w =
+      q_mount_max_w`` = the mount flow of branch 0. Hot bound: ``envelope_load_w``,
+      ``envelope_beta_deg`` and ``envelope_angle_deg`` of the node. ``life``,
+      ``beta_deg``, ``schedule``, ``duty``, ``t_mean_c``, ``t_orbit_mean_c``, the rate,
+      the margins and ``orbits`` stay empty: a bound is not a pass or fail criterion.
+    - Orbit: peaks of the last orbit, time mean over it, the orbit-mean state (branch 0),
+      the largest rate, margins, ``converged``, ``orbits``, ``energy_imbalance`` of the
+      last orbit, mount flow mean and largest over the last orbit.
+    - Transient: run maximum and minimum (start state included), time mean, largest
+      rate, margins, ``orbits`` (whole orbits run), ``energy_imbalance`` of the run,
+      mount flow of the run. With ``until_settled``: ``converged`` (it settled),
+      ``settle_orbit`` of the node (empty when the node is not settled) and
+      ``settle_time_h``, the end time of that orbit in hours. A set-duration transient
+      leaves these three empty.
+    - Rates are K per minute, equal to deg C per minute.
 
-Satisfies: spec 5.7 (picks, which limit applies), 5.12, notes R3, R14, R15, R23, R25, R32.
+Functions: orientation_word, summary_rows.
+
+Satisfies: spec 3.1 (bound rows), 3.2, 3.3, 3.4 (limits by regime), 4.1 (orientation
+names and index), 6 (``summary.csv``).
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+import dataclasses
+from collections.abc import Mapping
 
-import numpy as np
+from ..inputs.case_schema import CaseDef, Orientation, orientation_index
+from ..inputs.env_schema import Environment
+from ..inputs.graph_schema import Graph, Limits
+from ..inputs.study_schema import Study
+from ..report.limits import Regime, applicable_limits, margins, regime_of
+from ..report.tables import SummaryRow
+from ..types import FloatArray, k_to_c
+from .bounds import BoundSolve
+from .point import Point
+from .settle import Stopped
+from .solve_case import BoundSolution, CaseSolution, OrbitSolution, TransientSolution
 
-from ..inputs.env_schema import Case, CaseKind, Pick
-from ..inputs.graph_schema import Limits
-from ..report.limits import applicable_limits, is_off_schedule, margins
-from ..report.tables import CaseRow, History, HistoryRow
-from ..types import ZERO_C_K, FloatArray, k_to_c
-from .points import CasePoint
-from .schedule import ModePlan, mode_at, sunlit_at
-from .series import Series
-from .steady import SteadyBranch
+SECONDS_PER_HOUR: float = 3600.0
+
+type LimitPair = tuple[float | None, float | None]
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class PointSolution:
-    """Everything solved for one point and coating.
+def orientation_word(orientation: Orientation) -> str:
+    """Orientation in the words of the case file.
 
-    Inputs: point (CasePoint); coating (str); branches (tuple[SteadyBranch, ...]);
-        series (Series | None); error (str | None); plan (ModePlan); e3 (float);
-        altitude_m (float).
+    Inputs: orientation (Orientation). Outputs: str, e.g. ``x=ram z=nadir``.
     """
-
-    point: CasePoint
-    coating: str
-    branches: tuple[SteadyBranch, ...]
-    series: Series | None
-    error: str | None
-    plan: ModePlan
-    e3: float
-    altitude_m: float
+    return f"x={orientation.x.value.lower()} z={orientation.z.value.lower()}"
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class RowContext:
-    """What the rows of one case need besides the solutions.
+def _limits_c(limits: Limits | None, regime: Regime) -> LimitPair:
+    """Cold and hot limit that apply, deg C.
 
-    Inputs: environment, life (str); case (Case); names (tuple[str, ...]): network node
-        order; outputs (tuple[int, ...]): indices of the written nodes; limits (dict[str,
-        Limits | None]): payload node limits; steady_only (bool): ``--steady``.
+    Inputs: limits (Limits | None): kelvin; regime (Regime). Outputs: (cold, hot).
     """
-
-    environment: str
-    life: str
-    case: Case
-    names: tuple[str, ...]
-    outputs: tuple[int, ...]
-    limits: dict[str, Limits | None]
-    steady_only: bool
-
-
-def _c(value_k: float | None) -> float | None:
-    """Kelvin to deg C, None kept. Inputs: value_k. Outputs: float | None."""
-    return None if value_k is None else k_to_c(value_k)
+    applied = applicable_limits(limits, regime)
+    cold = None if applied.cold is None else k_to_c(applied.cold)
+    hot = None if applied.hot is None else k_to_c(applied.hot)
+    return cold, hot
 
 
 def _row(
-    ctx: RowContext,
-    sol: PointSolution,
-    branch: int,
-    node: int,
-    stats: tuple[float, float, float, float | None, float | None],
-    run: tuple[bool | None, float | None, float, float | None, float | None],
-) -> CaseRow:
-    """One table row.
+    case: CaseDef,
+    regime: Regime,
+    flux: str,
+    node: str,
+    limits: LimitPair,
+    peaks_c: tuple[float, float],
+) -> SummaryRow:
+    """A row with the case, place, node, limit and peak cells; every other cell empty.
 
-    Inputs: ctx; sol; branch (int); node (int): network index; stats (t_min, t_max,
-        t_mean, t_steady, rate) in kelvin and K/min; run (converged, cycle error,
-        imbalance, q mount mean, q mount max).
-    Outputs: CaseRow.
+    Inputs: case (CaseDef); regime (Regime); flux (str); node (str); limits (LimitPair):
+        cold and hot, deg C; peaks_c (tuple[float, float]): largest and smallest, deg C.
+    Outputs: SummaryRow.
     """
-    name = ctx.names[node]
-    t_min, t_max, t_mean, t_steady, rate = stats
-    applied = applicable_limits(ctx.limits.get(name), is_off_schedule(sol.point.cond.schedule))
-    cold, hot = margins(t_min, t_max, applied)
-    p = sol.point
-    return CaseRow(
-        environment=ctx.environment,
-        life=ctx.life,
-        case=ctx.case.id,
-        kind=ctx.case.kind,
-        schedule=p.cond.schedule,
-        coating=sol.coating,
-        point=p.name,
-        orientation=p.orientation,
-        beta_deg=p.beta_deg,
-        duty=p.duty,
-        duty_actual=sol.plan.duty_actual,
-        branch=branch,
-        node=name,
-        t_min_c=k_to_c(t_min),
-        t_max_c=k_to_c(t_max),
-        t_mean_c=k_to_c(t_mean),
-        t_steady_c=_c(t_steady),
-        max_rate_c_per_min=rate,
-        limit_cold_c=_c(applied.cold),
-        limit_hot_c=_c(applied.hot),
-        margin_cold_k=cold,
-        margin_hot_k=hot,
-        converged=run[0],
-        cycle_error_k=run[1],
-        energy_imbalance=run[2],
-        q_mount_mean_w=run[3],
-        q_mount_max_w=run[4],
-    )
+    attitude = case.attitude.value if case.attitude is not None else None
+    orientation = index = None
+    if case.orientation is not None:
+        orientation = orientation_word(case.orientation)
+        index = orientation_index(case.orientation)
+    return SummaryRow(
+        environment=case.environment or "", case=case.id, kind=case.kind, regime=regime,
+        flux=flux, life=None, pose=case.pose or "", attitude=attitude,
+        orientation=orientation, orientation_index=index, beta_deg=None, schedule=None,
+        duty=None, mode=None, node=node, t_max_c=peaks_c[0], t_min_c=peaks_c[1],
+        t_mean_c=None, t_orbit_mean_c=None, max_rate_c_per_min=None,
+        limit_cold_c=limits[0], limit_hot_c=limits[1], margin_cold_k=None,
+        margin_hot_k=None, converged=None, orbits=None, settle_orbit=None,
+        settle_time_h=None, energy_imbalance=None, q_mount_mean_w=None,
+        q_mount_max_w=None, envelope_load_w=None, envelope_beta_deg=None,
+        envelope_angle_deg=None,
+    )  # fmt: skip
 
 
-def solution_rows(ctx: RowContext, sol: PointSolution) -> list[CaseRow]:
-    """Rows of one point and coating (see module notes).
+def _bound_rows(
+    case: CaseDef, solve: BoundSolve, limits: Mapping[str, Limits | None]
+) -> list[SummaryRow]:
+    """Rows of one flux set of a bound case (see module notes).
 
-    Inputs: ctx (RowContext); sol (PointSolution). Outputs: list[CaseRow].
+    Inputs: case (CaseDef): ``bound_hot`` or ``bound_cold``; solve (BoundSolve);
+        limits (Mapping[str, Limits | None]): payload node id -> limits.
+    Outputs: list[SummaryRow], one per output node.
     """
-    if sol.error is not None or not sol.branches:
-        return []
-    out: list[CaseRow] = []
-    series = sol.series
-    transient = ctx.case.kind is CaseKind.TRANSIENT
-    for b, br in enumerate(sol.branches):
-        if transient and b > 0:
-            break
-        q = br.q_mount_w
-        for node in ctx.outputs:
-            t_st = float(br.temps_k[node])
-            stats: tuple[float, float, float, float | None, float | None]
-            if series is None or ctx.steady_only:
-                stats = (t_st, t_st, t_st, t_st, None)
-                run: tuple[bool | None, float | None, float, float | None, float | None] = (
-                    br.converged, None, br.imbalance, q, q
-                )  # fmt: skip
-            else:
-                col = series.temps_k[:, node]  # np.ndarray[float64, (T,)]
-                stats = (
-                    float(np.min(col)),
-                    float(np.max(col)),
-                    float(series.t_mean_k[node]),
-                    t_st,
-                    float(series.rate_k_per_min[node]),
-                )
-                qm = series.q_mount_w
-                run = (
-                    None if transient else series.converged,
-                    series.cycle_error_k,
-                    series.imbalance,
-                    None if qm is None else qm[0],
-                    None if qm is None else qm[1],
-                )
-            out.append(_row(ctx, sol, b, node, stats, run))
+    regime = regime_of(case.mode)
+    problem = solve.problem
+    branch = solve.branches[0]
+    env = solve.envelope
+    out: list[SummaryRow] = []
+    for i in problem.outputs:
+        name = problem.network.nodes[i].name
+        temp = k_to_c(float(branch.temps_k[i]))
+        row = _row(case, regime, solve.flux, name, _limits_c(limits.get(name), regime),
+                   (temp, temp))  # fmt: skip
+        row = dataclasses.replace(
+            row,
+            mode=case.mode,
+            converged=branch.converged,
+            energy_imbalance=branch.imbalance,
+            q_mount_mean_w=branch.q_mount_w,
+            q_mount_max_w=branch.q_mount_w,
+        )
+        if env is not None:
+            row = dataclasses.replace(
+                row,
+                envelope_load_w=float(env.loads_w[i]),
+                envelope_beta_deg=float(env.beta_deg[i]),
+                envelope_angle_deg=float(env.angle_deg[i]),
+            )
+        out.append(row)
     return out
 
 
-def case_rows(
-    ctx: RowContext, coatings: Sequence[str], points: Sequence[CasePoint],
-    solutions: dict[tuple[str, str], PointSolution],
-) -> list[CaseRow]:  # fmt: skip
-    """Rows of a whole case in table order.
+@dataclasses.dataclass(frozen=True, slots=True, eq=False)
+class _Timed:
+    """The values of an orbit or transient that its rows show.
 
-    Inputs: ctx; coatings (study order); points (grid order); solutions (by (point name,
-        coating)). Outputs: list[CaseRow].
+    Inputs (fields): case (CaseDef); point (Point); outputs (tuple[int, ...]); names
+        (tuple[str, ...]): network order; t_max_k, t_min_k, t_mean_k, rate_k_per_min
+        (FloatArray (N,)); t_orbit_mean_k (FloatArray (N,) | None): orbit only;
+        converged (bool | None); orbits (int); imbalance (float); q_mount_w
+        (tuple[float, float] | None); settle_orbit (FloatArray (N,) | None): 0 where
+        not settled; period_s (float).
     """
-    out: list[CaseRow] = []
-    for coating in coatings:
-        for point in points:
-            sol = solutions.get((point.name, coating))
-            if sol is not None:
-                out += solution_rows(ctx, sol)
+
+    case: CaseDef
+    point: Point
+    outputs: tuple[int, ...]
+    names: tuple[str, ...]
+    t_max_k: FloatArray  # np.ndarray[float64, (N,)]
+    t_min_k: FloatArray  # np.ndarray[float64, (N,)]
+    t_mean_k: FloatArray  # np.ndarray[float64, (N,)]
+    rate_k_per_min: FloatArray  # np.ndarray[float64, (N,)]
+    t_orbit_mean_k: FloatArray | None  # np.ndarray[float64, (N,)]
+    converged: bool | None
+    orbits: int
+    imbalance: float
+    q_mount_w: tuple[float, float] | None
+    settle_orbit: FloatArray | None  # np.ndarray[float64, (N,)]
+    period_s: float
+
+
+def _timed_of(solution: OrbitSolution | TransientSolution) -> _Timed:
+    """The row values of an orbit or transient solution.
+
+    Inputs: solution (OrbitSolution | TransientSolution). Outputs: _Timed.
+    """
+    problem = solution.problem
+    names = tuple(n.name for n in problem.network.nodes)
+    if isinstance(solution, OrbitSolution):
+        res = solution.result
+        series = res.series
+        return _Timed(
+            solution.case, solution.point, problem.outputs, names, res.t_max_k, res.t_min_k,
+            series.t_mean_k, series.rate_k_per_min, res.branches[0].temps_k, res.converged,
+            res.orbits, series.imbalance, series.q_mount_w, None, problem.plan.period_s,
+        )  # fmt: skip
+    run = solution.run
+    totals = run.totals
+    settle = None if run.settle_orbit is None else run.settle_orbit.astype(float)
+    converged = None if run.settle_orbit is None else run.stopped is Stopped.SETTLED
+    return _Timed(
+        solution.case, solution.point, problem.outputs, names, totals.t_max_k, totals.t_min_k,
+        totals.t_mean_k, totals.rate_k_per_min, None, converged, run.orbits_run,
+        totals.imbalance, totals.q_mount_w, settle, problem.plan.period_s,
+    )  # fmt: skip
+
+
+def _timed_rows(timed: _Timed, limits: Mapping[str, Limits | None]) -> list[SummaryRow]:
+    """Rows of an orbit or transient case (see module notes).
+
+    Inputs: timed (_Timed); limits (Mapping[str, Limits | None]): payload node limits.
+    Outputs: list[SummaryRow], one per output node.
+    """
+    case, point = timed.case, timed.point
+    regime = regime_of(point.schedule)
+    mount = timed.q_mount_w
+    out: list[SummaryRow] = []
+    for i in timed.outputs:
+        name = timed.names[i]
+        t_max = k_to_c(float(timed.t_max_k[i]))
+        t_min = k_to_c(float(timed.t_min_k[i]))
+        limit = _limits_c(limits.get(name), regime)
+        applied = applicable_limits(limits.get(name), regime)
+        cold, hot = margins(float(timed.t_min_k[i]), float(timed.t_max_k[i]), applied)
+        settle: int | None = None
+        settle_h: float | None = None
+        if timed.settle_orbit is not None and timed.settle_orbit[i] > 0:
+            settle = int(timed.settle_orbit[i])
+            settle_h = settle * timed.period_s / SECONDS_PER_HOUR
+        mean = timed.t_orbit_mean_k
+        row = _row(case, regime, point.flux, name, limit, (t_max, t_min))
+        out.append(
+            dataclasses.replace(
+                row,
+                life=point.life.value.lower(),
+                beta_deg=point.beta_deg,
+                schedule=point.schedule,
+                duty=point.duty,
+                t_mean_c=k_to_c(float(timed.t_mean_k[i])),
+                t_orbit_mean_c=None if mean is None else k_to_c(float(mean[i])),
+                max_rate_c_per_min=float(timed.rate_k_per_min[i]),
+                margin_cold_k=cold,
+                margin_hot_k=hot,
+                converged=timed.converged,
+                orbits=timed.orbits,
+                settle_orbit=settle,
+                settle_time_h=settle_h,
+                energy_imbalance=timed.imbalance,
+                q_mount_mean_w=None if mount is None else mount[0],
+                q_mount_max_w=None if mount is None else mount[1],
+            )
+        )
     return out
 
 
-def pick_point(
-    points: Sequence[CasePoint], rows: Sequence[CaseRow], pick: Pick
-) -> tuple[CasePoint | None, bool]:
-    """The picked point of a case (R3).
+def summary_rows(
+    solutions: Mapping[str, CaseSolution],
+    graph: Graph,
+    environments: Mapping[str, Environment],
+    study: Study,
+) -> list[SummaryRow]:
+    """Every row of ``summary.csv`` in file order (see module notes).
 
-    Inputs: points (grid order); rows (the case's rows, any coating); pick (Pick).
-    Outputs: (point or None when the case has no rows, fallback used (bool)).
+    Inputs: solutions (Mapping[str, CaseSolution]): by case id in case-file order;
+        graph (Graph): node limits; environments (Mapping[str, Environment]): by name
+        (environment nodes have no limits; kept for the signature of later stages);
+        study (Study): flux-set order.
+    Outputs: list[SummaryRow].
+    Notes: the flux sets of a bound are solved in study order already; the rows keep
+        that order.
     """
-    hot = pick is Pick.MIN_HOT_MARGIN
-    by_point: dict[str, list[CaseRow]] = {}
-    for row in rows:
-        by_point.setdefault(row.point, []).append(row)
-    best: CasePoint | None = None
-    best_value = float("inf")
-    for point in points:
-        margins_ = [
-            r.margin_hot_k if hot else r.margin_cold_k for r in by_point.get(point.name, [])
-        ]
-        present = [m for m in margins_ if m is not None]
-        if present and min(present) < best_value:
-            best, best_value = point, min(present)
-    if best is not None:
-        return best, False
-    for point in points:
-        group = by_point.get(point.name, [])
-        if not group:
-            continue
-        value = -max(r.t_max_c for r in group) if hot else min(r.t_min_c for r in group)
-        if value < best_value:
-            best, best_value = point, value
-    return best, True
-
-
-def final_temps(sol: PointSolution) -> FloatArray:
-    """End state of a point: the end of the history, else steady branch 0.
-
-    Inputs: sol. Outputs: FloatArray, (N,), K.
-    """
-    if sol.series is not None:
-        out: FloatArray = sol.series.temps_k[-1].copy()
-        return out
-    return sol.branches[0].temps_k.copy()
-
-
-def end_label(sol: PointSolution, kind: CaseKind) -> str:
-    """The ``at`` text of a state file. Inputs: sol; kind. Outputs: str."""
-    if sol.series is None:
-        return "steady state"
-    if kind is CaseKind.TRANSIENT:
-        return "end of the run"
-    return "end of the last orbit"
-
-
-def history_of(
-    names: tuple[str, ...], outputs: tuple[int, ...], sols: Sequence[PointSolution]
-) -> History | None:
-    """History table of one point over every coating (``t_s`` as solved: from orbit noon
-    for an orbit, from the start for a transient).
-
-    Inputs: names (network order); outputs (written node indices); sols (study order).
-    Outputs: History, or None when no coating has a history.
-    """
-    rows: list[HistoryRow] = []
-    for sol in sols:
-        series = sol.series
-        if series is None:
-            continue
-        cond = sol.point.cond
-        sunlit = sunlit_at(cond.beta_deg, sol.altitude_m, sol.plan.period_s, series.t_s)
-        modes = mode_at(sol.plan, series.t_s)
-        temps_c = series.temps_k[:, list(outputs)] - ZERO_C_K  # np.ndarray[float64, (T, n)]
-        for i, t in enumerate(series.t_s):
-            values = tuple(float(v) for v in temps_c[i])
-            rows.append(HistoryRow(sol.coating, float(t), bool(sunlit[i]), modes[i], values))
-    if not rows:
-        return None
-    return History(tuple(names[i] for i in outputs), tuple(rows))
+    del environments, study
+    limits = {node.id: node.limits for node in graph.nodes}
+    out: list[SummaryRow] = []
+    for solution in solutions.values():
+        if isinstance(solution, BoundSolution):
+            for solve in solution.solves:
+                out += _bound_rows(solution.case, solve, limits)
+        elif isinstance(solution, OrbitSolution | TransientSolution):
+            out += _timed_rows(_timed_of(solution), limits)
+    return out

@@ -1,106 +1,64 @@
-"""Solve tasks and the process pool that runs them (spec 5.12 run time; notes R17).
+"""Solve tasks and the process pool that runs them (spec 3.3 "Order and failures", 5.3
+``--workers``).
 
-A task is one point (its ``Conditions``), coating and life. The worker assembles the
-``Problem`` with its own ``Assembler`` of the environment and solves it; picks, starts
-and file writing stay in the main process. Each worker receives the ``EnvSetup`` of every
-environment once (pool initializer, ``init_worker``) and keeps one ``Assembler`` per
-environment in the module-level ``_ASSEMBLERS``, so geometry is never sent again and
-the incident loads of a point are cached where it is solved. Tasks travel in batches
-(all coatings and lives of a steady point together) so a point's loads are computed
-once.
+A task is one case with the solutions of the cases it refers to and, for a
+``state_file`` start, the temperatures read from that file. The worker solves it with its
+own ``Assembler`` of the case's environment (``solve_case``). Each worker receives the
+``EnvSetup`` of every environment once (pool initializer ``init_worker``) and keeps one
+``Assembler`` per environment in the module-level ``_ASSEMBLERS``, so the geometry is
+never sent again and the incident loads are cached where they are used.
 
 Non-obvious behaviour:
-    - Spawn-safe (R17): ``run_batch`` is a module-level function and every argument is a
-      frozen dataclass of tuples and numpy arrays. The pool always uses the ``spawn``
-      start method, so Linux runs exercise the Windows path.
-    - ``--workers 1`` (or a single batch) runs in the main process without a pool; the
+    - Spawn-safe: ``run_task`` is a module-level function and every argument is a frozen
+      dataclass of plain records and numpy arrays. The pool always uses the ``spawn``
+      start method, so Linux runs exercise the Windows path. The configuration travels
+      inside ``EnvSetup`` (never a module global), so ``--config-dir`` reaches the
+      workers.
+    - ``--workers 1`` (or a single task) solves in the main process without a pool; the
       main process then holds ``_ASSEMBLERS`` itself.
-    - Long batches are sent first (transients, then repeating orbits, then steady
-      states) so the pool does not wait on one long task at the end.
-    - A solver failure (``RuntimeError`` / ``ValueError`` of the kept solver) does not
-      stop the run: the outcome carries the message and the caller reports it (E2).
-
+    - A task carries only the solutions its case refers to (``references``), not every
+      solution of the run.
+    - ``Executor.run`` gives the solutions in task order whatever the order in which the
+      workers finish, so the results do not depend on the worker count.
     - Before the pool starts, the thread counts of the numerical libraries are set to 1
       in the environment the workers inherit (unless the user set them): the small
-      matrices of a point gain nothing from threads, and N workers times N threads
-      oversubscribe the CPUs (measured: a pool slower than one process).
-    - The pool also draws the charts, one job per environment and life (``run_draw``).
+      matrices of a case gain nothing from threads, and N workers times N threads
+      oversubscribe the CPUs.
 
-Classes: SolveKind, SolveTask, Outcome, DrawJob, Executor. Functions: init_worker,
-run_task, run_batch, run_draw.
+Classes: SolveTask, Executor. Functions: init_worker, run_task.
 
-Satisfies: spec 5.12 (process pool), 5.13 ``--workers``, notes R17.
+Satisfies: spec 3.3 (order and failures), 5.3 (``--workers``).
 """
 
-import enum
 import multiprocessing
 import os
-import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 from types import TracebackType
 
-from ..inputs.study_schema import Coating, Numerics
-from ..report.plot import RunInputs, draw_environment_life
-from ..resolve.exchange import Life
-from ..types import FloatArray
+from ..inputs.case_schema import CaseDef
 from .assemble import Assembler, EnvSetup
-from .cyclic import cyclic_point
-from .points import Conditions
-from .schedule import ModePlan
-from .series import Series
-from .steady import SteadyBranch, steady_branches
-from .transient import transient_point
-
-
-class SolveKind(enum.Enum):
-    """What a task solves."""
-
-    STEADY = "STEADY"
-    CYCLIC = "CYCLIC"
-    TRANSIENT = "TRANSIENT"
+from .solve_case import CaseSolution, solve_case
 
 
 @dataclass(frozen=True, slots=True, eq=False)
 class SolveTask:
-    """One solve.
+    """One case to solve.
 
-    Inputs: tag (int): the caller's key; kind (SolveKind); env_index (int): position of
-        the environment in the setups given to ``init_worker``; cond (Conditions);
-        coating (Coating); life (Life); numerics (Numerics); start_k (FloatArray, (N,) |
-        None): transient start, None for the steady state; t_end_s (float): transient
-        duration, s.
+    Inputs (fields):
+        case (CaseDef): a resolved case.
+        env_index (int): position of the case's environment in the setups given to
+            ``init_worker``.
+        deps (Mapping[str, CaseSolution]): the solutions of the cases it refers to.
+        state_temps_c (Mapping[str, float] | None): node id -> deg C of its state file;
+            None unless the case starts from a state file.
     """
 
-    tag: int
-    kind: SolveKind
+    case: CaseDef
     env_index: int
-    cond: Conditions
-    coating: Coating
-    life: Life
-    numerics: Numerics
-    start_k: FloatArray | None  # np.ndarray[float64, (N,)]
-    t_end_s: float
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class Outcome:
-    """Result of one task.
-
-    Inputs: tag (int); branches (tuple[SteadyBranch, ...]); series (Series | None):
-        None for a steady task; error (str | None): solver failure; plan (ModePlan | None):
-        of the assembled problem; e3 (float): its bookkeeping error; seconds (float).
-    """
-
-    tag: int
-    branches: tuple[SteadyBranch, ...]
-    series: Series | None
-    error: str | None
-    plan: ModePlan | None
-    e3: float
-    seconds: float
+    deps: Mapping[str, CaseSolution]
+    state_temps_c: Mapping[str, float] | None
 
 
 _ASSEMBLERS: dict[int, Assembler] = {}
@@ -113,74 +71,31 @@ THREAD_VARIABLES: tuple[str, ...] = (
 
 
 def init_worker(setups: tuple[EnvSetup, ...]) -> None:
-    """Pool initializer: one Assembler per environment. Inputs: setups. Outputs: None."""
+    """Pool initializer: one ``Assembler`` per environment.
+
+    Inputs: setups (tuple[EnvSetup, ...]): every environment, by task ``env_index``.
+    Outputs: None.
+    """
     _ASSEMBLERS.clear()
     for i, setup in enumerate(setups):
         _ASSEMBLERS[i] = Assembler(setup)
 
 
-def run_task(task: SolveTask) -> Outcome:
-    """Solve one task. Inputs: task (SolveTask). Outputs: Outcome."""
-    start = time.perf_counter()
-    series: Series | None = None
-    asm = _ASSEMBLERS[task.env_index]
-    problem = asm.problem(task.cond, task.coating, task.life, task.kind is not SolveKind.STEADY)
-    try:
-        if task.kind is SolveKind.STEADY:
-            branches = steady_branches(problem)
-        elif task.kind is SolveKind.CYCLIC:
-            branches, series = cyclic_point(problem, task.numerics)
-        else:
-            branches, series = transient_point(
-                problem, task.start_k, task.t_end_s, task.numerics.transient_dt_s
-            )
-    except (RuntimeError, ValueError, ArithmeticError) as exc:
-        seconds = time.perf_counter() - start
-        return Outcome(task.tag, (), None, str(exc), problem.plan, problem.e3_error, seconds)
-    seconds = time.perf_counter() - start
-    return Outcome(task.tag, branches, series, None, problem.plan, problem.e3_error, seconds)
+def run_task(task: SolveTask) -> CaseSolution:
+    """Solve one task with the ``Assembler`` of its environment.
 
-
-def run_batch(batch: Sequence[SolveTask]) -> list[Outcome]:
-    """Solve a batch in order. Inputs: batch (Sequence[SolveTask]). Outputs: list[Outcome]."""
-    return [run_task(task) for task in batch]
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class DrawJob:
-    """Charts of one environment and life.
-
-    Inputs: inputs (RunInputs); environment, life (str); life_path (Path).
+    Inputs: task (SolveTask). Outputs: CaseSolution (``Failed`` for a blocked case or a
+        failed solve; ``solve_case`` decides).
     """
-
-    inputs: RunInputs
-    environment: str
-    life: str
-    life_path: Path
-
-
-def run_draw(job: DrawJob) -> int:
-    """Draw the charts of one job. Inputs: job (DrawJob). Outputs: int, charts written."""
-    return len(draw_environment_life(job.inputs, job.environment, job.life, job.life_path, False))
-
-
-def _cost(batch: Sequence[SolveTask]) -> int:
-    """Sort key: transients first, steady states last. Outputs: int."""
-    if not batch:
-        return 3
-    kind = batch[0].kind
-    if kind is SolveKind.TRANSIENT:
-        return 0
-    if kind is SolveKind.CYCLIC:
-        return 1
-    return 2
+    asm = _ASSEMBLERS[task.env_index]
+    return solve_case(asm, task.case, asm.setup.configs, task.deps, task.state_temps_c)
 
 
 class Executor:
-    """Runs batches serially or in a spawn process pool (context manager).
+    """Runs tasks in this process or in a spawn process pool (context manager).
 
-    Inputs (constructor): workers (int): 1 runs in this process; setups (tuple[EnvSetup,
-        ...]): the environments tasks refer to by index.
+    Inputs (constructor): workers (int): 1 solves in this process; setups
+        (tuple[EnvSetup, ...]): the environments the tasks refer to by index.
     """
 
     def __init__(self, workers: int, setups: tuple[EnvSetup, ...]) -> None:
@@ -190,7 +105,10 @@ class Executor:
         self._pool: ProcessPoolExecutor | None = None
 
     def __enter__(self) -> Executor:
-        """Start the pool when more than one worker is asked. Outputs: Executor."""
+        """Prepare the local assemblers; start the pool when more than one worker is asked.
+
+        Outputs: Executor.
+        """
         init_worker(self.setups)
         if self.workers > 1:
             for name in THREAD_VARIABLES:
@@ -210,33 +128,17 @@ class Executor:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        """Shut the pool down. Outputs: None."""
+        """Shut the pool down. Inputs: the exception, if any. Outputs: None."""
         if self._pool is not None:
             self._pool.shutdown(wait=True, cancel_futures=True)
             self._pool = None
 
-    def run(self, batches: Sequence[Sequence[SolveTask]]) -> dict[int, Outcome]:
-        """Solve every batch.
+    def run(self, tasks: Sequence[SolveTask]) -> list[CaseSolution]:
+        """Solve every task.
 
-        Inputs: batches (Sequence[Sequence[SolveTask]]). Outputs: dict[int, Outcome] by tag.
+        Inputs: tasks (Sequence[SolveTask]): independent of each other.
+        Outputs: list[CaseSolution] in task order.
         """
-        ordered = sorted((list(b) for b in batches if b), key=_cost)
-        out: dict[int, Outcome] = {}
-        if self._pool is None or len(ordered) < 2:
-            for batch in ordered:
-                for outcome in run_batch(batch):
-                    out[outcome.tag] = outcome
-            return out
-        for outcomes in self._pool.map(run_batch, ordered):
-            for outcome in outcomes:
-                out[outcome.tag] = outcome
-        return out
-
-    def draw(self, jobs: Sequence[DrawJob]) -> int:
-        """Draw the charts of every job (one job per worker at a time).
-
-        Inputs: jobs (Sequence[DrawJob]). Outputs: int, charts written.
-        """
-        if self._pool is None or len(jobs) < 2:
-            return sum(run_draw(job) for job in jobs)
-        return sum(self._pool.map(run_draw, jobs))
+        if self._pool is None or len(tasks) < 2:
+            return [run_task(task) for task in tasks]
+        return list(self._pool.map(run_task, tasks))

@@ -1,96 +1,103 @@
-"""Start conditions of a transient and state files (spec 5.7 ``start`` and "State files";
-rule I1).
+"""State files: the end state of a case, written by a run and read by a ``state_file``
+start (spec 3.3 "Start", 5.8; rule I1).
 
-State file (``states/<case>__<point>.json``, schema ``tcs-state/1``), keys in this order:
-``schema, graph, graph_sha256, environment, coating_life, case, point, at, temps_c``;
-``temps_c`` maps every coating (study order) to every written node (payload nodes in
-graph order, then environment diffusion nodes) in deg C, rounded to 1e-6 C so that a
-transient chained through a file matches the unsplit run to 1e-6 K. ``at`` is ``"end of
-the last orbit"``, ``"steady state"`` or ``"end of the run"``. Written with two-space
-indentation and a final line end; no time stamp (R17).
+State file (``cases/<case id>/state.json``, schema ``tcs-state/2``), keys in this order:
+``schema, graph, graph_sha256, environment, case, life, temps_c``. ``temps_c`` is a flat
+map from node id to deg C for every diffusion node of the network (payload nodes in
+graph order, then environment diffusion nodes), rounded to 1e-6 C so that a transient
+chained through a file matches the unsplit run to about 1e-6 K. Written with two-space
+indentation and a final line end; no time stamp, so the same state gives the same bytes.
 
-Rule I1 (checked before anything is solved): the file is missing, does not parse or is
-not ``tcs-state/1`` (ERROR); a coating has no entry (ERROR); a node of the network is
-missing from a coating's entry and the start gives no ``default_c`` (ERROR); the file
-was written for another graph (WARN), and then nodes it holds that the network does not
-have (WARN, ignored). Extra nodes of a file of the same graph (an environment node such
-as the tray) are ignored silently.
+Non-obvious behaviour:
+    - ``read_state`` raises ValueError for a file that is not JSON, not an object, of
+      another schema or with a malformed field. A ``tcs-state/1`` file gets its own
+      message: that format has a coating level and must be written again by a new run.
+    - Rule I1 (``check_state_starts``), checked before anything is solved, per
+      ``state_file`` start: file missing, not valid JSON or not ``tcs-state/2``: ERROR.
+      Written for another graph (name or SHA-256): WARN, and then the nodes it holds that
+      the network lacks: WARN (they are ignored). A node of the network that the file
+      lacks takes ``default_c`` of the start (every such start has it), so it needs no
+      finding. Extra nodes of a file of the same graph (an environment node of another
+      environment, such as the tray) are ignored silently: that is how runs chain across
+      environments.
+    - A relative ``state_file`` is relative to the folder of the case file
+      (``state_file_path``).
 
-A relative ``state_file`` path is read relative to the tool folder, else to the working
-directory.
+Classes: StateFile. Functions: state_json, write_state, read_state, state_of,
+check_state_starts.
 
-Classes: StateFile. Functions: state_path, state_json, write_state, read_state,
-resolve_state_path, check_state_start, start_vector, uniform_start.
-
-Satisfies: spec 5.7 start, state files; rule I1; notes R17.
+Satisfies: spec 3.3 (start from a state file), 5.8 (state files), rule I1.
 """
 
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
+from ..inputs.case_schema import CaseDef, CaseFile, StartKind, state_file_path
+from ..types import Finding, Severity, k_to_c
+from .checks import case_path
+from .solve_case import CaseSolution, OrbitSolution, TransientSolution, end_state_k
 
-from ..inputs.env_schema import Case, Environment, Start
-from ..inputs.study_schema import Study
-from ..types import Finding, FloatArray, Severity, c_to_k
-
-STATE_SCHEMA = "tcs-state/1"
-STATES_DIR = "states"
+STATE_SCHEMA = "tcs-state/2"
+OLD_SCHEMA = "tcs-state/1"
 DECIMALS = 6
+STATE_KEYS: tuple[str, ...] = (
+    "schema", "graph", "graph_sha256", "environment", "case", "life", "temps_c",
+)  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
 class StateFile:
     """Content of a state file.
 
-    Inputs: graph, graph_sha256, environment, coating_life, case, point, at (str);
-        temps_c (dict[str, dict[str, float]]): coating -> node -> deg C.
+    Inputs (fields): graph (str): graph name; graph_sha256 (str): of the graph file;
+        environment (str); case (str): case id; life (str): ``bol`` or ``eol``;
+        temps_c (dict[str, float]): node id -> deg C, in network order.
     """
 
     graph: str
     graph_sha256: str
     environment: str
-    coating_life: str
     case: str
-    point: str
-    at: str
-    temps_c: dict[str, dict[str, float]]
-
-
-def state_path(life: Path, case: str, point: str) -> Path:
-    """``<life_dir>/states/<case>__<point>.json``. Inputs: life; case; point. Outputs: Path."""
-    return life / STATES_DIR / f"{case}__{point}.json"
+    life: str
+    temps_c: dict[str, float]
 
 
 def state_json(state: StateFile) -> str:
-    """Text of a state file (see module notes). Inputs: state. Outputs: str."""
-    temps = {
-        coating: {node: round(value, DECIMALS) + 0.0 for node, value in nodes.items()}
-        for coating, nodes in state.temps_c.items()
-    }
+    """Text of a state file (see module notes).
+
+    Inputs: state (StateFile). Outputs: str: JSON, two-space indentation, final line end.
+    Notes: ``+ 0.0`` turns a rounded ``-0.0`` into ``0.0``.
+    """
+    temps = {node: round(value, DECIMALS) + 0.0 for node, value in state.temps_c.items()}
     data = {
         "schema": STATE_SCHEMA,
         "graph": state.graph,
         "graph_sha256": state.graph_sha256,
         "environment": state.environment,
-        "coating_life": state.coating_life,
         "case": state.case,
-        "point": state.point,
-        "at": state.at,
+        "life": state.life,
         "temps_c": temps,
     }
     return json.dumps(data, indent=2, ensure_ascii=True) + "\n"
 
 
 def write_state(path: Path, state: StateFile) -> None:
-    """Write a state file (UTF-8, ``\\n``). Inputs: path; state. Outputs: None."""
+    """Write a state file (UTF-8, ``\\n``), creating folders.
+
+    Inputs: path (Path); state (StateFile). Outputs: None.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(state_json(state), encoding="utf-8", newline="\n")
 
 
-def _text(data: dict[str, object], key: str) -> str:
-    """A string field or ValueError. Inputs: data; key. Outputs: str."""
+def _text(data: Mapping[str, object], key: str) -> str:
+    """A text field of a state file.
+
+    Inputs: data (Mapping[str, object]); key (str). Outputs: str.
+    Notes: raises ValueError when the field is missing or not text.
+    """
     value = data.get(key)
     if not isinstance(value, str):
         raise ValueError(f"'{key}' is missing or not text")
@@ -98,108 +105,136 @@ def _text(data: dict[str, object], key: str) -> str:
 
 
 def read_state(path: Path) -> StateFile:
-    """Read a state file. Inputs: path. Outputs: StateFile.
+    """Read a ``tcs-state/2`` file.
 
-    Notes: raises ValueError (or OSError) when the file is unreadable or malformed.
+    Inputs: path (Path). Outputs: StateFile.
+    Notes: raises OSError when the file cannot be read and ValueError when it is not
+        valid JSON, not ``tcs-state/2`` (a ``tcs-state/1`` file has its own message) or
+        has a malformed field.
     """
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("schema") != STATE_SCHEMA:
-        raise ValueError(f"not a {STATE_SCHEMA} file")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"the file is not valid JSON ({exc})") from exc
+    if not isinstance(data, dict):
+        raise ValueError("the file is not a JSON object")
+    schema = data.get("schema")
+    if schema == OLD_SCHEMA:
+        raise ValueError(
+            f"the file is '{OLD_SCHEMA}', the old format with a coating level; write it "
+            f"again with a new run (format '{STATE_SCHEMA}')"
+        )
+    if schema != STATE_SCHEMA:
+        raise ValueError(f"the schema is {schema!r}, not '{STATE_SCHEMA}'")
     raw = data.get("temps_c")
     if not isinstance(raw, dict):
-        raise ValueError("'temps_c' is missing")
-    temps: dict[str, dict[str, float]] = {}
-    for coating, nodes in raw.items():
-        if not isinstance(nodes, dict):
-            raise ValueError(f"'temps_c.{coating}' is not an object")
-        temps[str(coating)] = {}
-        for node, value in nodes.items():
-            if not isinstance(value, int | float) or isinstance(value, bool):
-                raise ValueError(f"'temps_c.{coating}.{node}' is not a number")
-            temps[str(coating)][str(node)] = float(value)
+        raise ValueError("'temps_c' is missing or not an object")
+    temps: dict[str, float] = {}
+    for node, value in raw.items():
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            raise ValueError(f"'temps_c.{node}' is not a number")
+        temps[str(node)] = float(value)
     return StateFile(
         _text(data, "graph"),
         _text(data, "graph_sha256"),
         _text(data, "environment"),
-        _text(data, "coating_life"),
         _text(data, "case"),
-        _text(data, "point"),
-        _text(data, "at"),
+        _text(data, "life"),
         temps,
     )
 
 
-def resolve_state_path(text: str, root: Path) -> Path:
-    """Path of a ``state_file`` entry. Inputs: text; root (tool folder). Outputs: Path."""
-    path = Path(text)
-    if path.is_absolute():
-        return path
-    first = root / path
-    return first if first.exists() or not path.exists() else path
+def state_of(solution: CaseSolution, graph_name: str, graph_sha256: str) -> StateFile | None:
+    """End state of an ``orbit`` or ``transient`` solution as a state file.
 
-
-def check_state_start(
-    env: Environment, case: Case, graph_name: str, study: Study, nodes: tuple[str, ...],
-    root: Path,
-) -> tuple[list[Finding], StateFile | None]:  # fmt: skip
-    """Rule I1 for one transient that starts from a state file.
-
-    Inputs: env; case; graph_name (str); study; nodes (tuple[str, ...]): the written
-        nodes of the network; root (Path): tool folder.
-    Outputs: (findings, the file or None when it cannot be used).
+    Inputs: solution (CaseSolution); graph_name (str); graph_sha256 (str).
+    Outputs: StateFile | None: None for a bound or a failed case.
+    Notes: the nodes are ``problem.outputs`` (every diffusion node: payload nodes, then
+        environment diffusion nodes); the end state is the last row of the last orbit
+        of an orbit and the final state of a transient.
     """
-    start = case.start
-    obj = f"{env.source}:cases[{case.id}].start.state_file"
-    if start.state_file is None:
-        return [], None
-    path = resolve_state_path(start.state_file, root)
+    if not isinstance(solution, OrbitSolution | TransientSolution):
+        return None
+    end = end_state_k(solution)
+    if end is None:
+        return None
+    nodes = solution.problem.network.nodes
+    temps = {nodes[i].name: k_to_c(float(end[i])) for i in solution.problem.outputs}
+    point = solution.point
+    return StateFile(
+        graph_name,
+        graph_sha256,
+        point.environment,
+        solution.case.id,
+        point.life.value.lower(),
+        temps,
+    )
+
+
+def _check_one(
+    case: CaseDef,
+    path: Path,
+    graph: tuple[str, str],
+    nodes: Sequence[str],
+    obj: str,
+) -> tuple[list[Finding], dict[str, float] | None]:
+    """Rule I1 for one ``state_file`` start.
+
+    Inputs: case (CaseDef); path (Path): the resolved file path; graph (tuple[str, str]):
+        name and SHA-256 of the graph of this run; nodes (Sequence[str]): diffusion
+        nodes of the network of the case's environment; obj (str): object path.
+    Outputs: (findings, node -> deg C, or None when the file cannot be used).
+    """
+    written = case.start.state_file if case.start is not None else str(path)
     try:
         state = read_state(path)
+    except FileNotFoundError:
+        msg = f"the state file '{written}' ({path}) does not exist; run the case that writes it."
+        return [Finding("I1", Severity.ERROR, obj, msg)], None
     except (OSError, ValueError) as exc:
-        msg = f"cannot read '{start.state_file}' ({exc}); run the case that writes it first."
+        msg = f"cannot use the state file '{written}': {exc}."
         return [Finding("I1", Severity.ERROR, obj, msg)], None
     out: list[Finding] = []
-    other = state.graph != graph_name
-    if other:
-        msg = f"the file was written for graph '{state.graph}', not '{graph_name}'; check it."
+    if (state.graph, state.graph_sha256) != graph:
+        msg = (
+            f"the state file was written for graph '{state.graph}' "
+            f"(SHA-256 {state.graph_sha256[:12]}), not for this graph '{graph[0]}' "
+            f"(SHA-256 {graph[1][:12]}); check that it is the right file."
+        )
         out.append(Finding("I1", Severity.WARN, obj, msg))
-    for coating in study.coatings:
-        entry = state.temps_c.get(coating.id)
-        if entry is None:
-            msg = f"the file has no entry for coating '{coating.id}'; use a file of this study."
-            out.append(Finding("I1", Severity.ERROR, obj, msg))
-            continue
-        missing = [n for n in nodes if n not in entry]
-        if missing and start.default_k is None:
-            msg = f"coating '{coating.id}': nodes {missing} are missing; add 'default_c'."
-            out.append(Finding("I1", Severity.ERROR, obj, msg))
-        extra = sorted(set(entry) - set(nodes))
-        if extra and other:
-            msg = f"coating '{coating.id}': nodes {extra} are not in this network; ignored."
+        extra = [name for name in state.temps_c if name not in set(nodes)]
+        if extra:
+            msg = f"the state file holds nodes {extra} that this network lacks; they are ignored."
             out.append(Finding("I1", Severity.WARN, obj, msg))
-    usable = not any(f.severity is Severity.ERROR for f in out)
-    return out, state if usable else None
+    return out, dict(state.temps_c)
 
 
-def start_vector(
-    state: StateFile, coating: str, names: tuple[str, ...], start: Start, default_k: float
-) -> FloatArray:
-    """Start temperatures of one coating from a state file.
+def check_state_starts(
+    case_file: CaseFile,
+    cases: Sequence[CaseDef],
+    graph: tuple[str, str],
+    nodes: Mapping[str, Sequence[str]],
+) -> tuple[list[Finding], dict[str, dict[str, float]]]:
+    """Rule I1 for every ``state_file`` start of a case file (see module notes).
 
-    Inputs: state; coating (str); names (network order); start (Start): its
-        ``default_k`` fills missing nodes; default_k (float): for nodes the file does not
-        need to hold (boundary nodes, replaced by the solver).
-    Outputs: FloatArray, (N,), K.
+    Inputs: case_file (CaseFile): for the folder of relative paths and the object path;
+        cases (Sequence[CaseDef]): resolved cases; graph (tuple[str, str]): name and
+        SHA-256 of the graph of this run; nodes (Mapping[str, Sequence[str]]):
+        environment name -> diffusion nodes of its network.
+    Outputs: (findings, case id -> node -> deg C for every file that can be used).
     """
-    entry = state.temps_c.get(coating, {})
-    fill = start.default_k if start.default_k is not None else default_k
-    out = np.full(len(names), fill, dtype=np.float64)  # np.ndarray[float64, (N,)]
-    for i, name in enumerate(names):
-        if name in entry:
-            out[i] = c_to_k(entry[name])
-    return out
-
-
-def uniform_start(names: tuple[str, ...], temp_k: float) -> FloatArray:
-    """Every node at one temperature. Inputs: names; temp_k. Outputs: FloatArray, (N,)."""
-    return np.full(len(names), temp_k, dtype=np.float64)
+    findings: list[Finding] = []
+    temps: dict[str, dict[str, float]] = {}
+    source = case_file.source.name
+    for case in cases:
+        start = case.start
+        if start is None or start.kind is not StartKind.STATE_FILE:
+            continue
+        obj = case_path(source, case.id) + ".start.state_file"
+        path = state_file_path(case_file, start)
+        env_nodes = nodes.get(case.environment or "", ())
+        found, values = _check_one(case, path, graph, env_nodes, obj)
+        findings += found
+        if values is not None:
+            temps[case.id] = values
+    return findings, temps

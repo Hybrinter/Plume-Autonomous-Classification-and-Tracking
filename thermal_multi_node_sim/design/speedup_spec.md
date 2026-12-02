@@ -472,3 +472,66 @@ Step 6 is kept only when all three hold. Else it is removed and steps 1 to 5 sta
 5. A filter to solve only some cases of a case file (`run --case`) is not specified. The
    owner expects many cases; after step 5 a case costs about 0.2 s (estimate), so the
    filter is left out unless the case files grow.
+
+## 14. As built
+
+Added after the implementation. The sections above are the specification as reviewed
+and are not changed. `../README.md` describes the tool as it is.
+
+Built as specified: steps 1 to 6 (compiled trace kernels on one thread pool, safe run
+folders, the margins block and `--no-charts`, incident loads once per view and beta, the
+compiled time-step kernel with the solve in the main process, the exact pruning of the
+visibility map). Step 6 is kept. `TRACE_VERSION` is 3. `run.json` is `tcs-run/3` and
+records `kernels.trace`, `kernels.solve`, `solve_processes` and `charts_drawn`.
+
+Deviations:
+
+1. Section 7 item 2 asks for a run peak below 400 MB. A run with the solve in the main
+   process peaks at about 520 MB (the caches of all environments are in one process); a
+   cold run with 12 trace threads at 700 MB to 780 MB. Not met.
+2. Section 9.2 item 3 (start with the target that blocked the point before) is not
+   built. It was measured without gain.
+3. Section 4.2 item 4: the flat candidates are tested in the order of how often they
+   were struck in the earlier calls of the row, not in ascending index. The tie rule
+   uses the surface index, so the results do not change.
+4. The pool threshold (section 8.1 item 7, open point 2) is 20 cases, the measured
+   crossover, not 40. `heatflow` applies it too.
+5. The default of `--workers` (section 5 item 5, open point 1) is half the logical
+   processors. All 24 threads trace 15 percent faster on the desktop (2.0 s against
+   2.3 s), but the solve pool is slower with more processes, and the memory grows.
+6. Cache files of trace version 2 are not deleted by the tool.
+
+Measured against the acceptance values (the desktop of "Sources", Python 3.14, numpy
+2.4, Numba 0.68, the baseline with the settings of `configs/`, medians of three runs):
+
+| Acceptance | Value | Measured |
+|---|---|---|
+| 4.5: equal integer counts on the three baseline geometries | at most 5 rays; cells within one point | equal in every array, for 1, 6, 12 and 24 threads |
+| 4.5: `margins.csv` of the baseline | equal, or within 0.01 K | byte-identical (also `summary.csv`) |
+| 4.5: trace of the three geometries, 6 threads | at most 8 s | 4.2 s, 24.4 core-seconds, 336 MB |
+| 4.5: times with 1, 6, 12, 24 threads and the peak memory in the README | written | written (README "Run times") |
+| 5: tests pass on Linux; Windows checked by hand | pass; named checks | pass on Linux; the Windows checks are not made |
+| 6: report phase with `--no-charts` | below 1 s | 0.2 s |
+| 7: the 8 bound cases on one core | at most 4 s | 3.04 s |
+| 7: resolve | at most 2 s | 1.76 s |
+| 7: peak memory of a run | below 400 MB | 519 MB (geometry cached, `--no-charts`); not met |
+| 8.3: the 19 cases on one core | at most 6 s | 4.56 s |
+| 8.3: the 72 h transient | at most 1 s | 0.48 s |
+| 8.3 and 10.3: `margins.csv` | within 0.01 K | byte-identical |
+| 9.4 item 1: tallies with pruning on and off | equal | equal: the three baseline geometries (960,000 cells), 36 random scenes of 1e-3 m to 30 m with closed boxes, 39.5 million rays aimed from emitter corners at target edges |
+| 9.4 item 2: size of the pruning | at most about 100 lines | about 87 added code lines |
+| 9.4 item 3: visibility rows of the baseline with pruning | at most 60 percent of the time without | 31 percent on 1 thread (12.2 s to 3.7 s), 32 percent on 6 threads |
+| 10.2: cold `run --no-charts` on the desktop | at most 20 s | 9.3 s; 19.3 s for the first run on a machine (the kernels compile) |
+| 10.2: the same on the Windows laptop | at most 60 s | not measured |
+| 10.4: README run times on both machines; `run.json` records the kernels and the charts | written | desktop only; `run.json` done |
+
+Other results: with the compiled time-step kernel, 16 of 30,625 result arrays of the
+baseline differ from those before, by at most 1.8e-12 (temperatures by at most
+7.4e-13 K); with `TCS_NO_NUMBA=1` all are identical. `check` with `TCS_NO_NUMBA=1` and
+the geometry not cached takes 394 s and writes the same resolved files, byte for byte.
+The folder test suite: 1123 passed, 1 skipped, 110 s (before: 908 passed, 1 skipped).
+
+Not measured: the Windows laptop; the Windows parts of the run-folder safety (the
+liveness test through `ctypes`, the replace of a cache file that another process
+reads). The baseline has no cylinder; the compiled cylinder code is covered by the
+synthetic tests only. `kernels.solve` in `run.json` is the kernel of the main process.

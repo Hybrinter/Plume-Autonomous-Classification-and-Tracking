@@ -25,8 +25,9 @@ Non-obvious behavior:
       there is no history (the first step), right after a switch changed state, or when
       the step ratio ``h_n / h_(n-1)`` exceeds ``bdf2_max_step_ratio`` (2 in the installed
       files; variable-step BDF2 loses zero-stability above 1 + sqrt(2)). BDF2 was chosen
-      because it is second order at the 15 s orbit step, it is L-stable for the stiff
-      small nodes, and unlike Crank-Nicolson it does not ring after a load step.
+      because it is second order at the orbit steps (about 3.9 s apart at 1440 flux
+      samples per orbit), it is L-stable for the stiff small nodes, and unlike
+      Crank-Nicolson it does not ring after a load step.
     - The time grid lands on every schedule sample where the load has a kink or a step.
       Each interval between such points is split into equal steps no longer than
       ``dt_s``. A step that fails to converge is retried as two backward-Euler half steps,

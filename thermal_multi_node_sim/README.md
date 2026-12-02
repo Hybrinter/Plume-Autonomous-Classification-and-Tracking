@@ -58,7 +58,7 @@ one line.
 | Command | Does | Writes |
 |---|---|---|
 | `check GRAPH` | load, validate, trace (cached), resolve | `runs/<graph>/validation.md`, `view.html`, `<environment>/resolved/`; exit code 1 on an ERROR |
-| `run GRAPH CASES` | `check` for the environments and poses of the cases, then solve the cases, write tables, state files and charts | `runs/<graph>/<cases>/` |
+| `run GRAPH CASES` | `check` for the environments and poses of the cases, then solve the cases, print the smallest margins, write tables, state files and charts | `runs/<graph>/<cases>/` |
 | `plot RUN_DIR` | redraw the charts from the tables of a run; it does not solve | `charts/` of the run and of each case |
 | `heatflow GRAPH CASES --case ID` | solve one case and the cases it refers to, and write its heat-flow page | the folder of the case |
 | `diff GRAPH_A GRAPH_B [CASES]` | compare two graphs: records, resolved graphs, then `summary.csv` when both have run with `CASES` | terminal and `runs/<b>/diff_against_<a>.md` |
@@ -84,8 +84,9 @@ Options:
 | `--config-dir DIR` | `check`, `run`, `heatflow`, `diff` | the configuration folder (default `configs/` of this folder). A different set of values is a copy of the folder |
 | `--study FILE` | `check`, `run`, `heatflow`, `diff` | the study file (default `study.json` of this folder) |
 | `--out DIR` | `check`, `run`, `heatflow`, `diff` | the output folder (default `runs/` of this folder) |
-| `--workers N` | `check`, `run`, `heatflow`, `diff` | worker processes (default: the number of CPUs; 1 for `heatflow`). `run` solves the cases in parallel. The trace runs in one process; `check` accepts the option for a uniform command line |
+| `--workers N` | `check`, `run`, `heatflow`, `diff` | trace threads; `run` and `heatflow` also use it as the size of the solve pool (see "Solve in this process or in a pool"). Default: `TCS_WORKERS`, else half the logical processors, at least 1 |
 | `--no-cache` | `check`, `run`, `heatflow`, `diff` | do not read or write the geometry cache |
+| `--no-charts` | `run` | write every table, state file and finding, and no chart; `plot` draws the charts later |
 | `--cases FILE` | `check` | load only the environments the cases name and trace only the (environment, pose) pairs they use |
 | `--env a,b` | `check` | only these environments (with `--cases`: only these of the traced pairs) |
 | `--flux SET` | `heatflow` | one flux set of a bound case (default: each of the three) |
@@ -96,17 +97,40 @@ Without `--cases`, `check` traces, per environment of `environments/` (or of `--
 the poses the environment declares (`poses`), else every pose of the graph. `run` traces
 only the (environment, pose) pairs of its cases; it has no `--env`.
 
+Environment variables:
+
+- `TCS_WORKERS`: the default of `--workers`. It must be a whole number of at least 1;
+  another value is ignored.
+- `TCS_NO_NUMBA`: with the value `1` the tool does not import Numba and runs the numpy
+  kernels (see "Compiled kernels").
+- `thermal.py` sets `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` and `MKL_NUM_THREADS` to 1
+  when they are not set. The tool makes its own threads and processes.
+
 `run` exit codes: 1 when any ERROR finding exists (the results of a solved run are still
 written), 2 when the new run folder cannot be swapped in or the case file has the name of
 an environment of the run, else 0.
+
+After the solves, `run` prints a block of at most 12 lines: per environment and regime,
+the smallest hot margin and the smallest cold margin, each with its node and the case
+that sets the peak. The values are the cells of `margins.csv`. When the groups do not fit
+in 12 lines, the block shows the tightest groups, and its last line says how many more
+are in `margins.csv`. The block is printed before the heat-flow pages and the charts are
+written.
+
+Solve in this process or in a pool: `run` solves the cases in its own process when the
+case file has fewer than 20 cases or `--workers` is 1. Else it solves them in a pool of
+`--workers` processes. `heatflow` applies the same rule to the cases it solves (the case
+and the cases it refers to). The results do not depend on which is used. The threshold of
+20 cases is where the pool became faster than one process on the desktop (see "Run
+times").
 
 `heatflow` takes a bound or an `orbit` case. It traces the (environment, pose) pairs of
 that case and of the cases it refers to, solves them and writes into
 `runs/<graph>/<cases>/cases/<id>/`: for an `orbit` case `flows.csv` and `heatflow.html`;
 for a bound case one pair `flows_<flux>.csv`, `heatflow_<flux>.html` for each flux set
 of its side, or only for `--flux`. Other files of the run folder stay as they are. Its
-`--workers` defaults to 1. A case with `"heatflow": true` gets the same files from
-`run`.
+`--workers` has the same default as in the other commands. A case with
+`"heatflow": true` gets the same files from `run`.
 
 Gates of this folder:
 
@@ -248,7 +272,8 @@ runs/<graph>/
 ```
 
 A bound case writes no file of its own in `cases/<case id>/` except the heat-flow
-files; its rows are in `summary.csv`.
+files; its rows are in `summary.csv`. `run --no-charts` writes the same folder without
+the charts (`*.png`); `plot RUN_DIR` draws them later.
 
 `summary.csv`: one row per case, flux set and node (a bound case has one row per flux
 set of its side). Columns: `environment, case, kind, regime, flux, life, pose, attitude,
@@ -278,14 +303,17 @@ and `settled` are written for `until_settled` only.
 then environment diffusion nodes). For an orbit `t_s` runs from orbit noon over one
 period.
 
-`run.json` (`tcs-run/2`): the name, file and SHA-256 of the graph, the case file
+`run.json` (`tcs-run/3`): the name, file and SHA-256 of the graph, the case file
 (`cases`), the study, each environment and each configuration file; the SHA-256 of the
-tool sources; the workers; start and end time; the seconds of each phase (`total`,
-`trace`, `solve`, `report`); whether the geometry was traced or read from the cache; the
-number of solved cases per kind; the finding counts; `case_results` (per case: status,
-orbits, how a transient stopped, its settling orbit and time); `bound_loads` (per hot
-bound and flux set: the sum of the envelope loads and the largest total load of a single
-instant).
+tool sources; the workers; `solve_processes` (1 when the cases were solved in the main
+process, else the size of the pool); `kernels` with `solve` and `trace`, each `compiled`
+or `numpy` (`solve` is the kernel of the main process); start and end time; the seconds
+of each phase (`total`, `trace`, `solve`, `report`; `trace` covers the trace, the
+resolve and the check pages); whether the geometry was traced or read from the cache;
+the number of solved cases per kind; the finding counts; `case_results` (per case:
+status, orbits, how a transient stopped, its settling orbit and time); `bound_loads` (per
+hot bound and flux set: the sum of the envelope loads and the largest total load of a
+single instant); `charts_drawn` (false for `run --no-charts`).
 
 Charts: `charts/margins_<environment>.png` (per node the bounds and the repeating-orbit
 range against the limits, one panel per regime); in each case folder with a
@@ -308,6 +336,14 @@ version is refused.
 
 A run writes a temporary folder and then swaps it in. If a file of the old run is locked
 (for example a CSV open in a spreadsheet), the swap stops and the old run stays as it was.
+
+Two runs of one graph and case file at the same time are safe. Each run writes its own
+temporary folder; its name holds the process id and a random part. Both runs end
+complete, and the run that swaps in last is the one in the folder. A swap that fails
+(another run moved the folder, or a file is locked) is tried again for up to 3 s; a run
+whose swap still fails ends with exit code 2. At its start a run removes the temporary
+and moved-aside folders that crashed runs left. It keeps a folder of a process that is
+alive, and a folder whose process it cannot test; it reports the folders that it keeps.
 
 ## Check rules
 
@@ -430,19 +466,97 @@ the integration: at most 7e-5 with the settings above (3e-4 at a 15 s step). A v
 
 The geometry cache is `.cache/geometry_<key>.npz`. Its key is the placed geometry, the
 first four keys of `geometry.json`, the facets per cylinder and the version of the trace
-code. Masses, conductors, power, limits, finishes, boundary temperatures, sky regions,
-flux sets, schedules and cases are not in the key, so an edit of these reuses the cache.
+code (now 3). Masses, conductors, power, limits, finishes, boundary temperatures, sky
+regions, flux sets, schedules and cases are not in the key, so an edit of these reuses
+the cache. The tool does not read a file of an older trace version and does not delete
+it; delete such files by hand. Two commands that trace the same geometry at the same time
+write the same content; there is no lock.
+
+## Compiled kernels
+
+The rays of the trace and the time steps of the solves run in kernels that Numba
+compiles. Numba is in the `thermal` extra and in the `dev` extra of `pyproject.toml` at
+the repository root; `uv sync --extra dev` or `uv sync --extra thermal` installs it.
+
+Without Numba, or with `TCS_NO_NUMBA=1`, the tool prints one line on stderr and runs the
+numpy kernels. The results are the same (see below), but the trace of a new geometry
+takes minutes, not seconds. Without Numba the trace runs in one thread, and `--workers`
+sets only the size of the solve pool.
+
+The first command on a machine compiles the kernels once and stores them in
+`.cache/numba` of this folder (a `NUMBA_CACHE_DIR` that is set already is kept). Later
+commands load them.
+
+The trace of a geometry is made of rows: a row of view factors or a row of the
+visibility map, of one surface. A command places every pose first and traces each
+geometry key that the cache does not hold once (in the baseline, `transfer` and
+`worksite` share a key). The rows of all these geometries run on one pool of `--workers`
+threads. The result does not depend on the number of threads.
+
+The two kernel sets agree. On the baseline the trace results (view factors, back hits,
+visibility map) of the compiled kernels are equal in every array to those of the numpy
+kernels, for 1, 6, 12 and 24 threads. The compiled time-step kernel changes 16 of the
+30,625 result arrays of the baseline, by at most 1.8e-12 (temperatures by at most
+7.4e-13 K). `margins.csv` and `summary.csv` of the baseline are byte-identical to those
+of the tool before the compiled kernels. With `TCS_NO_NUMBA=1` every result is identical
+to the tool before the compiled kernels.
 
 ## Run times
 
-The trace of the three environments takes about 550 s when the geometry is not cached
-(measured with `check`: 549 s, on an idle 4-core machine, with the settings of
-`configs/geometry.json`, in the coating trade version; the trace code has not changed).
-It is needed once after every change of a surface, a pose or a geometry setting. With
-144 visibility points per surface it took about 270 s. A speed-up of the trace, the solves
-and the run is specified in `design/speedup_spec.md` and is not made yet.
+Measured on the desktop: AMD Ryzen 9 3900X (12 cores, 24 logical processors), Linux,
+Python 3.14, numpy 2.4, Numba 0.68. The run is `graphs/baseline.json` with
+`cases/baseline.json` (19 cases, 3 different placed geometries) and the settings of
+`configs/`. Each time is the median of three runs on a quiet machine. "Before" is the
+tool before the compiled kernels, on the same machine. The Windows laptop is not measured
+yet.
 
-The solve times of this version are not yet measured on the reference machine.
+`run` of the baseline (default workers: 12 trace threads):
+
+| Run | Before | Now |
+|---|---|---|
+| `--no-charts`, geometry not cached | 395 s (trace 370, solve 19, report 6, with charts) | 9.3 s (trace phase 4.2 s, solve 4.1 s, report 0.2 s) |
+| the same, first run on a machine (the kernels compile) | - | 19.3 s (trace phase 12.1 s, solve 5.9 s) |
+| `--no-charts`, geometry cached | 34 s with 6 workers, 61 s with 1 | 6.8 s (trace phase 1.8 s, solve 4.1 s, report 0.2 s) |
+| with charts, geometry cached | - | 12.8 s (report 5.8 s) |
+| with charts, geometry not cached | - | 14.9 s |
+
+The trace phase is `seconds.trace` of `run.json`. With the geometry cached it is the load
+of the cache files and the resolve. `check` of the baseline with `TCS_NO_NUMBA=1` and the
+geometry not cached took 394 s and wrote the same resolved files, byte for byte.
+
+Trace of the three geometries alone (the rows on the pool, without the placing and the
+resolve):
+
+| Threads | Wall | Core-seconds | Peak memory of the process |
+|---|---|---|---|
+| 1 | 23.7 s | 23.6 | 209 MB |
+| 6 | 4.2 s | 24.4 | 336 MB |
+| 12 | 2.3 s | 26.2 | 452 MB |
+| 24 | 2.0 s | 38.2 | 656 MB |
+
+Solve on one core (main process): the 19 cases take 4.56 s. The 8 bound cases take
+3.04 s, of which the 4 hot bounds take 2.97 s (0.7 s to 0.8 s each). The 7 `orbit` cases
+take 0.65 s. The 4 transients take 0.84 s; the 72 h transient takes 0.48 s. The resolve
+of the 4 (environment, pose) pairs takes 1.76 s.
+
+Solve in the main process against a pool of 6 processes, seconds:
+
+| Cases | Main process | Pool of 6 |
+|---|---|---|
+| 9 | 2.3 | 3.1 |
+| 19 | 4.2 | 4.1 |
+| 38 | 7.6 | 5.0 |
+| 76 | 14.2 | 7.1 |
+| 152 | 27.9 | 9.6 |
+
+The pool does not get faster above about 6 processes. With 152 cases the solve took
+11.1 s with 4 processes, 9.6 s with 6, 10.4 s with 8, 11.9 s with 12 and 13.2 s with 24.
+
+Peak memory of a whole `run` (the largest process): 519 MB with the geometry cached and
+`--no-charts`; 700 MB to 780 MB with the geometry not cached, 12 trace threads and
+`--no-charts`; 930 MB with the geometry not cached and charts. A pool run of 19 cases
+(the threshold forced down for the test) used about 350 MB per process.
+
 `run.json` records the seconds of each phase (`trace`, `solve`, `report`, `total`) of
 every run.
 
@@ -459,6 +573,8 @@ thermal_multi_node_sim/
   tcs/                the code
     types.py settings.py solar.py orbit.py env.py radiation.py network.py solve.py
                       core: types, settings, solar flux, orbit, loads, network, solver
+    solve_kernel.py   compiled time-step kernel
+    accel.py          the import of Numba and the numpy fallback
     inputs/           file schemas, loaders, fmt, validation of the inputs and cases
     geometry/         shapes, placement, ray trace, visibility map, sky regions, rules G
     resolve/          resolved graph, radiation exchange, diff
@@ -469,7 +585,7 @@ thermal_multi_node_sim/
   tests/              tests of the modules, test_example.py runs the example
   design/             the specifications
   research/           research notes
-  runs/  .cache/      generated, not in git
+  runs/  .cache/      generated, not in git (.cache/ holds the geometry cache and numba/)
 ```
 
 ## How to make a design change
@@ -546,6 +662,28 @@ Sky regions:
   EC-4833 are read. The TAMU SPIRIT program holds that document; it is CUI, and only the
   regions derived for the model go into this folder.
 
+Speed and memory:
+
+- The Windows laptop is not measured. A cold run there is to take at most 60 s; this is
+  not shown yet. The Windows parts of the run-folder safety are not tested: the liveness
+  test of a process through `ctypes`, and the replace of a cache file that another
+  process reads.
+- Peak memory: a run with the solve in the main process uses about 520 MB, because the
+  caches of all environments are in one process. A run with the geometry not cached and
+  12 trace threads uses 700 MB to 780 MB. More trace threads use more memory.
+- The default of `--workers` is half the logical processors. All 24 threads of the
+  desktop trace 15 percent faster (2.0 s against 2.3 s), but the solve pool is slower
+  with more processes, and the memory grows.
+- The solve pool has `--workers` processes and is not faster above about 6. With 152
+  cases a pool of 6 solved in 9.6 s, a pool of 12 (the default on the desktop) in
+  11.9 s.
+- The baseline has no cylinder. The compiled cylinder code is covered by the synthetic
+  tests only.
+- `kernels.solve` in `run.json` is the kernel of the main process. The processes of a
+  pool choose their kernel by the same rule (Numba can be imported and `TCS_NO_NUMBA` is
+  not set).
+- The tool does not delete cache files of an older trace version (`.cache/`).
+
 Inputs of the example:
 
 - The station temperatures, the tray, the facility layout and every attachment
@@ -583,4 +721,3 @@ Left out on purpose:
   the orbit-mean loads and power; the bound cases use the envelope or the Earth infrared
   loads.
 - A web server, JavaScript libraries and time-stamped run folders.
-- A faster trace, faster solves and a faster run (`design/speedup_spec.md`, a later change).

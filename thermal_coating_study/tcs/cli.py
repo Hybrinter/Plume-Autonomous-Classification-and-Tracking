@@ -1,71 +1,28 @@
 """Command line of the thermal tool: ``check``, ``run``, ``plot``, ``heatflow``, ``diff``,
-``fmt`` (spec 5.13). A thin dispatcher:
+``fmt``. A thin dispatcher:
 
-    - ``check``: ``check_cmd.cmd_check`` (the check steps ``check_inputs``,
-      ``check_geometry`` and ``write_check_report`` live there too; ``run`` and
-      ``heatflow`` reuse them);
+    - ``check GRAPH [--cases FILE] [--env a,b] [--config-dir DIR] [--study FILE]
+      [--out DIR] [--workers N] [--no-cache]``: ``check_cmd.cmd_check``;
     - ``run``: ``cases.run_cmd.cmd_run``;
-    - ``plot RUN_DIR [--all-nodes]``: ``report.plot.draw_run`` (here);
-    - ``heatflow``: ``cases.heatflow_cmd.cmd_heatflow`` (one point, one page, one flow
-      table, one state file; ``--coating`` may be left out for every coating);
-    - ``diff``: ``resolve.diff_cmd.cmd_diff`` (report ``runs/<b>/diff_against_<a>.md``);
-    - ``fmt FILE... [--check]``: canonical layout (here); ``--check`` only reports and
-      gives exit code 1 if a file is not canonical.
+    - ``plot RUN_DIR [--all-nodes]``: ``report.plot.draw_run``;
+    - ``heatflow``: ``cases.heatflow_cmd.cmd_heatflow``;
+    - ``diff``: ``resolve.diff_cmd.cmd_diff``;
+    - ``fmt FILE... [--check]``: canonical layout (``inputs.fmt``); ``--check`` only
+      reports and gives exit code 1 if a file is not canonical.
 
 Non-obvious behaviour:
-    - ``run``, ``heatflow`` and ``diff`` are imported when used: they import
-      ``check_cmd`` (``diff`` inside a function), and the lazy import keeps ``check`` and
-      ``fmt`` fast to start.
-    - The names of ``check_cmd`` that older callers took from here (``TOOL_ROOT``,
-      ``file_sha256``, ``env_paths``, ``write_text``, ``cmd_check``, ...) are re-exported.
+    - Every command handler is imported inside the branch that runs it. A command whose
+      modules fail to import does not stop the parser or the other commands.
 
 Functions: build_parser, cmd_plot, cmd_fmt, main.
 
-Satisfies: spec 5.13 (every command and its options).
+Satisfies: spec 5.2 (``check`` options), 5.7 (``fmt``).
 """
 
 import argparse
 import time
 from collections.abc import Sequence
 from pathlib import Path
-
-from .check_cmd import (
-    CHECK_TOL,
-    TOOL_ROOT,
-    CheckRun,
-    CheckState,
-    InputsHook,
-    check_geometry,
-    check_inputs,
-    cmd_check,
-    env_paths,
-    file_sha256,
-    write_check_report,
-    write_text,
-    write_view_html,
-)
-from .inputs.fmt import format_file
-from .report.plot import draw_run
-
-__all__ = [
-    "CHECK_TOL",
-    "TOOL_ROOT",
-    "CheckRun",
-    "CheckState",
-    "InputsHook",
-    "build_parser",
-    "check_geometry",
-    "check_inputs",
-    "cmd_check",
-    "cmd_fmt",
-    "cmd_plot",
-    "env_paths",
-    "file_sha256",
-    "main",
-    "write_check_report",
-    "write_text",
-    "write_view_html",
-]
 
 
 def _common(parser: argparse.ArgumentParser) -> None:
@@ -78,11 +35,13 @@ def _common(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser with every command. Outputs: argparse.ArgumentParser."""
-    parser = argparse.ArgumentParser(prog="thermal.py", description="Thermal tool (spec 5.13).")
+    parser = argparse.ArgumentParser(prog="thermal.py", description="Thermal tool.")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("check", help="load, validate, trace (cached) and resolve")
     p.add_argument("graph")
+    p.add_argument("--cases", help="case file: trace only the environments and poses it uses")
     p.add_argument("--env", help="environments, comma separated (default: all)")
+    p.add_argument("--config-dir", help="configs folder (default: configs/ of the tool folder)")
     _common(p)
     p = sub.add_parser("run", help="check, then solve the cases and write the run folder")
     p.add_argument("graph")
@@ -99,10 +58,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("graph")
     p.add_argument("--env", required=True, help="one environment")
     p.add_argument("--life", required=True, help="bol or eol")
-    p.add_argument("--case", required=True, help="a steady_sweep or cyclic_sweep case")
+    p.add_argument("--case", required=True, help="a case id")
     p.add_argument("--beta", type=float, required=True, help="beta angle, deg")
-    p.add_argument("--coating", help="one coating (default: every coating of the study)")
-    p.add_argument("--duty", type=float, help="duty 0..1 (needed when the case sweeps duty)")
+    p.add_argument("--coating", help="one coating")
+    p.add_argument("--duty", type=float, help="duty 0..1")
     p.add_argument("--attitude", type=int, help="orientation 0..23 (free environments)")
     _common(p)
     p = sub.add_parser("diff", help="what changed between two graphs")
@@ -119,7 +78,10 @@ def cmd_plot(args: argparse.Namespace) -> int:
     """The ``plot`` command: redraw the charts of a run folder from its tables.
 
     Inputs: args (parsed). Outputs: int, exit code (1 when the folder cannot be read).
+    Notes: imports the chart modules only when called.
     """
+    from .report.plot import draw_run
+
     start = time.perf_counter()
     run_dir = Path(args.run_dir)
     try:
@@ -133,6 +95,8 @@ def cmd_plot(args: argparse.Namespace) -> int:
 
 def cmd_fmt(args: argparse.Namespace) -> int:
     """The ``fmt`` command. Inputs: args (parsed). Outputs: int, exit code."""
+    from .inputs.fmt import format_file
+
     code = 0
     for name in args.files:
         path = Path(name)
@@ -155,10 +119,12 @@ def cmd_fmt(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point. Inputs: argv (Sequence[str] | None): arguments without the program
     name; None reads ``sys.argv``. Outputs: int, exit code.
-    Notes: ``run``, ``heatflow`` and ``diff`` are imported when used (module notes).
+    Notes: each handler is imported in its branch (module notes).
     """
     args = build_parser().parse_args(argv)
     if args.command == "check":
+        from .check_cmd import cmd_check
+
         return cmd_check(args)
     elif args.command == "fmt":
         return cmd_fmt(args)

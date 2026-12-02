@@ -1,8 +1,9 @@
 // Browser check of view.html (run by test_html_view.py; needs Node and Playwright).
 // Usage: node view_browser_check.js <view.html> <heatflow page.html> <screenshot folder>
 // Loads each page from file://, records console errors, page errors and every request that
-// is not file://, switches every selector and tab, clicks a node, a conductor, a radiation
-// link and a surface, checks the side panel, and writes screenshots (deviceScaleFactor 1).
+// is not file://, switches every selector (environment, pose, life) and tab, checks that no
+// finish or coating selector exists, clicks a node, a conductor, a radiation link and a
+// surface, checks the side panel, and writes screenshots (deviceScaleFactor 1).
 // Prints one JSON summary line; exit code 1 on any problem.
 'use strict';
 const fs = require('fs');
@@ -54,17 +55,17 @@ async function shot(page, name) { await page.screenshot({ path: path.join(shotDi
 
 async function mainPage(browser) {
   const page = await open(browser, pagePath);
+  check(await page.locator('#sel-coating').count() === 0, 'a coating selector exists');
+  check((await page.locator('header select').count()) === 3, 'header selectors are not environment, pose, life');
+  check(JSON.stringify(await options(page, 'sel-life')) === '["bol","eol"]', 'life selector is not bol, eol');
   for (const env of await options(page, 'sel-env')) {
     await choose(page, 'sel-env', env);
     for (const pose of await options(page, 'sel-pose')) {
       await choose(page, 'sel-pose', pose);
       scenes += 1;
-      for (const coating of await options(page, 'sel-coating')) {
-        await choose(page, 'sel-coating', coating);
-        for (const life of await options(page, 'sel-life')) {
-          await choose(page, 'sel-life', life);
-          for (const t of ['graph', 'geometry', 'tables', 'validation']) await tab(page, t);
-        }
+      for (const life of await options(page, 'sel-life')) {
+        await choose(page, 'sel-life', life);
+        for (const t of ['graph', 'geometry', 'tables', 'validation']) await tab(page, t);
       }
       await tab(page, 'graph');
       check(await page.locator('.gnode').count() > 10, env + '/' + pose + ': few nodes');
@@ -95,6 +96,11 @@ async function mainPage(browser) {
   check(await page.locator('.hlo').count() >= 4, 'hover does not highlight in all views');
   await shot(page, 'geometry_hover');
   await clickFirst(page, '.face', 'Reference loads', 'surface');
+  for (const life of ['bol', 'eol']) {
+    await choose(page, 'sel-life', life);
+    const text = await panelText(page);
+    check(new RegExp('absorbed \\(' + life + '\\)\\d').test(text), 'surface panel: no absorbed load at ' + life);
+  }
   await shot(page, 'geometry');
   await page.click('#panel-close');
   await tab(page, 'tables');
@@ -112,13 +118,16 @@ async function mainPage(browser) {
   await page.click('#panel-close');
   await tab(page, 'validation');
   const firstHead = await page.locator('#page-validation h3').first().textContent();
-  check(firstHead.includes('fixed finish'), 'validation does not start with the fixed-finish table');
+  check(firstHead.includes('finishes (O1)'), 'validation does not start with the finish table');
+  check(!(await page.locator('#page-validation').textContent()).includes('Coating'), 'validation has a coating table');
   await shot(page, 'validation');
 }
 
 async function flowPage(browser) {
   const page = await open(browser, flowPath);
   check(!(await page.$eval('#flowbar', (e) => e.hidden)), 'flow bar hidden');
+  check(await page.locator('#sel-coating').count() === 0, 'flow page: a coating selector exists');
+  check((await page.$eval('#flowbar', (e) => e.textContent)).includes('flux set'), 'flow bar names no flux set');
   check(await page.locator('.lab.flow').count() > 10, 'no flow labels');
   await shot(page, 'flows_graph');
   await clickFirst(page, '.gnode >> nth=11', 'T mean', 'flow node');
@@ -127,7 +136,6 @@ async function flowPage(browser) {
   await page.click('.subtabs button:text-is("Heat flows")');
   check(await page.locator('table.data tbody tr').count() > 20, 'flow table short');
   await shot(page, 'flows_table');
-  for (const coating of await options(page, 'sel-coating')) await choose(page, 'sel-coating', coating);
 }
 
 (async () => {

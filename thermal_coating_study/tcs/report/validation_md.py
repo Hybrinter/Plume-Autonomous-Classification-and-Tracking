@@ -1,9 +1,10 @@
 """The validation report ``runs/<graph>/validation.md`` (spec 5.14).
 
-Order of the page: a heading with the counts by severity; the fixed-finish table (rule
-O1); the coating table (rule O4); the findings, ERROR first, then WARN, then INFO, each
-in the order they were raised; the provenance tables (rule P1: counts by tag, every
-ASSUMED and OPEN value, the values that wait for Aegis).
+Order of the page: a heading with the counts by severity; the finish table (rule O1:
+every payload surface with its finish, the absorptance at ``bol`` and ``eol``, the
+emittance and the minimum temperature of the finish); the findings, ERROR first, then
+WARN, then INFO, each in the order they were raised; the provenance tables (rule P1:
+counts by tag, every ASSUMED and OPEN value, the values that wait for Aegis).
 
 Non-obvious behaviour:
     - The text is pure ASCII with ``\\n`` line ends and no time stamp, so the same inputs
@@ -14,12 +15,13 @@ Non-obvious behaviour:
 
 Functions: render_validation_md, count_by_severity, unique_findings.
 
-Satisfies: spec 5.14 (validation report), rules O1, O4, P1 (tables printed).
+Satisfies: spec 5.14 (validation report), 6 (``validation.md``), rules O1, P1 (tables
+printed).
 """
 
 from collections.abc import Sequence
 
-from ..inputs.validate_tables import CoatingRow, FixedFinishRow, ProvenanceRow, ProvenanceTable
+from ..inputs.validate_tables import FinishRow, ProvenanceRow, ProvenanceTable
 from ..types import Finding, Severity
 
 ORDER: tuple[Severity, ...] = (Severity.ERROR, Severity.WARN, Severity.INFO)
@@ -59,46 +61,29 @@ def count_by_severity(findings: Sequence[Finding]) -> dict[Severity, int]:
     return {s: sum(1 for f in findings if f.severity is s) for s in ORDER}
 
 
-def _fixed_table(rows: Sequence[FixedFinishRow]) -> list[str]:
-    """Lines of the O1 table. Inputs: rows. Outputs: list[str]."""
-    lines = [
-        "## Payload surfaces with a fixed finish (O1)",
-        "",
-        "Every other payload surface takes the swept coating.",
-        "",
-    ]
+def _finish_table(rows: Sequence[FinishRow]) -> list[str]:
+    """Lines of the O1 table.
+
+    Inputs: rows (Sequence[FinishRow]). Outputs: list[str].
+    Notes: optics cells are empty for a finish that is not defined (rule S4 reports it).
+    """
+    lines = ["## Payload surfaces and their finishes (O1)", ""]
     if not rows:
         return [*lines, "None.", ""]
     lines += [
-        "| Surface | Node | Finish | Area (m^2) | Share of payload area |",
-        "|---|---|---|---|---|",
+        "| Surface | Node | Finish | Area (m^2) | Share of payload area | Absorptance bol "
+        "| Absorptance eol | Emittance | Min temp (C) |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         lines.append(
             f"| {_cell(r.surface)} | {_cell(r.node)} | {_cell(r.finish)} | "
-            f"{r.area_m2:.6f} | {100.0 * r.share:.2f} % |"
+            f"{r.area_m2:.6f} | {100.0 * r.share:.2f} % | {_num(r.absorptance_bol, 3)} | "
+            f"{_num(r.absorptance_eol, 3)} | {_num(r.emittance, 3)} | {_num(r.min_temp_c, 1)} |"
         )
     total = sum(r.share for r in rows)
-    lines.append(f"| total | | | {sum(r.area_m2 for r in rows):.6f} | {100.0 * total:.2f} % |")
-    return [*lines, ""]
-
-
-def _coating_table(rows: Sequence[CoatingRow]) -> list[str]:
-    """Lines of the O4 table. Inputs: rows. Outputs: list[str]."""
-    lines = ["## Coatings (O4)", ""]
-    if not rows:
-        return [*lines, "None.", ""]
-    lines += [
-        "| Coating | Label | Absorptance bol | Absorptance eol | Emittance | Min temp (C) "
-        "| Limitations |",
-        "|---|---|---|---|---|---|---|",
-    ]
-    for r in rows:
-        lines.append(
-            f"| {_cell(r.id)} | {_cell(r.label)} | {_num(r.absorptance_bol, 3)} | "
-            f"{_num(r.absorptance_eol, 3)} | {r.emittance:.3f} | {_num(r.min_temp_c, 1)} | "
-            f"{_cell(r.note)} |"
-        )
+    area = sum(r.area_m2 for r in rows)
+    lines.append(f"| total | | | {area:.6f} | {100.0 * total:.2f} % | | | | |")
     return [*lines, ""]
 
 
@@ -141,15 +126,14 @@ def _provenance(table: ProvenanceTable) -> list[str]:
 
 def render_validation_md(
     title: str,
-    fixed: Sequence[FixedFinishRow],
-    coatings: Sequence[CoatingRow],
+    finishes: Sequence[FinishRow],
     findings: Sequence[Finding],
     provenance: ProvenanceTable,
     environments: Sequence[str],
 ) -> str:
     """Text of ``validation.md``.
 
-    Inputs: title (str): the graph name; fixed (O1 rows); coatings (O4 rows); findings
+    Inputs: title (str): the graph name; finishes (Sequence[FinishRow]): O1 rows; findings
     (Sequence[Finding]): static and geometry findings in raised order; provenance
     (ProvenanceTable); environments (Sequence[str]): names of the environments checked.
     Outputs: str (ASCII, ``\\n`` line ends, trailing newline).
@@ -165,8 +149,7 @@ def render_validation_md(
         f"Findings: {summary}.",
         "",
     ]
-    lines += _fixed_table(fixed)
-    lines += _coating_table(coatings)
+    lines += _finish_table(finishes)
     lines += _findings(unique)
     lines += _provenance(provenance)
     while lines and lines[-1] == "":

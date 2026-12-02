@@ -1,11 +1,11 @@
 """Tests of the interactive view: page data, the written page, and a browser check.
 
-The browser check (``test_browser_real_example``) resolves the installed example (about
-2 s with the geometry cache, about 45 s cold: the only reason it may take long), writes
-the full page and a heat-flow variant with synthetic flows, and drives both in Chromium
+The browser check (``test_browser_real_example``) resolves the installed example with a
+reduced trace (2000 rays per surface, 200 map directions, 36 sample points), writes the
+full page and a heat-flow variant with synthetic flows, and drives both in Chromium
 through ``view_browser_check.js``. It is skipped when Node or its Playwright package is
-not available (for example on Windows without Node). Screenshots go to the folder named
-by ``TCS_VIEW_SHOTS`` or to the test's temporary folder.
+not available. Screenshots go to the folder named by ``TCS_VIEW_SHOTS`` or to the test's
+temporary folder.
 """
 
 import json
@@ -17,18 +17,15 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tcs.geometry.cache import GeometrySettings, load_or_compute
+from tcs.check_cmd import geometry_settings
+from tcs.geometry.cache import load_or_compute
 from tcs.geometry.checks import static_checks, traced_checks
 from tcs.geometry.place import place
 from tcs.inputs.graph_schema import Provenance
 from tcs.inputs.load import Inputs, load_inputs, read_inputs_sections
 from tcs.inputs.validate import ValidationReport, validate_all
-from tcs.inputs.validate_tables import (
-    CoatingRow,
-    FixedFinishRow,
-    ProvenanceRow,
-    ProvenanceTable,
-)
+from tcs.inputs.validate_tables import FinishRow, ProvenanceRow, ProvenanceTable
+from tcs.report.flow_rows import FlowKind, FlowRow
 from tcs.report.html_view import (
     flows_block,
     render_view_html,
@@ -37,13 +34,7 @@ from tcs.report.html_view import (
     write_view_html_full,
     write_view_page,
 )
-from tcs.report.html_view_data import (
-    coating_records,
-    link_pairs,
-    prov_record,
-    validation_record,
-)
-from tcs.report.table_rows import FlowKind, FlowRow
+from tcs.report.html_view_data import finish_records, link_pairs, prov_record, validation_record
 from tcs.resolve.build import BuildResult, build_resolved, poses_used
 from tcs.resolve.exchange import Exchange, build_exchange, ir_links
 from tcs.resolve.resolved import (
@@ -59,6 +50,7 @@ from tcs.resolve.resolved import (
     ResolvedSurface,
     SkyShare,
 )
+from tcs.settings import Configs
 from tcs.types import Finding, Severity
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -104,9 +96,9 @@ def synthetic_result(env: str = "on_facility", pose: str = "operating") -> Build
                      {}, {}),
         ResolvedNode("cover", "diffusion", "payload", None, None, 0.1, 75.0, 0.015, {}, {}, {}),
         ResolvedNode("facility", "boundary", "environment", "PC", None, None, None, 0.05, {}, {},
-                     {"hot": 45.0, "cold": -35.0}),
+                     {"high": 45.0, "low": -35.0}),
         ResolvedNode("station", "boundary", "environment", "Station", None, None, None, 0.0, {},
-                     {}, {"hot": 50.0, "cold": -50.0}),
+                     {}, {"high": 50.0, "low": -50.0}),
     )  # fmt: skip
     conductors = (
         ResolvedConductor("eps_plate", "jetson", "plate", 0.7, (1.2, 1.7), None),
@@ -120,7 +112,8 @@ def synthetic_result(env: str = "on_facility", pose: str = "operating") -> Build
             "disc" if k == 2 else ("cylinder" if k == 3 else "rect"),
             None if k == 3 else (0.0, -1.0, 0.0), (0.0, 0.0, 1.0) if k == 3 else None,
             (0.0, 0.0, 0.0), float(AREAS[k]), 0.0004 if k == 0 else 0.0,
-            "pcb_conformal" if k in (1, 4) else "swept", 0.0, (("space", 0.6), ("j2", 0.1)), 0.6,
+            "pcb_conformal" if k in (1, 4) else "silver_teflon_10mil", 0.0,
+            (("space", 0.6), ("j2", 0.1)), 0.6,
             (("station", 0.2),), 0.3, 0.4, _geometry(k),
         )
         for k in range(5)
@@ -128,13 +121,20 @@ def synthetic_result(env: str = "on_facility", pose: str = "operating") -> Build
     eps = np.full(5, 0.9)
     links = ir_links(ex, eps)
     radiation = tuple(
-        RadEntry(link.name, link.node_a, link.node_b, {"az93": link.area_factor_m2},
-                 {"az93": 6.1 * link.area_factor_m2})
+        RadEntry(link.name, link.node_a, link.node_b, link.area_factor_m2,
+                 6.1 * link.area_factor_m2)
         for link in links
     )  # fmt: skip
-    absorbed = {"bol": {"az93": 1.5}, "eol": {"az93": 1.7}}
+    absorbed = {"bol": 1.5, "eol": 1.7}
     ref = ReferenceLoad(
-        "hot", "XVV_POS", None, 0.0, "j1", Bands(1.0, 0.5, 2.0), Bands(2.0, 0.5, 2.5), absorbed
+        "high_combined",
+        "XVV_POS",
+        None,
+        0.0,
+        "j1",
+        Bands(1.0, 0.5, 2.0),
+        Bands(2.0, 0.5, 2.5),
+        absorbed,
     )
     resolved = Resolved(
         FileRef("baseline", "0" * 64), FileRef(env, "1" * 64), pose, {"attitude": "XVV_POS"},
@@ -149,9 +149,8 @@ def synthetic_report() -> ValidationReport:
     """A report with each table filled once and a duplicated finding."""
     f = Finding("S7", Severity.WARN, "baseline.json:conductors[a]", "check the unit")
     return ValidationReport(
-        (f, f, Finding("O1", Severity.INFO, "baseline.json", "fixed finishes")),
-        (FixedFinishRow("j2", "jetson", "pcb_conformal", 0.008, 0.25),),
-        (CoatingRow("az93", "AZ-93", 0.15, 0.2, 0.91, -100.0, None),),
+        (f, f, Finding("O1", Severity.INFO, "baseline.json", "finishes")),
+        (FinishRow("j2", "jetson", "pcb_conformal", 0.008, 0.25, 0.8, 0.85, 0.9, -40.0),),
         ProvenanceTable({"GIVEN": 3}, (ProvenanceRow("a", "ASSUMED", None, None),), ()),
     )
 
@@ -183,6 +182,28 @@ def _assert_self_contained(text: str) -> None:
         assert m.group(1).startswith("#"), m.group(0)
 
 
+def _keys(value: JsonValue) -> list[str]:
+    """Every object key of a JSON value, nested ones included."""
+    if isinstance(value, dict):
+        return [k for key, item in value.items() for k in (key, *_keys(item))]
+    if isinstance(value, list):
+        return [k for item in value for k in _keys(item)]
+    return []
+
+
+def assert_no_coating(text: str) -> None:
+    """The page code has no coating word or selector, and its data no coating key.
+
+    Text values of the data (notes and sources of the inputs) may still name one.
+    """
+    data = _page_json(text)
+    code = re.sub(r'(<script id="view-data" type="application/json">).*?(</script>)', "", text,
+                  flags=re.S)  # fmt: skip
+    assert "coating" not in code.lower() and "sel-coating" not in text
+    assert 'id="sel-life"' in code
+    assert not [k for k in _keys(data) if "coating" in k.lower()]
+
+
 def test_prov_record_drops_absent_fields() -> None:
     """Only present provenance fields are written."""
     assert prov_record(Provenance("GIVEN", None, "n")) == {"tag": "GIVEN", "note": "n"}
@@ -207,44 +228,49 @@ def test_link_pairs_sum_to_links() -> None:
 
 
 def test_flows_block_layout() -> None:
-    """Flow rows become compact lists grouped by coating."""
+    """Flow rows become compact lists; temperatures are one map node -> values."""
     rows = [
-        FlowRow("az93", FlowKind.CONDUCTOR, "eps_plate", "jetson", "plate", 1.5, 1.0, 2.0),
-        FlowRow("az93", FlowKind.POWER, "jetson", "jetson", None, 25.0, 25.0, 25.0),
-        FlowRow("ag", FlowKind.ENV_SOLAR, "j1", "jetson", None, 0.5, 0.0, 1.0),
+        FlowRow(FlowKind.CONDUCTOR, "eps_plate", "jetson", "plate", 1.5, 1.0, 2.0),
+        FlowRow(FlowKind.POWER, "jetson", "jetson", None, 25.0, 25.0, 25.0),
+        FlowRow(FlowKind.ENV_SOLAR, "j1", "jetson", None, 0.5, 0.0, 1.0),
     ]
-    block = flows_block(("on_facility", "operating", "eol"), ("hot", "beta+30"), rows,
-                        {"az93": {"jetson": (30.0, 25.0, 35.0)}})  # fmt: skip
-    assert block["case"] == "hot" and block["life"] == "eol" and block["point"] == "beta+30"
-    coatings = block["coatings"]
-    assert isinstance(coatings, dict) and list(coatings) == ["az93", "ag"]
-    az = coatings["az93"]
-    assert isinstance(az, dict)
-    assert az["rows"] == [["conductor", "eps_plate", "jetson", "plate", 1.5, 1.0, 2.0],
-                          ["power", "jetson", "jetson", None, 25.0, 25.0, 25.0]]  # fmt: skip
-    assert az["temps_c"] == {"jetson": [30.0, 25.0, 35.0]}
-    assert coatings["ag"] == {"temps_c": {}, "rows": [["env_solar", "j1", "jetson", None, 0.5,
-                                                       0.0, 1.0]]}  # fmt: skip
+    block = flows_block(("on_facility", "operating", "eol"), ("of_imaging_hot", "high_combined"),
+                        rows, {"jetson": (30.0, 25.0, 35.0)})  # fmt: skip
+    assert list(block) == ["environment", "pose", "life", "case", "flux", "temps_c", "rows"]
+    assert block["case"] == "of_imaging_hot" and block["life"] == "eol"
+    assert block["flux"] == "high_combined"
+    assert block["rows"] == [["conductor", "eps_plate", "jetson", "plate", 1.5, 1.0, 2.0],
+                             ["power", "jetson", "jetson", None, 25.0, 25.0, 25.0],
+                             ["env_solar", "j1", "jetson", None, 0.5, 0.0, 1.0]]  # fmt: skip
+    assert block["temps_c"] == {"jetson": [30.0, 25.0, 35.0]}
+    bound = flows_block(("on_facility", "operating", None), ("of_hot_bound", "high_combined"),
+                        [], {})  # fmt: skip
+    assert bound["life"] is None and bound["rows"] == []
 
 
 def test_validation_record_removes_duplicates() -> None:
-    """Findings are listed once and counted by severity."""
+    """Findings are listed once and counted by severity; the finish rows carry the optics."""
     report = synthetic_report()
     rec = validation_record(report, report.findings)
+    assert list(rec) == ["counts", "finishes", "findings", "provenance"]
     assert rec["counts"] == {"ERROR": 0, "WARN": 1, "INFO": 1}
     assert isinstance(rec["findings"], list) and len(rec["findings"]) == 2
-    assert rec["fixed_finishes"] == [
+    assert rec["finishes"] == [
         {"surface": "j2", "node": "jetson", "finish": "pcb_conformal", "area_m2": 0.008,
-         "share": 0.25}
+         "share": 0.25, "absorptance_bol": 0.8, "absorptance_eol": 0.85, "emittance": 0.9,
+         "min_temp_c": -40.0}
     ]  # fmt: skip
 
 
-def test_coating_records_without_study_use_report() -> None:
-    """Without the study the O4 rows give the coatings (no colour)."""
-    recs = coating_records(None, synthetic_report())
-    assert recs == [{"id": "az93", "label": "AZ-93", "color": None,
-                     "absorptance": {"bol": 0.15, "eol": 0.2}, "emittance": 0.91,
-                     "min_temp_c": -100.0}]  # fmt: skip
+def test_finish_records_of_the_example() -> None:
+    """A finish record holds the absorptance per life, the emittance and the minimum."""
+    graph = example_inputs().graph
+    assert graph is not None
+    recs = finish_records(graph.finishes)
+    teflon = recs["silver_teflon_10mil"]
+    assert isinstance(teflon, dict)
+    assert teflon["absorptance"] == {"bol": 0.08, "eol": 0.1}
+    assert teflon["emittance"] == 0.81 and teflon["min_temp_c"] == -40.0
 
 
 def test_hook_page_structure_and_determinism(tmp_path: Path) -> None:
@@ -260,9 +286,11 @@ def test_hook_page_structure_and_determinism(tmp_path: Path) -> None:
     assert path.read_bytes() == first
     text = first.decode("utf-8")
     _assert_self_contained(text)
+    assert "coating" not in text.lower() and "swept" not in text
     assert '</script>"' not in text and "note <\\/script>" in text
     data = _page_json(text)
-    assert data["schema"] == "tcs-view/1" and data["title"] == "baseline"
+    assert data["schema"] == "tcs-view/2" and data["title"] == "baseline"
+    assert list(data) == ["schema", "title", "lives", "meta", "scenes", "validation"]
     scenes = data["scenes"]
     assert isinstance(scenes, list)
     assert [(s["environment"], s["pose"]) for s in scenes if isinstance(s, dict)] == [
@@ -295,9 +323,20 @@ def test_full_page_with_inputs(tmp_path: Path) -> None:
     sky = envs["on_facility"]["sky"]  # type: ignore[call-overload,index]
     assert [r["shape"] for r in sky] == ["patch", "cap", "patch"]
     scene = data["scenes"][0]  # type: ignore[index]
-    coatings = [c["id"] for c in data["coatings"]]  # type: ignore[union-attr]
-    assert list(scene["pairs"]) == coatings  # type: ignore[call-overload,index]
-    assert all(c["color"] for c in data["coatings"])  # type: ignore[union-attr]
+    pairs = scene["pairs"]  # type: ignore[call-overload,index]
+    radiation = scene["resolved"]["radiation"]  # type: ignore[call-overload,index]
+    assert set(pairs) == {r["id"] for r in radiation}
+    assert all(isinstance(r["ea_m2"], float) for r in radiation)
+    assert "coatings" not in data
+
+
+def test_pages_know_no_coating(tmp_path: Path) -> None:
+    """Neither the page data nor the template carries a coating word or selector."""
+    inputs = example_inputs()
+    report = validate_all(inputs, None)
+    results = [("on_facility", synthetic_result())]
+    path = write_view_html_full(tmp_path, results, report, inputs, report.findings)
+    assert_no_coating(path.read_text(encoding="utf-8"))
 
 
 def test_page_without_results(tmp_path: Path) -> None:
@@ -310,9 +349,9 @@ def test_page_without_results(tmp_path: Path) -> None:
 def test_flows_page_embeds_block(tmp_path: Path) -> None:
     """A page with a flows block keeps it verbatim."""
     data = view_data([("on_facility", synthetic_result())], synthetic_report(), None, None, "b")
-    rows = [FlowRow("az93", FlowKind.CONDUCTOR, "mount", "plate", "facility", 0.4, 0.3, 0.5)]
-    data["flows"] = flows_block(("on_facility", "operating", "bol"), ("hot", "beta+0"), rows, {})
-    path = write_view_page(tmp_path / "hf" / "hot__beta+0.html", data)
+    rows = [FlowRow(FlowKind.CONDUCTOR, "mount", "plate", "facility", 0.4, 0.3, 0.5)]
+    data["flows"] = flows_block(("on_facility", "operating", "bol"), ("c", "low_olr"), rows, {})
+    path = write_view_page(tmp_path / "hf" / "heatflow.html", data)
     text = path.read_text(encoding="utf-8")
     _assert_self_contained(text)
     assert _page_json(text)["flows"] == data["flows"]
@@ -324,15 +363,15 @@ def test_render_rejects_nan() -> None:
         render_view_html({"x": float("nan")})
 
 
-def build_example(out_dir: Path) -> tuple[Path, Path]:
-    """Resolve the installed example and write its page and a synthetic heat-flow page."""
+def build_example(out_dir: Path, configs: Configs) -> tuple[Path, Path]:
+    """Resolve the installed example (reduced trace) and write its page and a flow page."""
     inputs = example_inputs()
     graph, study = inputs.graph, inputs.study
     assert graph is not None and study is not None
     report = validate_all(inputs, read_inputs_sections())
     findings = list(report.findings)
-    n = study.numerics
-    settings = GeometrySettings(n.rays_per_surface, n.ray_seed, n.visibility_directions)
+    settings = geometry_settings(configs.geometry)
+    tol = configs.checks.geometry_check_tol
     results: list[tuple[str, BuildResult]] = []
     for env in inputs.environments:
         poses = poses_used(graph, env)
@@ -342,39 +381,45 @@ def build_example(out_dir: Path) -> tuple[Path, Path]:
             placed = place(graph, env, pose)
             geo, _ = load_or_compute(placed.kernel(), settings, ROOT / ".cache")
             traced.append((placed, geo))
-        findings += traced_checks(env, traced, n.max_back_hit, 0.01, 0.01)
+        findings += traced_checks(env, traced, configs.checks.max_back_hit, tol, tol)
         for placed, geo in traced:
-            result = build_resolved(graph, env, study, placed, geo, ("0" * 64, "1" * 64))
+            result = build_resolved(
+                graph,
+                env,
+                study,
+                placed,
+                geo,
+                ("0" * 64, "1" * 64),
+                configs.geometry,
+                configs.loads,
+            )
             findings += result.findings
             results.append((env.name, result))
     page = write_view_html_full(out_dir, results, report, inputs, findings)
     first = results[0][1].resolved
-    coatings = [c.id for c in study.coatings]
     temps = {n.id: 20.0 - 4.0 * k for k, n in enumerate(first.nodes)}
     temps["space"] = -270.0
     rows: list[FlowRow] = []
-    tc: dict[str, dict[str, tuple[float, float, float]]] = {}
-    for j, c in enumerate(coatings):
-        tc[c] = {k: (v + j, v + j - 5.0, v + j + 5.0) for k, v in temps.items() if k != "space"}
-        for cond in first.conductors:
-            w = (cond.g_w_per_k or 0.1) * (temps[cond.a] - temps[cond.b])
-            rows.append(FlowRow(c, FlowKind.CONDUCTOR, cond.id, cond.a, cond.b, w, w - 1, w + 1))
-        for rad in first.radiation:
-            w = rad.g300_w_per_k[c] * (temps[rad.a] - temps[rad.b])
-            rows.append(FlowRow(c, FlowKind.RADIATION, rad.id, rad.a, rad.b, w, w, w))
-        for node in first.nodes:
-            if node.power_w:
-                p = max(node.power_w.values())
-                rows.append(FlowRow(c, FlowKind.POWER, node.id, node.id, None, p, 0.0, p))
-        for s in first.surfaces:
-            if s.origin == "payload":
-                q = 100.0 * s.area_m2
-                rows.append(FlowRow(c, FlowKind.ENV_SOLAR, s.id, s.node, None, q, 0.0, 2 * q))
-                rows.append(FlowRow(c, FlowKind.SURFACE_NET_TO_SPACE, s.id, s.node, None, q, q, q))
+    tc = {k: (v, v - 5.0, v + 5.0) for k, v in temps.items() if k != "space"}
+    for cond in first.conductors:
+        w = (cond.g_w_per_k or 0.1) * (temps[cond.a] - temps[cond.b])
+        rows.append(FlowRow(FlowKind.CONDUCTOR, cond.id, cond.a, cond.b, w, w - 1, w + 1))
+    for rad in first.radiation:
+        w = rad.g300_w_per_k * (temps[rad.a] - temps[rad.b])
+        rows.append(FlowRow(FlowKind.RADIATION, rad.id, rad.a, rad.b, w, w, w))
+    for node in first.nodes:
+        if node.power_w:
+            p = max(node.power_w.values())
+            rows.append(FlowRow(FlowKind.POWER, node.id, node.id, None, p, 0.0, p))
+    for s in first.surfaces:
+        if s.origin == "payload":
+            q = 100.0 * s.area_m2
+            rows.append(FlowRow(FlowKind.ENV_SOLAR, s.id, s.node, None, q, 0.0, 2 * q))
+            rows.append(FlowRow(FlowKind.SURFACE_NET_TO_SPACE, s.id, s.node, None, q, q, q))
     data = view_data(results[:1], report, inputs, findings, graph.name)
     scene = (results[0][0], first.pose, "eol")
-    data["flows"] = flows_block(scene, ("hot", "beta+30"), rows, tc)
-    flows = write_view_page(out_dir / "heatflow" / "hot__beta+30.html", data)
+    data["flows"] = flows_block(scene, ("of_imaging_hot", "high_combined"), rows, tc)
+    flows = write_view_page(out_dir / "cases" / "of_imaging_hot" / "heatflow.html", data)
     return page, flows
 
 
@@ -388,9 +433,11 @@ def _node_ready() -> bool:
 
 
 @pytest.mark.skipif(not _node_ready(), reason="Node.js with Playwright is not available")
-def test_browser_real_example(tmp_path: Path) -> None:
+def test_browser_real_example(tmp_path: Path, reduced_configs: Configs) -> None:
     """The real example page runs in Chromium without errors and every control works."""
-    page, flows = build_example(tmp_path / "baseline")
+    page, flows = build_example(tmp_path / "baseline", reduced_configs)
+    for path in (page, flows):
+        assert_no_coating(path.read_text(encoding="utf-8"))
     assert page.stat().st_size < 2_000_000
     shots = Path(os.environ.get("TCS_VIEW_SHOTS", str(tmp_path / "shots")))
     node = shutil.which("node")

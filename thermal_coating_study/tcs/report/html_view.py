@@ -1,33 +1,32 @@
 """The interactive view ``runs/<graph>/view.html`` and the page renderer that the heat-flow
-map reuses (spec 5.10, 5.11 row (d)).
+page reuses (spec 5.10, 6).
 
 One self-contained HTML file: the template ``view_template.html`` (plain HTML, CSS,
 inline SVG, dependency-free JavaScript) with the page data (``html_view_data``) embedded
 as JSON in a ``<script type="application/json">`` element. No network access of any kind.
 
 Entry points:
-    - ``write_view_html(run_dir, results, report)``: the hook signature of ``cli.check``.
-      It has no loaded inputs, so the page has no grid cells (automatic grid), no mass
-      items, no conductor parts, no provenance and no surface pairs of the links; and it
-      only sees the static findings of ``report`` plus G8/E3 of ``results`` (not G5 to G7
-      and K5, which ``check`` keeps in its own list).
+    - ``write_view_html(run_dir, results, report)``: a reduced page without the loaded
+      inputs: no grid cells (automatic grid), no mass items, no conductor parts, no
+      finish values and no surface pairs of the links; only the findings of ``report``
+      and of ``results``.
     - ``write_view_html_full(run_dir, results, report, inputs, findings)``: the complete
-      page; ``check`` should call this one with its ``Inputs`` and every finding.
+      page; ``check`` calls this one with its ``Inputs`` and every finding.
     - ``write_view_page(path, data)`` / ``render_view_html(data)``: any page from data
       built by ``view_data``; the heat-flow step adds ``flows_block(...)`` as ``flows``.
 
 ``flows`` layout (heat-flow page; absent on ``view.html``)::
 
-    {"environment": str, "pose": str, "life": "bol" | "eol", "case": str, "point": str,
-     "coatings": {<coating id>: {
-         "temps_c": {<node id>: [mean, min, max]},
-         "rows": [[kind, id, a, b, mean_w, min_w, max_w], ...]}}}
+    {"environment": str, "pose": str, "life": "bol" | "eol" | null, "case": str,
+     "flux": str,
+     "temps_c": {<node id>: [mean, min, max]},
+     "rows": [[kind, id, a, b, mean_w, min_w, max_w], ...]}
 
 ``kind`` is the flow-table word (``conductor``, ``radiation``, ``power``, ``env_solar``,
 ``env_albedo``, ``env_earth_ir``, ``surface_net_to_space``); ``a``/``b`` as in the flow
 table (positive from ``a`` to ``b``; a load has only ``a``, the node it enters; for the
-per-surface kinds ``id`` is the surface). The page then fixes environment, pose and life
-to the block's values and offers only its coatings.
+per-surface kinds ``id`` is the surface). ``life`` is null for a case without one (a
+bound). The page then fixes environment, pose and life to the block's values.
 
 Non-obvious behaviour:
     - Output is deterministic: no time stamp, fixed key order, floats rounded upstream,
@@ -38,31 +37,30 @@ Non-obvious behaviour:
 Functions: view_data, flows_block, render_view_html, write_view_page, write_view_html,
 write_view_html_full.
 
-Satisfies: spec 5.10, 5.11 (d) (page reuse), notes R17, R19.
+Satisfies: spec 5.4 (page reuse), 5.10, 6 (``view.html`` without a finish selector).
 """
 
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..inputs.graph_schema import FixedFinish
+from ..inputs.graph_schema import Finish
 from ..inputs.load import Inputs
 from ..inputs.validate import ValidationReport
-from ..resolve.build import BuildResult
+from ..resolve.build import BuildResult, finish_table
 from ..resolve.resolved import JsonValue, sig
 from ..types import Finding
+from .flow_rows import FlowRow, flow_kind_word
 from .html_view_data import (
     LIVES,
     JsonObj,
-    coating_records,
     env_meta,
     graph_meta,
     scene_record,
     validation_record,
 )
-from .table_rows import FlowRow, flow_kind_word
 
-SCHEMA = "tcs-view/1"
+SCHEMA = "tcs-view/2"
 TEMPLATE: Path = Path(__file__).with_name("view_template.html")
 PLACEHOLDER = "/*__VIEW_DATA__*/"
 
@@ -84,23 +82,20 @@ def view_data(
     Outputs: dict (JSON values), without ``flows``.
     """
     graph = inputs.graph if inputs is not None else None
-    study = inputs.study if inputs is not None else None
     envs = {e.name: e for e in inputs.environments} if inputs is not None else {}
     materials = graph.materials if graph is not None else {}
     scenes: list[JsonValue] = []
     for name, result in results:
-        fixed: dict[str, FixedFinish] | None = None
+        table: dict[str, Finish] | None = None
         if graph is not None and name in envs:
-            fixed = dict(graph.finishes)
-            fixed.update(envs[name].finishes)
-        scenes.append(scene_record(name, result, fixed, study))
+            table = finish_table(graph, envs[name])
+        scenes.append(scene_record(name, result, table))
     if findings is None:
         findings = [*report.findings, *(f for _, r in results for f in r.findings)]
     meta_envs: JsonObj = {name: env_meta(e, materials) for name, e in envs.items()}
     return {
         "schema": SCHEMA,
         "title": title,
-        "coatings": coating_records(study, report),
         "lives": list(LIVES),
         "meta": {
             "graph": None if graph is None else graph_meta(graph),
@@ -112,39 +107,31 @@ def view_data(
 
 
 def flows_block(
-    scene: tuple[str, str, str],
-    case_point: tuple[str, str],
+    scene: tuple[str, str, str | None],
+    case_flux: tuple[str, str],
     rows: Sequence[FlowRow],
-    temps_c: Mapping[str, Mapping[str, tuple[float, float, float]]],
+    temps_c: Mapping[str, tuple[float, float, float]],
 ) -> JsonObj:
     """The ``flows`` block of a heat-flow page (layout in the module docstring).
 
-    Inputs: scene (environment, pose, life); case_point (case id, point name); rows
-    (Sequence[FlowRow]): the flow table, coating then resolved-graph order; temps_c
-    (coating -> node -> (mean, min, max) deg C).
-    Outputs: dict; coatings in first-seen order of ``rows`` then ``temps_c``.
+    Inputs: scene (environment, pose, life or None); case_flux (case id, flux set id);
+    rows (Sequence[FlowRow]): the flow table in resolved-graph order; temps_c (node ->
+    (mean, min, max) deg C; the three are equal for a steady point).
+    Outputs: dict.
     """
-    coatings: JsonObj = {}
-    order = [r.coating for r in rows] + list(temps_c)
-    for coating in dict.fromkeys(order):
-        temps = temps_c.get(coating, {})
-        coatings[coating] = {
-            "temps_c": {n: [sig(v) for v in t] for n, t in temps.items()},
-            "rows": [
-                [flow_kind_word(r.kind), r.id, r.a, r.b, sig(r.mean_w), sig(r.min_w), sig(r.max_w)]
-                for r in rows
-                if r.coating == coating
-            ],
-        }
     environment, pose, life = scene
-    case, point = case_point
+    case, flux = case_flux
     return {
         "environment": environment,
         "pose": pose,
         "life": life,
         "case": case,
-        "point": point,
-        "coatings": coatings,
+        "flux": flux,
+        "temps_c": {n: [sig(v) for v in t] for n, t in temps_c.items()},
+        "rows": [
+            [flow_kind_word(r.kind), r.id, r.a, r.b, sig(r.mean_w), sig(r.min_w), sig(r.max_w)]
+            for r in rows
+        ],
     }
 
 

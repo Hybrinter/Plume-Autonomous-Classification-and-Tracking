@@ -1,7 +1,9 @@
-"""Tests of tcs.cli: dispatch of every command (none is a stub), plot and fmt."""
+"""Tests of tcs.cli: the parser, check options and dispatch, and fmt."""
 
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,46 +16,45 @@ INSTALLED = (
     "environments/transfer.json",
     "environments/worksite.json",
     "study.json",
+    "cases/baseline.json",
+    "configs/geometry.json",
+    "configs/checks.json",
 )
 
 
-def test_heatflow_is_dispatched(capsys: pytest.CaptureFixture[str]) -> None:
-    """heatflow reaches its command: an unknown environment is a clear exit 2."""
-    command = ["heatflow", "g.json", "--env", "e", "--life", "eol", "--case", "hot",
-               "--beta", "30", "--coating", "az93"]  # fmt: skip
-    assert main(command) == 2
-    out = capsys.readouterr().out
-    assert "--env 'e': no file e.json; known environments: on_facility" in out
-    assert "not implemented" not in out
-
-
-def test_diff_is_dispatched(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """diff reaches its command: unreadable graph files give exit 1."""
-    missing = str(tmp_path / "none.json")
-    assert main(["diff", missing, missing, "--out", str(tmp_path)]) == 1
-    out = capsys.readouterr().out
-    assert out.startswith("diff: ") and "not implemented" not in out
-
-
-def test_heatflow_options() -> None:
-    """heatflow options of spec 5.13; --coating, --duty and --attitude are optional."""
+def test_check_options() -> None:
+    """check takes the case file, environments, configs folder and the common options."""
     args = build_parser().parse_args(
-        ["heatflow", "g.json", "--env", "on_facility", "--life", "eol", "--case", "hot",
-         "--beta", "30"]
+        ["check", "g.json", "--cases", "c.json", "--env", "a,b", "--config-dir", "cfg",
+         "--study", "s.json", "--out", "o", "--workers", "2", "--no-cache"]
     )  # fmt: skip
-    assert (args.env, args.life, args.case, args.beta) == ("on_facility", "eol", "hot", 30.0)
-    assert args.coating is None and args.duty is None and args.attitude is None
-    args = build_parser().parse_args(
-        ["heatflow", "g.json", "--env", "transfer", "--life", "bol", "--case", "orbit_hot",
-         "--beta", "-45", "--coating", "az93", "--duty", "0.5", "--attitude", "7"]
-    )  # fmt: skip
-    assert (args.coating, args.duty, args.attitude) == ("az93", 0.5, 7)
+    assert (args.graph, args.cases, args.env, args.config_dir) == ("g.json", "c.json", "a,b", "cfg")
+    assert (args.study, args.out, args.workers, args.no_cache) == ("s.json", "o", 2, True)
+    args = build_parser().parse_args(["check", "g.json"])
+    assert args.cases is None and args.env is None and args.config_dir is None
+    assert not args.no_cache
 
 
-def test_plot_of_a_missing_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """plot reports a folder without input copies and exits 1."""
-    assert main(["plot", str(tmp_path / "none")]) == 1
-    assert "plot" in capsys.readouterr().out
+def test_check_is_dispatched(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """check reaches its command: a missing graph is an S1 ERROR and exit 1."""
+    out = tmp_path / "runs"
+    assert main(["check", str(tmp_path / "none.json"), "--out", str(out)]) == 1
+    printed = capsys.readouterr().out
+    assert "ERROR S1 none.json:(file)" in printed and "not traced" in printed
+    assert (out / "none" / "validation.md").is_file()
+
+
+def test_cli_imports_no_later_command() -> None:
+    """Importing the command line loads no run, plot, heatflow or diff module."""
+    code = (
+        "import sys; import tcs.cli; "
+        "bad = [m for m in sys.modules if m.startswith(('tcs.cases', 'tcs.report', "
+        "'tcs.resolve.diff', 'tcs.check_cmd'))]; print(bad)"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=str(ROOT), check=True
+    )
+    assert run.stdout.strip() == "[]"
 
 
 def test_fmt_check_on_installed_files(capsys: pytest.CaptureFixture[str]) -> None:

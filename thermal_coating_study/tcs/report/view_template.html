@@ -87,8 +87,7 @@ dl.kv dt { color:var(--mute); } dl.kv dd { margin:0; }
   <h1 id="title">Thermal view</h1>
   <label>Environment <select id="sel-env"></select></label>
   <label>Pose <select id="sel-pose"></select></label>
-  <label>Coating <select id="sel-coating"></select></label>
-  <label>Coating life <select id="sel-life"></select></label>
+  <label>Life <select id="sel-life" title="life of the absorbed reference loads"></select></label>
   <span class="tabs" id="tabs">
     <button data-tab="graph">Graph</button> <button data-tab="geometry">Geometry</button>
     <button data-tab="tables">Tables</button> <button data-tab="validation">Validation</button>
@@ -111,7 +110,7 @@ const D = JSON.parse(document.getElementById('view-data').textContent);
 const FL = D.flows || null;
 const GM = (D.meta && D.meta.graph) || null;
 const NS = document.getElementById('defs').namespaceURI;
-const S = { env: null, pose: null, coating: null, life: null, tab: 'graph', table: 'nodes',
+const S = { env: null, pose: null, life: null, tab: 'graph', table: 'nodes',
   minLog: -2, fit: true, sel: null, sort: {} };
 const CW = 104, CH = 78, BW = 100, BH = 42, MG = 30;
 const LIMIT_KEYS = ['cold_survival_c', 'cold_operating_c', 'hot_operating_c', 'hot_survival_c', 'max_rate_c_per_min'];
@@ -174,8 +173,7 @@ function finishMeta(id) {
   if (em && em.finishes[id]) return em.finishes[id];
   return GM && GM.finishes[id] ? GM.finishes[id] : null;
 }
-function coatingRec() { return D.coatings.find((c) => c.id === S.coating) || null; }
-function flowSet() { return FL && FL.coatings[S.coating] ? FL.coatings[S.coating] : null; }
+function flowSet() { return FL; }
 function flowRow(kind, id) { const f = flowSet(); return f ? f.rows.find((r) => r[0] === kind && r[1] === id) || null : null; }
 function nodeLoads(id) {
   const f = flowSet(); const out = { p: 0, q: 0, any: false };
@@ -218,22 +216,16 @@ function fillSelect(el, values, labels, value) {
 function initState() {
   S.env = FL ? FL.environment : (D.scenes.length ? D.scenes[0].environment : null);
   S.pose = FL ? FL.pose : null;
-  const coats = D.coatings.map((c) => c.id).filter((c) => !FL || FL.coatings[c]);
-  S.coating = coats.length ? coats[0] : (FL ? Object.keys(FL.coatings)[0] : null);
-  S.life = FL ? FL.life : D.lives[0];
+  S.life = FL && FL.life ? FL.life : D.lives[0];
   if (!D.scenes.length) S.tab = 'validation';
 }
 function syncSelectors() {
   const envs = FL ? [FL.environment] : uniq(D.scenes.map((x) => x.environment));
   const poses = D.scenes.filter((x) => x.environment === S.env).map((x) => x.pose);
   if (poses.indexOf(S.pose) < 0) S.pose = poses.length ? poses[0] : null;
-  let coats = D.coatings.map((c) => c.id);
-  if (FL) coats = Object.keys(FL.coatings);
-  const labels = coats.map((c) => { const r = D.coatings.find((x) => x.id === c); return r && r.label ? r.label : c; });
   fillSelect($('sel-env'), envs, null, S.env);
   fillSelect($('sel-pose'), FL ? [FL.pose] : poses, null, S.pose);
-  fillSelect($('sel-coating'), coats, labels, S.coating);
-  fillSelect($('sel-life'), FL ? [FL.life] : D.lives, null, S.life);
+  fillSelect($('sel-life'), FL && FL.life ? [FL.life] : D.lives, null, S.life);
 }
 function render() {
   syncSelectors();
@@ -322,7 +314,7 @@ function placeLabel(B, q, text, boxes, placed) {
 }
 function widthOf(g) { return g > 0 ? Math.max(0.7, Math.min(9, 2.0 * (Math.log10(g) + 3.3))) : 0.7; }
 function linkG(l, rad) {
-  if (rad) return l.g300_w_per_k[S.coating] || 0;
+  if (rad) return l.g300_w_per_k || 0;
   if (l.g_w_per_k !== undefined && l.g_w_per_k !== null) return l.g_w_per_k;
   return l.switch ? l.switch.g_on_w_per_k : 0;
 }
@@ -342,7 +334,7 @@ function drawGraph(pg) {
   slider.addEventListener('input', () => { S.minLog = Number(slider.value); render(); });
   add(ctl, [h('label', null, ['Hide radiation links below ', slider, ' ', h('b', null, num(Math.pow(10, S.minLog)) + ' W/K')]), shown]);
   add(pg, ctl);
-  add(pg, h('p', { class: 'note' }, 'Solid: conductors, width by W/K, value on the line. Dashed: radiation links at 300 K (' + S.coating + '), same width scale. Hatched: boundary nodes. Badges: P power, L limits, F fixed finish.' + (fs ? ' Arrows: orbit-mean heat flow in W; node fill by mean temperature; P above a node: its power; Q above a node: the environmental heat (Sun, albedo, Earth infrared) that node absorbs, reflections from other surfaces included; both orbit mean.' : '')));
+  add(pg, h('p', { class: 'note' }, 'Solid: conductors, width by W/K, value on the line. Dashed: radiation links at 300 K, same width scale. Hatched: boundary nodes. Badges: P power, L limits.' + (fs ? ' Arrows: orbit-mean heat flow in W; node fill by mean temperature; P above a node: its power; Q above a node: the environmental heat (Sun, albedo, Earth infrared) that node absorbs, reflections from other surfaces included; both orbit mean.' : '')));
   if (!GM) add(pg, h('p', { class: 'note' }, 'This page was written without the input files: automatic grid, no mass items, no conductor parts.'));
   if (L.spare.length) add(pg, h('p', { class: 'note' }, 'No view_xy, placed in the spare row: ' + L.spare.join(', ')));
   const W = L.cols * CW + 2 * MG, H = L.rows * CH + 2 * MG;
@@ -394,7 +386,6 @@ function drawGraph(pg) {
   shown.textContent = 'showing ' + nShown + ' of ' + nRad + ' radiation links, all ' + r.conductors.length + ' conductors';
   let lo = Infinity, hi = -Infinity;
   if (fs) for (const k of Object.keys(fs.temps_c)) { lo = Math.min(lo, fs.temps_c[k][0]); hi = Math.max(hi, fs.temps_c[k][0]); }
-  const fixedNodes = new Set(r.surfaces.filter((x) => x.origin === 'payload' && x.finish !== 'swept').map((x) => x.node));
   const color = nodeColor(r);
   for (const n of L.nodes) {
     const [x, y] = [MG + L.pos[n.id][0] * CW + (CW - BW) / 2, MG + L.pos[n.id][1] * CH + (CH - BH) / 2];
@@ -415,7 +406,6 @@ function drawGraph(pg) {
     const badges = [];
     if (Object.keys(n.power_w || {}).length) badges.push(['P', '#b3261e', 'power: ' + Object.keys(n.power_w).map((k) => k + ' ' + num(n.power_w[k]) + ' W').join(', ')]);
     if (Object.keys(n.limits || {}).length) badges.push(['L', '#0b62c4', 'limits: ' + Object.keys(n.limits).map((k) => k + ' ' + num(n.limits[k])).join(', ')]);
-    if (fixedNodes.has(n.id)) badges.push(['F', '#444', 'has surfaces with a fixed finish']);
     badges.forEach((b, i) => add(g, s('g', { class: 'badge' }, [s('title', null, b[2]), s('circle', { cx: x + BW - 6 - 15 * i, cy: y, r: 6.5, fill: b[1], stroke: '#fff' }), s('text', { x: x + BW - 6 - 15 * i, y: y + 3, 'text-anchor': 'middle' }, b[0])])));
     add(gn, g);
     const ld = nodeLoads(n.id);
@@ -479,7 +469,7 @@ function drawGeometry(pg) {
   fit.addEventListener('change', () => { S.fit = fit.checked; render(); });
   add(ctl, [h('label', null, [fit, ' Fit to the payload (near surfaces are cut at the frame)']), h('span', { id: 'status' }, 'Hover a surface to highlight it in all views; click it for details.')]);
   add(pg, ctl);
-  add(pg, h('p', { class: 'note' }, 'Site frame of ' + S.env + ', pose ' + S.pose + '. Faces seen from their emitting side are solid, faces seen from behind are faint. Hatched: payload surface with a fixed finish (near surfaces always have one). Holes are cut out.'));
+  add(pg, h('p', { class: 'note' }, 'Site frame of ' + S.env + ', pose ' + S.pose + '. Faces seen from their emitting side are solid, faces seen from behind are faint. Holes are cut out. Every surface names its finish (click it for the values).'));
   const frames = VS.map((v) => {
     let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
     for (const p of P) {
@@ -507,7 +497,6 @@ function drawGeometry(pg) {
       const face = s('path', { class: 'face' + (nd < -1e-9 ? ' back' : ''), d: d, 'fill-rule': 'evenodd', fill: color[p.sf.node] || '#999', 'data-sid': sid,
         onmouseenter: () => hover(sid), onmouseleave: () => hover(null), onclick: () => select({ t: 'surf', id: sid }) }, s('title', null, sid + ' (' + p.sf.node + ')'));
       add(svg, face);
-      if (p.sf.finish !== 'swept' && p.sf.origin === 'payload') add(svg, s('path', { d: d, 'fill-rule': 'evenodd', fill: 'url(#hatchF)', 'pointer-events': 'none', opacity: nd < -1e-9 ? 0.35 : 1 }));
     }
     add(svg, ol); overlays.push([ol, byId]);
     if (v.iso) {
@@ -527,7 +516,6 @@ function drawGeometry(pg) {
   add(pg, grid);
   const lg = h('div', { class: 'legend' });
   for (const n of allNodes(r)) if (r.surfaces.some((x) => x.node === n.id)) add(lg, h('span', null, [h('span', { class: 'chip', style: 'background:' + color[n.id] }), ref('node', n.id)]));
-  add(lg, h('span', null, [s('svg', { width: 14, height: 14, style: 'vertical-align:-2px;margin-right:4px' }, s('rect', { x: 0.5, y: 0.5, width: 13, height: 13, fill: 'url(#hatchF)', stroke: '#333' })), 'fixed finish (hatched)']));
   add(pg, lg);
 }
 let geoOverlays = [];
@@ -565,7 +553,7 @@ function drawTables(pg) {
   if (fs) names.push(['flows', 'Heat flows']);
   if (!names.some((n) => n[0] === S.table)) S.table = 'nodes';
   add(pg, h('div', { class: 'subtabs controls' }, names.map((n) => h('button', { class: S.table === n[0] ? 'on' : null, onclick: () => { S.table = n[0]; render(); } }, n[1]))));
-  add(pg, h('p', { class: 'note' }, 'Click a column to sort, a row for details. Environment ' + S.env + ', pose ' + S.pose + ', coating ' + S.coating + '.'));
+  add(pg, h('p', { class: 'note' }, 'Click a column to sort, a row for details. Environment ' + S.env + ', pose ' + S.pose + '.'));
   const W = (kind) => (x) => { const f = flowRow(kind, x.id); return f ? f[4] : null; };
   let t;
   if (S.table === 'nodes') {
@@ -584,7 +572,7 @@ function drawTables(pg) {
       ['finish', (x) => x.finish], ['space', (x) => x.space_fraction, 1], ['earth view', (x) => x.earth_view, 1], ['earth view clear', (x) => x.earth_view_clear, 1], ['back hit', (x) => x.back_hit, 1],
       ['sees most', (x) => { const k = Object.keys(x.sees).filter((q) => q !== 'space'); return k.length ? k[0] + ' ' + num(x.sees[k[0]]) : ''; }]], r.surfaces, (x) => select({ t: 'surf', id: x.id }));
   } else if (S.table === 'radiation') {
-    const cols = [['id', (l) => l.id], ['a', (l) => l.a], ['b', (l) => l.b], ['ea m^2', (l) => l.ea_m2[S.coating], 1], ['g300 W/K', (l) => l.g300_w_per_k[S.coating], 1]];
+    const cols = [['id', (l) => l.id], ['a', (l) => l.a], ['b', (l) => l.b], ['ea m^2', (l) => l.ea_m2, 1], ['g300 W/K', (l) => l.g300_w_per_k, 1]];
     if (fs) cols.push(['flow W (a to b)', W('radiation'), 1]);
     t = table('radiation', cols, r.radiation, (l) => select({ t: 'rad', id: l.id }));
   } else if (S.table === 'sky') {
@@ -608,15 +596,13 @@ function plain(cols, rows) {
 function drawValidation(pg) {
   const V = D.validation;
   add(pg, h('p', null, ['Findings of ' + D.title + ': ', h('span', { class: 'sev-ERROR' }, V.counts.ERROR + ' ERROR'), ', ', h('span', { class: 'sev-WARN' }, V.counts.WARN + ' WARN'), ', ', h('span', { class: 'sev-INFO' }, V.counts.INFO + ' INFO'), '.']));
-  add(pg, h('h3', null, 'Payload surfaces with a fixed finish (O1)'));
-  add(pg, h('p', { class: 'note' }, 'Every other payload surface takes the swept coating.'));
-  const ff = V.fixed_finishes;
+  add(pg, h('h3', null, 'Payload surfaces and their finishes (O1)'));
+  const ff = V.finishes;
   if (ff.length) {
     const tot = { surface: 'total', node: '', finish: '', area_m2: ff.reduce((a, x) => a + x.area_m2, 0), share: ff.reduce((a, x) => a + x.share, 0) };
-    add(pg, plain([['Surface', (x) => (x.surface === 'total' ? h('b', null, 'total') : ref('surf', x.surface))], ['Node', (x) => x.node], ['Finish', (x) => x.finish], ['Area m^2', (x) => x.area_m2.toFixed(6), 1], ['Share of payload area', (x) => (100 * x.share).toFixed(2) + ' %', 1]], ff.concat([tot])));
+    add(pg, plain([['Surface', (x) => (x.surface === 'total' ? h('b', null, 'total') : ref('surf', x.surface))], ['Node', (x) => x.node], ['Finish', (x) => x.finish], ['Area m^2', (x) => x.area_m2.toFixed(6), 1], ['Share of payload area', (x) => (100 * x.share).toFixed(2) + ' %', 1],
+      ['Absorptance bol', (x) => num(x.absorptance_bol), 1], ['Absorptance eol', (x) => num(x.absorptance_eol), 1], ['Emittance', (x) => num(x.emittance), 1], ['Min temp C', (x) => num(x.min_temp_c), 1]], ff.concat([tot])));
   } else add(pg, h('p', null, 'None.'));
-  add(pg, h('h3', null, 'Coatings (O4)'));
-  add(pg, plain([['Coating', (x) => x.id], ['Label', (x) => x.label || ''], ['Absorptance bol', (x) => num(x.absorptance_bol), 1], ['Absorptance eol', (x) => num(x.absorptance_eol), 1], ['Emittance', (x) => num(x.emittance), 1], ['Min temp C', (x) => num(x.min_temp_c), 1], ['Limitations', (x) => x.note || '', 0, 1]], V.coatings));
   for (const sev of ['ERROR', 'WARN', 'INFO']) {
     const fs = V.findings.filter((f) => f.severity === sev);
     add(pg, h('h3', { class: 'sev-' + sev }, sev + ' (' + fs.length + ')'));
@@ -662,7 +648,7 @@ function panelNode(body, r, id) {
   add(body, h('h3', null, 'Surfaces (' + sfs.length + ')'));
   if (sfs.length) add(body, plain([['Surface', (x) => ref('surf', x.id)], ['m^2', (x) => num(x.area_m2, 4), 1], ['finish', (x) => x.finish]], sfs));
   const ls = linksOf(r, id);
-  add(body, h('h3', null, 'Links (' + ls.length + '), W/K' + (ls.some((x) => x[0] === 'rad') ? '; radiation at 300 K, ' + S.coating : '')));
+  add(body, h('h3', null, 'Links (' + ls.length + '), W/K' + (ls.some((x) => x[0] === 'rad') ? '; radiation at 300 K' : '')));
   add(body, plain([['to', (x) => { const o = x[1].a === id ? x[1].b : x[1].a; return ref('node', o); }], ['link', (x) => ref(x[0], x[1].id, x[0] === 'cond' ? (x[1].switch ? 'switch ' : 'conductor ') + x[1].id : 'radiation')], ['W/K', (x) => num(x[2]), 1]].concat(fs ? [['flow W out', (x) => { const f = flowRow(x[0] === 'cond' ? 'conductor' : 'radiation', x[1].id); return f ? num(x[1].a === id ? f[4] : -f[4]) : ''; }, 1]] : []), ls));
   return true;
 }
@@ -687,24 +673,23 @@ function panelRad(body, r, id) {
   add(body, [h('h2', null, 'Radiation link'), kv([['id', l.id], ['ends', h('span', null, [ref('node', l.a), ' and ', ref('node', l.b)])]])]);
   const fr = flowRow('radiation', id);
   if (fr) add(body, kv([['flow a to b', num(fr[4], 4) + ' W (min ' + num(fr[5], 4) + ', max ' + num(fr[6], 4) + ')']]));
-  add(body, h('h3', null, 'Per coating'));
-  add(body, plain([['Coating', (c) => (c === S.coating ? h('b', null, c) : c)], ['ea m^2', (c) => num(l.ea_m2[c], 4), 1], ['g300 W/K', (c) => num(l.g300_w_per_k[c], 4), 1]], Object.keys(l.ea_m2)));
-  add(body, h('h3', null, 'Surface pairs that contribute most (' + S.coating + ')'));
-  const sc = scene(); const pr = sc.pairs[S.coating] ? sc.pairs[S.coating][id] : null;
+  add(body, kv([['ea', num(l.ea_m2, 4) + ' m^2'], ['g300', num(l.g300_w_per_k, 4) + ' W/K']]));
+  add(body, h('h3', null, 'Surface pairs that contribute most'));
+  const sc = scene(); const pr = sc.pairs[id] || null;
   const isSurf = (x) => r.surfaces.some((q) => q.id === x);
-  if (pr && pr.length) add(body, plain([['Surface', (p) => ref('surf', p[0])], ['with', (p) => (isSurf(p[1]) ? ref('surf', p[1]) : p[1])], ['ea m^2', (p) => num(p[2], 4), 1], ['share', (p) => (l.ea_m2[S.coating] > 0 ? (100 * p[2] / l.ea_m2[S.coating]).toFixed(1) + ' %' : ''), 1]], pr));
+  if (pr && pr.length) add(body, plain([['Surface', (p) => ref('surf', p[0])], ['with', (p) => (isSurf(p[1]) ? ref('surf', p[1]) : p[1])], ['ea m^2', (p) => num(p[2], 4), 1], ['share', (p) => (l.ea_m2 > 0 ? (100 * p[2] / l.ea_m2).toFixed(1) + ' %' : ''), 1]], pr));
   else add(body, h('p', { class: 'note' }, 'Not in this page (written without the input files).'));
   return true;
 }
 function bands(b) { return num(b.solar, 4) + ' / ' + num(b.albedo, 4) + ' / ' + num(b.earth_ir, 4); }
 function panelSurf(body, r, id) {
   const x = r.surfaces.find((q) => q.id === id); if (!x) return false;
-  const m = surfMeta(id); const fm = x.finish !== 'swept' ? finishMeta(x.finish) : null; const g = x.geometry || {};
+  const m = surfMeta(id); const fm = finishMeta(x.finish); const g = x.geometry || {};
   const dims = g.shape === 'rect' ? num(Math.hypot.apply(null, g.edge_u_m), 4) + ' x ' + num(Math.hypot.apply(null, g.edge_v_m), 4) + ' m' : (g.shape === 'disc' ? 'radius ' + num(g.radius_m, 4) + ' m' : (g.shape === 'cylinder' ? 'radius ' + num(g.radius_m, 4) + ' m, length ' + num(g.length_m, 4) + ' m, side ' + g.side : ''));
   add(body, [h('h2', null, 'Surface ' + x.id), kv([['node', ref('node', x.node)], ['origin', x.origin], ['shape', x.shape + (dims ? ', ' + dims : '')],
     [x.normal ? 'normal' : 'axis', '[' + (x.normal || x.axis).join(', ') + ']'], ['centre m', '[' + x.center_m.join(', ') + ']'], ['net area', num(x.area_m2, 5) + ' m^2'],
     ['holes', num(x.holes_m2, 4) + ' m^2' + ((g.holes || []).length ? ' (' + g.holes.length + ')' : '') + (m && m.masked_by.length ? ': ' + m.masked_by.join(', ') : '')],
-    ['finish', x.finish === 'swept' ? 'swept coating (' + S.coating + ')' : x.finish + (fm ? ' (absorptance ' + fm.absorptance + ', emittance ' + fm.emittance + ')' : '')],
+    ['finish', x.finish + (fm ? ' (absorptance ' + fm.absorptance.bol + ' bol, ' + fm.absorptance.eol + ' eol, emittance ' + fm.emittance + ')' : '')],
     ['back hit', num(x.back_hit)], ['earth view', num(x.earth_view, 4) + ' (clear ' + num(x.earth_view_clear, 4) + ')'], ['tag', m ? tagOf(m) : null]])]);
   add(body, h('h3', null, 'Sees (view factor)'));
   add(body, plain([['Target', (k) => (r.surfaces.some((q) => q.id === k) ? ref('surf', k) : k)], ['F', (k) => num(x.sees[k], 4), 1]], Object.keys(x.sees)));
@@ -719,18 +704,17 @@ function panelSurf(body, r, id) {
     const a = q.incident.solar + q.incident.albedo + q.incident.earth_ir, b = q.incident_clear.solar + q.incident_clear.albedo + q.incident_clear.earth_ir;
     add(body, h('div', { class: 'refpt' }, [h('b', null, q.flux + ', ' + (q.attitude || ('orientation ' + q.orientation)) + ', beta ' + q.beta_deg + ' deg'),
       kv([['incident', bands(q.incident)], ['without shading', bands(q.incident_clear)], ['shaded', b > 0 ? (100 * (1 - a / b)).toFixed(1) + ' % of ' + num(b, 4) + ' W' : ''],
-        ['absorbed (' + S.life + ', ' + S.coating + ')', num((q.absorbed[S.life] || {})[S.coating], 4) + ' W']])]));
+        ['absorbed (' + S.life + ')', num(q.absorbed[S.life], 4) + ' W']])]));
   }
   return true;
 }
 
 /* ---------- start ---------- */
 $('title').textContent = (FL ? 'Heat flow: ' : 'Thermal view: ') + D.title;
-document.title = (FL ? 'Heat flow ' + FL.case + ' ' + FL.point + ' - ' : 'View - ') + D.title;
-if (FL) { const fb = $('flowbar'); fb.hidden = false; fb.textContent = 'Heat-flow map: environment ' + FL.environment + ', pose ' + FL.pose + ', life ' + FL.life + ', case ' + FL.case + ', point ' + FL.point + '. Values are orbit means (minimum and maximum in the tables and panels).'; }
+document.title = (FL ? 'Heat flow ' + FL.case + ' ' + FL.flux + ' - ' : 'View - ') + D.title;
+if (FL) { const fb = $('flowbar'); fb.hidden = false; fb.textContent = 'Heat-flow map: environment ' + FL.environment + ', pose ' + FL.pose + (FL.life ? ', life ' + FL.life : '') + ', case ' + FL.case + ', flux set ' + FL.flux + '. Values are orbit means (minimum and maximum in the tables and panels).'; }
 $('sel-env').addEventListener('change', (e) => { S.env = e.target.value; S.pose = null; render(); });
 $('sel-pose').addEventListener('change', (e) => { S.pose = e.target.value; render(); });
-$('sel-coating').addEventListener('change', (e) => { S.coating = e.target.value; render(); });
 $('sel-life').addEventListener('change', (e) => { S.life = e.target.value; render(); });
 for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => { S.tab = b.dataset.tab; render(); });
 $('panel-close').addEventListener('click', () => { S.sel = null; render(); });

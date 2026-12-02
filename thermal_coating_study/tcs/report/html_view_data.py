@@ -1,31 +1,32 @@
-"""Data embedded in the interactive view ``runs/<graph>/view.html`` (spec 5.10).
+"""Data embedded in the interactive view ``runs/<graph>/view.html`` (spec 5.10, 6).
 
 The page data is one JSON object (top-level keys, in this order): ``schema``
-(``tcs-view/1``), ``title`` (graph name), ``coatings`` (id, label, color, optics),
-``lives`` (``bol``, ``eol``), ``meta`` (``graph`` and ``environments``: what the resolved
-graph does not carry: grid cells, mass items, conductor parts, provenance, fixed finish
-values, sky region shapes), ``scenes`` (one per environment and pose: the resolved graph
-as written to ``resolved/<pose>.json`` plus ``pairs``), ``validation`` (counts, the
-fixed-finish table, the coating table, findings, provenance) and, on a heat-flow page
-only, ``flows`` (see ``html_view.flows_block``).
+(``tcs-view/2``), ``title`` (graph name), ``lives`` (``bol``, ``eol``: the life selector
+picks ``absorbed.bol`` or ``absorbed.eol`` of the reference loads), ``meta`` (``graph``
+and ``environments``: what the resolved graph does not carry: grid cells, mass items,
+conductor parts, provenance, finish values, sky region shapes), ``scenes`` (one per
+environment and pose: the resolved graph as written to ``resolved/<pose>.json`` plus
+``pairs``), ``validation`` (counts, the finish table, findings, provenance) and, on a
+heat-flow page only, ``flows`` (see ``html_view.flows_block``).
 
 Non-obvious behaviour:
-    - ``meta`` needs the loaded inputs. Without them (the plain ``check`` hook) ``meta``
-      holds ``{"graph": null, "environments": {}}`` and the page falls back to an
-      automatic grid and says that mass items and parts are not available.
-    - ``pairs`` (coating -> link id -> up to ``PAIRS_PER_LINK`` ``[surface a, surface b
-      or sink, ea_m2]``) are the surface pairs that contribute most to each infrared link.
-      They are recomputed from the exchange matrix exactly as ``exchange.ir_links`` sums
-      them (symmetric part between real surfaces, one-sided to a sink), so the entries of
-      one link add up to at most its ``ea_m2``. They need the fixed finish values and the
-      coatings, so they are empty without the inputs.
+    - ``meta`` needs the loaded inputs. Without them ``meta`` holds
+      ``{"graph": null, "environments": {}}`` and the page falls back to an automatic
+      grid and says that mass items and parts are not available.
+    - ``pairs`` (link id -> up to ``PAIRS_PER_LINK`` ``[surface a, surface b or sink,
+      ea_m2]``) are the surface pairs that contribute most to each infrared link. They
+      are recomputed from the exchange matrix exactly as ``exchange.ir_links`` sums them
+      (symmetric part between real surfaces, one-sided to a sink), so the entries of one
+      link add up to at most its ``ea_m2``. They need the finish values (emittance does
+      not change with life), so they are empty without the inputs.
     - Every float that is not already rounded by the resolved graph is rounded with
       ``sig`` (6 significant digits), so the same inputs give the same bytes.
 
-Functions: prov_record, coating_records, graph_meta, env_meta, link_pairs, scene_record,
+Functions: prov_record, finish_records, graph_meta, env_meta, link_pairs, scene_record,
 validation_record.
 
-Satisfies: spec 5.10 (data of the view), 5.14 (findings and tables in the viewer).
+Satisfies: spec 5.10 (data of the view), 5.14 (findings and tables in the viewer), 6
+(no finish selector).
 """
 
 from collections.abc import Sequence
@@ -34,8 +35,7 @@ import numpy as np
 
 from ..inputs.derive import item_mass_kg, part_g_w_per_k
 from ..inputs.env_schema import AttitudeKind, Environment, EnvNodeKind, SkyCap
-from ..inputs.graph_schema import ConductorDef, FixedFinish, Graph, Material, Provenance, Surface
-from ..inputs.study_schema import Study
+from ..inputs.graph_schema import ConductorDef, Finish, Graph, Material, Provenance, Surface
 from ..inputs.validate import ValidationReport
 from ..inputs.validate_tables import ProvenanceRow
 from ..resolve.build import BuildResult
@@ -70,47 +70,20 @@ def prov_record(prov: Provenance) -> JsonObj:
     return out
 
 
-def coating_records(study: Study | None, report: ValidationReport) -> list[JsonValue]:
-    """The coatings in study order.
+def finish_records(finishes: dict[str, Finish]) -> JsonObj:
+    """Finishes as JSON.
 
-    Inputs: study (Study | None); report (ValidationReport): its O4 rows are used when
-    there is no study. Outputs: list of {id, label, color, absorptance {bol, eol},
-    emittance, min_temp_c}; ``color`` is None without the study.
+    Inputs: finishes (dict[str, Finish]). Outputs: dict id -> {absorptance {bol, eol},
+    emittance, min_temp_c, provenance fields}.
     """
-    out: list[JsonValue] = []
-    if study is not None:
-        for c in study.coatings:
-            min_c = None if c.min_temp_k is None else k_to_c(c.min_temp_k)
-            out.append(
-                {
-                    "id": c.id,
-                    "label": c.label,
-                    "color": c.color,
-                    "absorptance": {"bol": _opt(c.absorptance_bol), "eol": _opt(c.absorptance_eol)},
-                    "emittance": sig(c.emittance),
-                    "min_temp_c": _opt(min_c),
-                }
-            )
-        return out
-    for r in report.coatings:
-        out.append(
-            {
-                "id": r.id,
-                "label": r.label,
-                "color": None,
-                "absorptance": {"bol": _opt(r.absorptance_bol), "eol": _opt(r.absorptance_eol)},
-                "emittance": sig(r.emittance),
-                "min_temp_c": _opt(r.min_temp_c),
-            }
-        )
-    return out
-
-
-def _finishes(finishes: dict[str, FixedFinish]) -> JsonObj:
-    """Fixed finishes as JSON. Inputs: finishes. Outputs: dict id -> record."""
     out: JsonObj = {}
     for fid, f in finishes.items():
-        rec: JsonObj = {"absorptance": sig(f.absorptance), "emittance": sig(f.emittance)}
+        min_c = None if f.min_temp_k is None else k_to_c(f.min_temp_k)
+        rec: JsonObj = {
+            "absorptance": {"bol": sig(f.absorptance_bol), "eol": sig(f.absorptance_eol)},
+            "emittance": sig(f.emittance),
+            "min_temp_c": _opt(min_c),
+        }
         rec.update(prov_record(f.prov))
         out[fid] = rec
     return out
@@ -189,7 +162,7 @@ def graph_meta(graph: Graph) -> JsonObj:
         "nodes": nodes,
         "conductors": {c.id: _conductor(c, graph.materials) for c in graph.conductors},
         "surfaces": surfaces,
-        "finishes": _finishes(graph.finishes),
+        "finishes": finish_records(graph.finishes),
         "mount": mount,
     }
 
@@ -238,7 +211,7 @@ def env_meta(env: Environment, materials: dict[str, Material]) -> JsonObj:
         "nodes": nodes,
         "conductors": {c.id: _conductor(c, materials) for c in env.conductors},
         "surfaces": _surfaces([s for n in env.nodes for s in n.surfaces]),
-        "finishes": _finishes(env.finishes),
+        "finishes": finish_records(env.finishes),
         "sky": _sky(env),
         "mount": mount,
     }
@@ -278,26 +251,19 @@ def link_pairs(ex: Exchange, emittance: FloatArray) -> JsonObj:
     return out
 
 
-def scene_record(
-    environment: str,
-    result: BuildResult,
-    fixed: dict[str, FixedFinish] | None,
-    study: Study | None,
-) -> JsonObj:
+def scene_record(environment: str, result: BuildResult, table: dict[str, Finish] | None) -> JsonObj:
     """One scene: an environment and pose with its resolved graph and link pairs.
 
-    Inputs: environment (str); result (BuildResult); fixed (dict[str, FixedFinish] |
-    None): graph and environment finishes merged; study (Study | None).
+    Inputs: environment (str); result (BuildResult); table (dict[str, Finish] | None):
+    graph and environment finishes merged, None without the inputs.
     Outputs: dict with ``environment``, ``pose``, ``resolved``, ``pairs`` (empty without
-    ``fixed`` and ``study``).
+    ``table``).
     """
     r = result.resolved
     pairs: JsonObj = {}
-    if fixed is not None and study is not None:
-        finishes = [None if s.finish == "swept" else s.finish for s in r.surfaces]
-        for coating in study.coatings:
-            _, eps = surface_optics(finishes, fixed, coating, Life.BOL)
-            pairs[coating.id] = link_pairs(result.exchange, eps)
+    if table is not None:
+        _, eps = surface_optics([s.finish for s in r.surfaces], table, Life.BOL)
+        pairs = link_pairs(result.exchange, eps)
     return {
         "environment": environment,
         "pose": r.pose,
@@ -307,12 +273,12 @@ def scene_record(
 
 
 def validation_record(report: ValidationReport, findings: Sequence[Finding]) -> JsonObj:
-    """Findings and the tables of rules O1, O4 and P1 for the Validation tab.
+    """Findings and the tables of rules O1 and P1 for the Validation tab.
 
     Inputs: report (ValidationReport); findings (Sequence[Finding]): every finding in
     raised order (duplicates are removed here).
-    Outputs: dict with ``counts``, ``fixed_finishes``, ``coatings``, ``findings``,
-    ``provenance``.
+    Outputs: dict with ``counts``, ``finishes`` (one row per payload surface),
+    ``findings``, ``provenance``.
     """
     unique = unique_findings(findings)
     counts = count_by_severity(unique)
@@ -324,27 +290,19 @@ def validation_record(report: ValidationReport, findings: Sequence[Finding]) -> 
 
     return {
         "counts": {s.value: n for s, n in counts.items()},
-        "fixed_finishes": [
+        "finishes": [
             {
                 "surface": r.surface,
                 "node": r.node,
                 "finish": r.finish,
                 "area_m2": sig(r.area_m2),
                 "share": sig(r.share),
-            }
-            for r in report.fixed_finishes
-        ],
-        "coatings": [
-            {
-                "id": r.id,
-                "label": r.label,
                 "absorptance_bol": _opt(r.absorptance_bol),
                 "absorptance_eol": _opt(r.absorptance_eol),
-                "emittance": sig(r.emittance),
+                "emittance": _opt(r.emittance),
                 "min_temp_c": _opt(r.min_temp_c),
-                "note": r.note,
             }
-            for r in report.coatings
+            for r in report.finishes
         ],
         "findings": [
             {"rule": f.rule, "severity": f.severity.value, "obj": f.obj, "message": f.message}

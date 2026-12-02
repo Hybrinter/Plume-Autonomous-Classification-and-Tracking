@@ -1,7 +1,8 @@
 """Files of a run folder after solving (spec 3.3, 3.4, 5.8, 6).
 
 Under ``run_dir = runs/<graph>/<cases>/`` (the temporary folder while the run writes):
-    - ``summary.csv`` (rows given) and ``margins.csv`` (``margin_rows`` of the summary);
+    - ``summary.csv`` and ``margins.csv`` (rows given; the margins rows are
+      ``margin_rows`` of the summary rows, made by the caller, which prints them too);
     - ``findings.md``: the findings of the cases (rules I1, E1 to E8, B1);
     - per case, ``cases/<case id>/``:
         orbit: ``history.csv`` (the last orbit) and ``state.json`` (end state);
@@ -40,12 +41,12 @@ from ..inputs.load_config import CONFIG_FILES
 from ..report.tables import (
     History,
     HistoryRow,
+    MarginRow,
     PeakRow,
     SummaryRow,
     case_dir,
     history_path,
     input_dir,
-    margin_rows,
     margins_path,
     peaks_path,
     state_path,
@@ -236,6 +237,7 @@ def write_run_files(
     run_dir: Path,
     solutions: Mapping[str, CaseSolution],
     rows: Sequence[SummaryRow],
+    margins: Sequence[MarginRow],
     findings: Sequence[Finding],
     graph: tuple[str, str],
     files: InputFiles,
@@ -243,7 +245,8 @@ def write_run_files(
     """Every table and file of a run folder except ``run.json`` and the charts.
 
     Inputs: run_dir (Path); solutions (Mapping[str, CaseSolution]): by case id in file
-        order; rows (Sequence[SummaryRow]): ``results.summary_rows``; findings
+        order; rows (Sequence[SummaryRow]): ``results.summary_rows``; margins
+        (Sequence[MarginRow]): ``margin_rows(rows)``; findings
         (Sequence[Finding]): of the cases; graph (tuple[str, str]): name and SHA-256;
         files (InputFiles): the inputs to copy.
     Outputs: list[Path] written.
@@ -253,7 +256,7 @@ def write_run_files(
     """
     run_dir.mkdir(parents=True, exist_ok=True)
     write_summary(summary_path(run_dir), rows)
-    write_margins(margins_path(run_dir), margin_rows(rows))
+    write_margins(margins_path(run_dir), margins)
     written = [summary_path(run_dir), margins_path(run_dir)]
     md = run_dir / FINDINGS_FILE
     md.write_text(

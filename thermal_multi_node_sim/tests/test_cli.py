@@ -69,6 +69,17 @@ def test_run_rejects_removed_options(extra: list[str]) -> None:
         build_parser().parse_args(["run", "g.json", "c.json", *extra])
 
 
+def test_no_charts_is_an_option_of_run_only() -> None:
+    """run takes --no-charts (default off); every other command rejects it."""
+    assert build_parser().parse_args(["run", "g.json", "c.json", "--no-charts"]).no_charts
+    assert not build_parser().parse_args(["run", "g.json", "c.json"]).no_charts
+    others = (["check", "g.json"], ["plot", "runs/g/c"], ["heatflow", "g", "c", "--case", "x"],
+              ["diff", "a.json", "b.json"], ["fmt", "f.json"])  # fmt: skip
+    for args in others:
+        with pytest.raises(SystemExit):
+            build_parser().parse_args([*args, "--no-charts"])
+
+
 def test_run_needs_the_case_file() -> None:
     """run without a case file is a usage error."""
     with pytest.raises(SystemExit):

@@ -4,7 +4,8 @@
     - ``check GRAPH [--cases FILE] [--env a,b] [--config-dir DIR] [--study FILE]
       [--out DIR] [--workers N] [--no-cache]``: ``check_cmd.cmd_check``;
     - ``run GRAPH CASES [--config-dir DIR] [--workers N] [--no-cache] [--study FILE]
-      [--out DIR]``: ``cases.run_cmd.cmd_run``;
+      [--out DIR] [--no-charts]``: ``cases.run_cmd.cmd_run``; ``--no-charts`` is an
+      option of ``run`` only (``plot`` draws the charts later);
     - ``plot RUN_DIR [--all-nodes]``: ``report.plot.draw_run``;
     - ``heatflow GRAPH CASES --case ID [--flux SET] [--config-dir DIR] [--workers N]
       [--no-cache] [--study FILE] [--out DIR]``: ``cases.heatflow_cmd.cmd_heatflow``;
@@ -66,6 +67,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("cases", help="case file")
     _config_dir(p)
     _common(p, "worker processes (default: the CPUs)")
+    p.add_argument(
+        "--no-charts", action="store_true", help="write no chart ('plot' draws them later)"
+    )
     p = sub.add_parser("plot", help="redraw the charts of a run from its tables")
     p.add_argument("run_dir", help="runs/<graph>/<cases>")
     p.add_argument("--all-nodes", action="store_true", help="a panel for every node")

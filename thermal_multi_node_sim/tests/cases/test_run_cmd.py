@@ -1,24 +1,34 @@
 """Tests of tcs.cases.run_cmd: whole runs of the tray bench with reduced geometry and the
 chart call replaced: the run folder tree, the tables, run.json, findings.md, worker
-count, a changed configs copy, a blocked case, state-file starts, stops before the solve
-and the swap of the run folder."""
+count, a changed configs copy, a blocked case, state-file starts, stops before the solve,
+the swap of the run folder, the printed margins block, --no-charts and two runs of one
+target at once (real processes)."""
 
 import contextlib
+import csv
+import dataclasses
 import io
 import json
-from collections.abc import Callable, Iterator
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 import pytest
 import tcs.cases.run_cmd as run_cmd
+from tcs.cases.assemble import EnvSetup
 from tcs.cases.bounds import bound_fluxes
 from tcs.cases.run_cmd import RunRequest, execute_run, request_of
+from tcs.cases.solve_case import CaseSolution
 from tcs.check_cmd import TOOL_ROOT
-from tcs.cli import build_parser
+from tcs.cli import build_parser, main
 from tcs.inputs.load import load_study
 from tcs.inputs.load_config import CONFIG_FILES, DEFAULT_CONFIG_DIR
+from tcs.report.heatflow_page import PageSource
+from tcs.report.margins_text import HEADER, MAX_LINES
 from tcs.report.tables import MARGIN_COLUMNS, SUMMARY_COLUMNS, read_summary
 from tcs.types import Side
 
@@ -170,7 +180,7 @@ def test_summary_and_margins(base: Base) -> None:
 def test_run_json(base: Base) -> None:
     """run.json: schema, hashes, seven config hashes, seconds, cases, load totals."""
     data = json.loads((base.run_dir / "run.json").read_text("utf-8"))
-    assert data["schema"] == "tcs-run/2"
+    assert data["schema"] == "tcs-run/3"
     assert data["graph"]["name"] == "chain" and len(data["graph"]["sha256"]) == 64
     assert data["cases"] == {
         "name": NAME, "file": f"{NAME}.json", "sha256": data["cases"]["sha256"],
@@ -180,6 +190,7 @@ def test_run_json(base: Base) -> None:
     assert all(len(v) == 64 for v in data["configs"]["files"].values())
     assert set(data["seconds"]) == {"total", "trace", "solve", "report"}
     assert data["seconds"]["total"] >= data["seconds"]["solve"] > 0.0
+    assert data["charts_drawn"] is True
     assert data["workers"] == 1 and len(data["tool_sha256"]) == 64
     assert data["geometry"] == {"traced": 1, "from_cache": 0}
     assert data["solved"] == {"bound_hot": 1, "bound_cold": 1, "orbit": 1, "transient": 2}
@@ -410,3 +421,186 @@ def test_request_of_the_command_line() -> None:
     )
     req = request_of(args)
     assert req.workers == 1 and not req.use_cache and req.out_root == Path("o")
+
+
+def _block(printed: str) -> list[str]:
+    """The margins block of the printed text of a run."""
+    lines = printed.splitlines()
+    first = lines.index(HEADER)
+    end = next(i for i in range(first + 1, len(lines)) if not lines[i].startswith("  "))
+    return lines[first:end]
+
+
+def _expected_block(margins_csv: Path) -> list[str]:
+    """The block made independently from the cells of margins.csv (every group fits)."""
+    with margins_csv.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    groups: dict[tuple[str, str], list[dict[str, str]]] = {}
+    for row in rows:
+        groups.setdefault((row["environment"], row["regime"]), []).append(row)
+
+    def side(word: str, group: list[dict[str, str]], column: str, case: str) -> str:
+        """Smallest margin of a column, first row on a tie."""
+        have = [r for r in group if r[column]]
+        if not have:
+            return f"{word} none"
+        best = min(have, key=lambda r: float(r[column]))
+        return f"{word} {best[column]} at {best['node']} ({best[case]})"
+
+    lines = [HEADER]
+    for (environment, regime), group in groups.items():
+        hot = side("hot", group, "margin_hot_k", "peak_max_case")
+        cold = side("cold", group, "margin_cold_k", "peak_min_case")
+        lines.append(f"  {environment} {regime}: {hot}, {cold}")
+    return lines
+
+
+def test_margins_block_equals_margins_csv(base: Base) -> None:
+    """The printed block holds the smallest margins of margins.csv per environment and
+    regime, at most 12 lines, before the last lines of the run."""
+    block = _block(base.printed)
+    assert block == _expected_block(base.run_dir / "margins.csv")
+    assert 2 <= len(block) <= MAX_LINES
+    lines = base.printed.splitlines()
+    last = next(i for i, x in enumerate(lines) if x.startswith("run chain/bench_cases: 0 ERROR"))
+    assert lines.index(HEADER) < last
+
+
+def test_margins_printed_before_pages_and_charts(
+    base: Base, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The block is printed when the heat-flow pages and the charts are written."""
+    cases = case_file_writer(tmp_path / "cases", NAME, [{**CASES[0], "heatflow": True}, ORBIT])
+    printed: list[str] = []
+    events: list[tuple[str, bool]] = []
+    real_pages = run_cmd.write_heatflow_files
+
+    def seen(event: str) -> None:
+        """Record whether the block was printed at an event."""
+        printed.append(capsys.readouterr().out)
+        events.append((event, HEADER in "".join(printed)))
+
+    def pages(
+        run_dir: Path, solutions: Sequence[CaseSolution], setups: Mapping[str, EnvSetup],
+        source: PageSource, flux: str | None,
+    ) -> list[Path]:  # fmt: skip
+        """Write the pages after recording."""
+        seen("pages")
+        written: list[Path] = real_pages(run_dir, solutions, setups, source, flux)
+        return written
+
+    def charts(run_dir: Path) -> list[Path]:
+        """Draw the stand-in chart after recording."""
+        seen("charts")
+        return _fake_charts(run_dir)
+
+    monkeypatch.setattr(run_cmd, "write_heatflow_files", pages)
+    monkeypatch.setattr(run_cmd, "draw_charts", charts)
+    assert execute_run(_request(base.bench, cases, tmp_path / "runs")) == 0
+    assert events == [("pages", True), ("charts", True)]
+    printed.append(capsys.readouterr().out)
+    block = _block("".join(printed))
+    assert block == _expected_block(tmp_path / "runs" / "chain" / NAME / "margins.csv")
+
+
+def test_no_charts_run_then_plot(
+    base: Base, tmp_path: Path,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """--no-charts: every file but the charts and run.json is byte-identical to a run
+    with charts; run.json says no charts were drawn; plot then draws the same charts."""
+    cases = case_file_writer(tmp_path / "cases", NAME, [{**CASES[0], "heatflow": True},
+                                                        *CASES[1:]])  # fmt: skip
+    with_charts = _request(base.bench, cases, tmp_path / "with")
+    assert execute_run(with_charts) == 0
+    no_charts = _request(base.bench, cases, tmp_path / "without")
+    assert execute_run(dataclasses.replace(no_charts, charts=False)) == 0
+    printed = capsys.readouterr().out
+    assert f"  {len(CASES)} cases, 0 charts, 1 worker(s)" in printed
+    drawn, bare = tmp_path / "with" / "chain" / NAME, tmp_path / "without" / "chain" / NAME
+    charts = {name for name in _files(drawn) if name.endswith(".png")}
+    assert {"charts/margins_bench.png", "cases/o/charts/history.png"} <= charts
+    assert _files(bare) == _files(drawn) - charts
+    for name in _files(bare) - {"run.json"}:
+        assert (bare / name).read_bytes() == (drawn / name).read_bytes(), name
+    assert json.loads((drawn / "run.json").read_text("utf-8"))["charts_drawn"] is True
+    assert json.loads((bare / "run.json").read_text("utf-8"))["charts_drawn"] is False
+    assert main(["plot", str(bare)]) == 0
+    assert _files(bare) == _files(drawn)
+
+
+def test_request_no_charts() -> None:
+    """run --no-charts gives a request without charts; the default draws them."""
+    assert request_of(build_parser().parse_args(["run", "g.json", "c.json"])).charts
+    args = build_parser().parse_args(["run", "g.json", "c.json", "--no-charts"])
+    assert not request_of(args).charts
+
+
+_RACER = """
+import json, os, sys, time
+from pathlib import Path
+import tcs.cases.run_cmd as run_cmd
+from tcs.cases.assemble import EnvSetup
+from tcs.cases.run_cmd import RunRequest, execute_run
+
+a = json.loads(sys.argv[1])
+
+def charts(run_dir):
+    barrier = Path(a["barrier"])
+    (barrier / str(os.getpid())).touch()
+    end = time.monotonic() + 300.0
+    while len(list(barrier.iterdir())) < 2 and time.monotonic() < end:
+        time.sleep(0.002)
+    path = run_dir / "charts" / "margins_bench.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"png")
+    return [path]
+
+run_cmd.draw_charts = charts
+req = RunRequest(Path(a["graph"]), Path(a["cases"]), Path(a["study"]), Path(a["configs"]),
+                 Path(a["out"]), 1, True, Path(a["cache"]), Path(a["root"]))
+sys.exit(execute_run(req))
+"""
+
+
+def _racer(base: Base, out: Path, barrier: Path) -> subprocess.Popen[str]:
+    """Start one run of the base case file in a new process."""
+    bench = base.bench
+    spec = {
+        "graph": str(bench.graph), "cases": str(base.cases), "study": str(bench.study),
+        "configs": str(bench.configs), "out": str(out), "cache": str(bench.root / "cache"),
+        "root": str(bench.root), "barrier": str(barrier),
+    }  # fmt: skip
+    return subprocess.Popen(
+        [sys.executable, "-c", _RACER, json.dumps(spec)],
+        cwd=TOOL_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("round_", ["together", "held_1", "held_2"])
+def test_two_runs_of_one_target(base: Base, tmp_path: Path, round_: str) -> None:
+    """Two processes run the same case file into the same folder: started together, or the
+    second started while the first holds its written temporary folder (so the second
+    cleans leftovers then); both wait for each other before the swap. Both end with exit
+    code 0 and the folder afterwards is one complete run with nothing left beside it."""
+    out = tmp_path / "runs"
+    barrier = tmp_path / "barrier"
+    barrier.mkdir()
+    first = _racer(base, out, barrier)
+    if round_.startswith("held"):
+        end = time.monotonic() + 300.0
+        while not any(barrier.iterdir()) and first.poll() is None and time.monotonic() < end:
+            time.sleep(0.01)
+    second = _racer(base, out, barrier)
+    texts = [p.communicate(timeout=600)[0] for p in (first, second)]
+    codes = [first.returncode, second.returncode]
+    assert codes == [0, 0], "\n".join(texts)
+    run_dir = out / "chain" / NAME
+    assert _files(run_dir) == _files(base.run_dir)
+    for name in ("summary.csv", "margins.csv"):
+        assert (run_dir / name).read_bytes() == (base.run_dir / name).read_bytes()
+    json.loads((run_dir / "run.json").read_text("utf-8"))
+    assert sorted(p.name for p in run_dir.parent.iterdir() if p.name.startswith(NAME)) == [NAME]

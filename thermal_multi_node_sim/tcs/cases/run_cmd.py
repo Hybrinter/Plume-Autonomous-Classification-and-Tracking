@@ -1,7 +1,8 @@
 """The ``run`` command: load and check, trace, solve the cases, write the run folder (spec
 5.3, 6).
 
-``run GRAPH CASES [--config-dir DIR] [--workers N] [--no-cache] [--study FILE] [--out DIR]``
+``run GRAPH CASES [--config-dir DIR] [--workers N] [--no-cache] [--study FILE] [--out DIR]
+[--no-charts]``
 
 Order of a run (``execute_run``):
     1. Load and validate the configs, the graph, the study, the environments the cases
@@ -17,16 +18,28 @@ Order of a run (``execute_run``):
        geometry ERROR stops the run before the solve.
     4. Solve every case (``runner.solve_cases``, ``--workers`` processes).
     5. Rows, the check rules of the cases, the files (``outputs.write_run_files``), the
-       heat-flow tables and pages of the bound and ``orbit`` cases with
-       ``"heatflow": true`` (``flows.write_heatflow_files``), ``run.json`` and the charts
-       (``draw_charts``), all in ``<target>.tmp-<pid>``.
+       margins block printed and flushed (``margins_text.margin_block``), the heat-flow
+       tables and pages of the bound and ``orbit`` cases with ``"heatflow": true``
+       (``flows.write_heatflow_files``), ``run.json`` and, without ``--no-charts``, the
+       charts (``draw_charts``), all in ``<target>.tmp-<pid>-<random>``.
     6. Swap the temporary folder in as ``<out>/<graph>/<cases>/`` (``folders.swap_in``).
 
 Non-obvious behaviour:
     - Paths of ``study.json``, ``environments/``, ``runs/`` and ``.cache/`` default to the
       tool folder, not the working directory. ``--workers`` defaults to the CPU count.
     - A run that fails at any point leaves the old ``<cases>/`` folder untouched; the
-      temporary folder is removed. Leftovers of a crashed run are removed at the start.
+      temporary folder is removed. Leftovers of a crashed run are removed at the start;
+      those of a run that is still going are kept (``folders.clean_leftovers``).
+    - The temporary name is made once per run (it has a random part) and carried in
+      ``_Checked.tmp``, so every writer of the run uses the same folder. Two runs of one
+      graph and case file at once both end complete; the one that swaps last is in the
+      folder (``folders.swap_in``).
+    - The margins block (at most 12 lines) comes from the same ``margin_rows`` that
+      ``margins.csv`` is written from and is printed before the heat-flow pages and the
+      charts are written, so it can be read while they are made. ``margins.csv`` is in
+      the temporary folder until the swap.
+    - ``--no-charts`` writes every table, state and finding and no chart; ``run.json``
+      records ``charts_drawn``; ``plot`` draws the charts later from the tables.
     - ``run.json`` is written before the charts (the charts read the names in it) and
       again after them with the final times.
     - The findings of the cases (rules I1, E1 to E8, B1) go to ``findings.md`` of the run
@@ -66,6 +79,8 @@ from ..check_cmd import (
 from ..inputs.load_config import DEFAULT_CONFIG_DIR
 from ..inputs.validate import has_error
 from ..report.heatflow_page import PageSource
+from ..report.margins_text import margin_block
+from ..report.tables import margin_rows
 from ..report.validation_md import count_by_severity, unique_findings
 from ..types import Finding, Severity
 from .assemble import output_nodes
@@ -87,7 +102,8 @@ class RunRequest:
     Inputs (fields): graph, cases, study (Path): input files; config_dir (Path);
         out_root (Path): ``runs/`` or ``--out``; workers (int): at least 1; use_cache
         (bool); cache_dir (Path): the geometry cache; root (Path): tool folder, where
-        ``environments/`` lives.
+        ``environments/`` lives; charts (bool): draw the charts (False for
+        ``--no-charts``).
     """
 
     graph: Path
@@ -99,6 +115,7 @@ class RunRequest:
     use_cache: bool
     cache_dir: Path
     root: Path
+    charts: bool = True
 
 
 def request_of(args: argparse.Namespace) -> RunRequest:
@@ -117,6 +134,7 @@ def request_of(args: argparse.Namespace) -> RunRequest:
         use_cache=not args.no_cache,
         cache_dir=CACHE_DIR,
         root=TOOL_ROOT,
+        charts=not args.no_charts,
     )
 
 
@@ -173,7 +191,8 @@ class _Checked:
     Inputs (fields): req (RunRequest); ci (CheckInputs); geo (GeometryRun); i1
         (tuple[Finding, ...]): rule I1; state_temps (dict[str, dict[str, float]]);
         target (Path); title (str): graph name; started (str); start (float):
-        ``perf_counter`` at the start; t_trace (float), s.
+        ``perf_counter`` at the start; t_trace (float), s; tmp (Path): the temporary
+        folder of the run (``folders.temp_path``, made once).
     """
 
     req: RunRequest
@@ -186,6 +205,7 @@ class _Checked:
     started: str
     start: float
     t_trace: float
+    tmp: Path
 
 
 def _record(
@@ -204,7 +224,7 @@ def _record(
     now = time.perf_counter()
     seconds = replace(base.seconds, total=now - run.start, report=now - report_start)
     src = replace(base, seconds=seconds, finished=stamp())
-    write_run_json(temp_path(run.target) / "run.json", run_json(src, solutions, every))
+    write_run_json(run.tmp / "run.json", run_json(src, solutions, every))
 
 
 def _solve_and_write(run: _Checked) -> int:
@@ -228,18 +248,23 @@ def _solve_and_write(run: _Checked) -> int:
     files = _input_files(req, ci)
     base = RunSources(
         graph.name, case_file.name, files, req.workers, run.started, run.started,
-        Seconds(0.0, run.t_trace, t_solve, 0.0), geo.traced, geo.from_cache,
+        Seconds(0.0, run.t_trace, t_solve, 0.0), geo.traced, geo.from_cache, req.charts,
     )  # fmt: skip
-    tmp = temp_path(run.target)
+    tmp = run.tmp
+    charts: list[Path] = []
     try:
         remove_path(tmp)
         rows = summary_rows(solutions, graph, envs, study)
-        write_run_files(tmp, solutions, rows, found, (graph.name, file_sha256(req.graph)), files)
+        margins = margin_rows(rows)
+        graph_id = (graph.name, file_sha256(req.graph))
+        write_run_files(tmp, solutions, rows, margins, found, graph_id, files)
+        print("\n".join(margin_block(margins)), flush=True)
         pages = PageSource(tuple(geo.results), ci.report, ci.inputs, tuple(every))
         write_heatflow_files(tmp, heatflow_solutions(solutions), setups, pages, None)
         _record(run, base, solutions, every, t_report)
-        charts = draw_charts(tmp)
-        _record(run, base, solutions, every, t_report)
+        if req.charts:
+            charts = draw_charts(tmp)
+            _record(run, base, solutions, every, t_report)
         lines = swap_in(tmp, run.target)
     except SwapError as exc:
         print(f"run {run.title}: {exc}")
@@ -294,7 +319,10 @@ def execute_run(req: RunRequest) -> int:
         _print_findings(title, [*ci.findings, *geo.findings])
         print("  not solved: fix the geometry ERROR findings first")
         return 1
-    checked = _Checked(req, ci, geo, tuple(i1), state_temps, target, title, started, start, t_trace)
+    tmp = temp_path(target)
+    checked = _Checked(
+        req, ci, geo, tuple(i1), state_temps, target, title, started, start, t_trace, tmp
+    )
     return _solve_and_write(checked)
 
 

@@ -1,8 +1,9 @@
-"""``run.json`` of a run folder, schema ``tcs-run/2`` (spec 6; spec 3.1 load totals).
+"""``run.json`` of a run folder, schema ``tcs-run/3`` (spec 6; spec 3.1 load totals;
+speed-up spec 6 item 2).
 
 Layout (keys in this order)::
 
-    schema        "tcs-run/2"
+    schema        "tcs-run/3"
     graph         {name, file, sha256}
     cases         {name, file, sha256}
     study         {file, sha256}
@@ -19,6 +20,7 @@ Layout (keys in this order)::
                     settle_time_h?}]: every case in file order
     bound_loads   [{case, flux, envelope_total_w, instant_total_w}]: every hot bound
                   and flux set
+    charts_drawn  bool: false for ``run --no-charts`` (``plot`` draws them later)
 
 Non-obvious behaviour:
     - ``cases`` is the case file (the charts read its ``name``); the list of cases is
@@ -38,6 +40,7 @@ Non-obvious behaviour:
     - ``tool_sha256`` hashes every ``tcs/**/*.py`` in sorted order with its relative
       path, ``\\r\\n`` read as ``\\n``, so a Windows checkout gives the same value.
     - File hashes are those of ``check_cmd.file_sha256``.
+    - ``tcs-run/3`` added ``charts_drawn`` to the layout of ``tcs-run/2``.
 
 Classes: Seconds, RunSources. Functions: tool_sha256, stamp, case_status, case_entry,
 bound_loads, run_json, write_run_json.
@@ -62,7 +65,7 @@ from .outputs import InputFiles
 from .settle import Stopped
 from .solve_case import BoundSolution, CaseSolution, Failed, OrbitSolution, TransientSolution
 
-RUN_SCHEMA = "tcs-run/2"
+RUN_SCHEMA = "tcs-run/3"
 SECONDS_PER_HOUR: float = 3600.0
 SECONDS_DECIMALS = 3
 
@@ -86,7 +89,7 @@ class RunSources:
 
     Inputs (fields): graph_name (str); cases_name (str); files (InputFiles); workers
         (int); started, finished (str): ``stamp``; seconds (Seconds); traced, from_cache
-        (int): geometries.
+        (int): geometries; charts_drawn (bool): the run draws the charts.
     """
 
     graph_name: str
@@ -98,6 +101,7 @@ class RunSources:
     seconds: Seconds
     traced: int
     from_cache: int
+    charts_drawn: bool = True
 
 
 def tool_sha256() -> str:
@@ -233,6 +237,7 @@ def run_json(
         "findings": {s.value: n for s, n in counts.items()},
         "case_results": [case_entry(s) for s in solutions.values()],
         "bound_loads": bound_loads(solutions),
+        "charts_drawn": src.charts_drawn,
     }  # fmt: skip
 
 

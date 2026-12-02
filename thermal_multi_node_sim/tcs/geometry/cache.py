@@ -10,10 +10,16 @@ same text, and so the same key, as before it was a setting), sectors per cylinde
 ``TRACE_VERSION``. ``chunk_rays`` is not in the key (the result does not depend on it),
 nor is anything that is not geometry (masses, finishes, sky regions).
 
-Files are written to ``geometry_<key>.tmp-<pid>.npz`` and renamed into place
-(``os.replace``), so a crash never leaves a half-written file under the final name. A
-file that cannot be read, holds another key or other ids, or has inconsistent array
-shapes is treated as missing and recomputed (and overwritten).
+Files are written to ``geometry_<key>.tmp-<pid>-<random>.npz`` (a name no other writer,
+process or thread, can have) and renamed into place (``os.replace``), so a crash never
+leaves a half-written file under the final name. There is no lock: two writers of one
+key write the same content. On Windows the replace raises ``PermissionError`` while
+another process reads the final file: it is tried again every ``REPLACE_PAUSE_S`` for
+``REPLACE_WAIT_S``; if it still fails and the final file exists and loads
+(``load_geometry``), that file is taken as the result and the temporary file is removed;
+else the error is raised (the temporary file removed). A file that cannot be read,
+holds another key or other ids, or has inconsistent array shapes is treated as missing
+and recomputed (and overwritten).
 
 Functions
 ---------
@@ -21,8 +27,11 @@ canonical_text, geometry_key, compute_geometry, save_geometry, load_geometry,
 load_or_compute
 """
 
+import contextlib
 import hashlib
 import os
+import secrets
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +42,9 @@ from .sampling import N_SECTORS, POINTS_PER_SURFACE
 from .shapes import Shape, ShapeKind, Surface
 from .trace import TRACE_VERSION, TraceResult, TraceSettings, trace
 from .visibility import VisibilityMap, compute_visibility
+
+REPLACE_WAIT_S: float = 2.0
+REPLACE_PAUSE_S: float = 0.05
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,14 +156,16 @@ def cache_path(cache_dir: Path, key: str) -> Path:
 
 
 def save_geometry(result: GeometryResult, cache_dir: Path) -> Path:
-    """Write a result to the cache (atomic rename).
+    """Write a result to the cache (atomic rename, retried; module notes).
 
     Inputs: result (GeometryResult); cache_dir (Path), created if missing.
     Outputs: Path of the written file.
+    Notes: raises the ``PermissionError`` of ``os.replace`` when it lasts beyond
+        ``REPLACE_WAIT_S`` and no loadable final file exists; other OSErrors at once.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     final = cache_path(cache_dir, result.key)
-    tmp = cache_dir / f"geometry_{result.key}.tmp-{os.getpid()}.npz"
+    tmp = cache_dir / f"geometry_{result.key}.tmp-{os.getpid()}-{secrets.token_hex(4)}.npz"
     tr, vm = result.trace, result.visibility
     np.savez(
         tmp,
@@ -176,8 +190,34 @@ def save_geometry(result: GeometryResult, cache_dir: Path) -> Path:
         vis=vm.vis,
         points_used=vm.points_used,
     )
-    os.replace(tmp, final)
+    _replace_into(tmp, final, result)
     return final
+
+
+def _replace_into(tmp: Path, final: Path, result: GeometryResult) -> None:
+    """Rename the temporary file to the final one, retrying a ``PermissionError``.
+
+    Inputs: tmp (Path): the written temporary file; final (Path); result
+        (GeometryResult): its key and ids test a final file written by another writer.
+    Outputs: None.
+    Notes: see the module notes; the temporary file never stays behind on a
+        ``PermissionError``.
+    """
+    deadline = time.monotonic() + REPLACE_WAIT_S
+    while True:
+        try:
+            os.replace(tmp, final)
+            return
+        except PermissionError:
+            if time.monotonic() < deadline:
+                time.sleep(REPLACE_PAUSE_S)
+                continue
+            loaded = load_geometry(result.key, result.trace.ids, final.parent)
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            if loaded is not None:
+                return
+            raise
 
 
 def load_geometry(key: str, ids: tuple[str, ...], cache_dir: Path) -> GeometryResult | None:

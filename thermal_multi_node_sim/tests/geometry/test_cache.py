@@ -1,5 +1,8 @@
-"""Tests of tcs.geometry.cache: key, round trip, corrupted files."""
+"""Tests of tcs.geometry.cache: key, round trip, corrupted files, unique temporary names
+and the retried replace."""
 
+import os
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -92,3 +95,67 @@ def test_corrupted_or_mismatching_file_is_recomputed(tmp_path: Path) -> None:
     save_geometry(other, tmp_path)
     cache_path(tmp_path, "0" * 64).replace(path)
     assert load_geometry(res.key, res.trace.ids, tmp_path) is None
+
+
+def _flaky_replace(monkeypatch: pytest.MonkeyPatch, failures: int | None) -> list[tuple[str, str]]:
+    """Make os.replace raise PermissionError ``failures`` times (None: always); returns the
+    calls."""
+    real: Callable[[str, str], None] = os.replace
+    calls: list[tuple[str, str]] = []
+
+    def replace_(src: str, dst: str) -> None:
+        """Fail like a Windows replace under a reader, then succeed."""
+        calls.append((str(src), str(dst)))
+        if failures is None or len(calls) <= failures:
+            raise PermissionError(13, "Access is denied", str(dst))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace_)
+    monkeypatch.setattr(cache, "REPLACE_WAIT_S", 0.2)
+    monkeypatch.setattr(cache, "REPLACE_PAUSE_S", 0.01)
+    return calls
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_replace_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: int) -> None:
+    """A replace that fails once or twice is retried; the file loads; no temporary stays."""
+    res = cache.compute_geometry(_geom(), SET)
+    calls = _flaky_replace(monkeypatch, failures)
+    path = save_geometry(res, tmp_path)
+    assert len(calls) == failures + 1 and len({src for src, _ in calls}) == 1
+    assert load_geometry(res.key, res.trace.ids, tmp_path) is not None
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_replace_failing_with_a_loadable_file_is_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A replace that always fails while another writer's final file loads is success."""
+    res = cache.compute_geometry(_geom(), SET)
+    path = save_geometry(res, tmp_path)
+    calls = _flaky_replace(monkeypatch, None)
+    assert save_geometry(res, tmp_path) == path
+    assert len(calls) > 1
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_replace_failing_without_a_final_file_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A replace that always fails with no final file raises; no temporary stays."""
+    res = cache.compute_geometry(_geom(), SET)
+    _flaky_replace(monkeypatch, None)
+    with pytest.raises(PermissionError):
+        save_geometry(res, tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_temporary_names_are_unique(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two saves of one key use different temporary names that carry the pid."""
+    res = cache.compute_geometry(_geom(), SET)
+    calls = _flaky_replace(monkeypatch, 0)
+    save_geometry(res, tmp_path)
+    save_geometry(res, tmp_path)
+    sources = [Path(src).name for src, _ in calls]
+    assert len(set(sources)) == 2
+    assert all(f".tmp-{os.getpid()}-" in name for name in sources)

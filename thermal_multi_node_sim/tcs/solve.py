@@ -52,13 +52,17 @@ Non-obvious behavior:
       in Python and the kernel continues after it, with the same BDF2 history as if
       Python had made every step. A network with a switch, or a run without Numba, uses
       the Python steps for the whole grid.
+    - ``warm_up`` integrates a tiny switch-free network through the compiled kernel, so the
+      kernel is compiled (or loaded from the Numba cache) once in the calling process.
+      The solve pool calls it before its workers start, so that they load the cached
+      kernel and do not all compile it at the same time.
 
 Classes:
     OrbitSegment: one orbit (or a last part orbit) of temperatures and switch states.
     OrbitStepper: integrates a periodic schedule one orbit at a time.
 
 Functions:
-    solve_steady, solve_steady_branches, solve_transient, solve_cyclic.
+    solve_steady, solve_steady_branches, solve_transient, solve_cyclic, warm_up.
 
 Satisfies: spec 4.4 and 8 (thermal simulation redesign); speed-up spec 8.1 items 1 to 5.
 """
@@ -86,9 +90,12 @@ from .settings import IntegratorConfig, SteadyConfig
 from .types import (
     SIGMA_W_PER_M2_K4,
     BoolArray,
+    Conductor,
     FloatArray,
     LoadSchedule,
     Network,
+    Node,
+    RadLink,
     SteadyResult,
     TransientResult,
 )
@@ -655,6 +662,28 @@ def solve_transient(
         orbits_run=0,
         cycle_error_k=0.0,
     )
+
+
+def warm_up(cfg: IntegratorConfig) -> bool:
+    """Compile (or load from the cache) the time-step kernel in this process.
+
+    Inputs: cfg (IntegratorConfig): the settings the cases will use.
+    Outputs: bool: True when the compiled kernel ran; False without Numba (or with the
+        test hook set), in which case nothing is integrated.
+    Notes: a three-step transient of one node with a conductor and a radiation link to a
+        boundary node: the argument types of the kernel are those of every production
+        call, so no later call compiles again.
+    """
+    if accel.kernel_name() != accel.KERNEL_COMPILED:
+        return False
+    net = Network(
+        (Node("n", 1000.0, False, 300.0), Node("b", 0.0, True, 290.0)),
+        (Conductor("nb", "n", "b", 1.0, None),),
+        (RadLink("rad:n:b", "n", "b", 0.01),),
+    )
+    schedule = LoadSchedule(np.array([0.0]), np.array([[1.0, 0.0]]), None)
+    solve_transient(net, schedule, np.array([300.0, 290.0]), 30.0, 10.0, cfg)
+    return True
 
 
 @dataclass(slots=True, frozen=True)

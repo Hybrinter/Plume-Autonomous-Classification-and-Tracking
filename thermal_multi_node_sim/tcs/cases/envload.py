@@ -39,9 +39,18 @@ the station (``r_site_to_station`` = I, ``r_site_to_lvlh`` = attitude matrix); i
 orientation k of ``axis_aligned_rotations``). Region membership is tested exactly in
 station axes, never through the map.
 
-Classes: Frames, LoadView, SurfaceLoads, UnitLoads. Functions: station_frames,
-free_frames, prepare_view, facet_weights, unit_loads, scale_loads, incident_loads,
-earth_views, orbit_mean.
+View store. ``ViewStore`` keeps the ``LoadView``s of one command, keyed by (geometry
+key, frame key, environment name, altitude), so the resolve, the ``Assembler``s of a
+main-process solve and the heat-flow pages build each view once. The frame key is
+``("A", attitude value)`` in a station environment and ``("O", orientation)`` in a free
+one; ``Frames`` compares by identity, so it cannot be the key. The environment name
+stands for the region set (``kernel_regions`` of that environment). A store is passed
+explicitly (never a module global) and refuses to be pickled: it never travels to a pool
+worker, which builds its own.
+
+Classes: Frames, LoadView, SurfaceLoads, UnitLoads, ViewStore. Functions:
+station_frames, free_frames, prepare_view, facet_weights, unit_loads, scale_loads,
+incident_loads, earth_views, orbit_mean.
 
 Satisfies: spec 5.6 step 7, notes R6, R9, R10.
 """
@@ -73,6 +82,9 @@ IntArray = npt.NDArray[np.int64]
 NEIGHBOURS: int = 8
 SUB_SAMPLES: int = 8
 _UNIT = EnvParams("UNIT", 1.0, 1.0, 1.0)
+
+FrameKey = tuple[str, int | str]
+ViewKey = tuple[str, FrameKey, str, float]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -270,6 +282,57 @@ def prepare_view(
     earth_w = _weights(view, dhat, outside)  # np.ndarray[float64, (N, F)]
     faces = face_view(view.normals_lvlh, altitude_m, earth_w)
     return replace(view, earth_weight=earth_w, faces=faces)
+
+
+class ViewStore:
+    """The ``LoadView``s of one command, built once per key (see the module notes).
+
+    Inputs (constructor): none; the store starts empty.
+    Notes: mutable; use it in one process only. ``view`` calls the module-level
+        ``prepare_view`` on a miss (looked up at call time, so a test can count the
+        calls). Pickling raises TypeError: a store must not reach ``EnvSetup`` or a
+        pool worker.
+    """
+
+    def __init__(self) -> None:
+        """Start empty. Inputs: none. Outputs: None."""
+        self._views: dict[ViewKey, LoadView] = {}
+
+    def __len__(self) -> int:
+        """Number of views held. Outputs: int."""
+        return len(self._views)
+
+    def __getstate__(self) -> object:
+        """Refuse pickling. Outputs: never returns; raises TypeError."""
+        raise TypeError("a ViewStore stays in its process; a pool worker builds its own")
+
+    def view(
+        self,
+        geometry_key: str,
+        frame_key: FrameKey,
+        env_name: str,
+        vmap: VisibilityMap,
+        frames: Frames,
+        regions: tuple[SkyRegion, ...],
+        altitude_m: float,
+    ) -> LoadView:
+        """The view of a key, built with ``prepare_view`` the first time it is asked.
+
+        Inputs: geometry_key (str): ``GeometryResult.key`` of the placed geometry;
+            frame_key (FrameKey): ``("A", attitude value)`` or ``("O", orientation)``;
+            env_name (str): the environment the regions come from; vmap
+            (VisibilityMap): of that geometry; frames (Frames): of ``frame_key``; regions
+            (tuple[SkyRegion, ...]): of that environment; altitude_m (float).
+        Outputs: LoadView: the same object for the same key.
+        Notes: vmap, frames and regions are used only on a miss; the caller guarantees
+            they are those of the key.
+        """
+        key = (geometry_key, frame_key, env_name, float(altitude_m))
+        found = self._views.get(key)
+        if found is None:
+            found = prepare_view(vmap, frames, regions, altitude_m)
+            self._views[key] = found
+        return found
 
 
 def _to_surfaces(view: LoadView, flux: FloatArray) -> FloatArray:

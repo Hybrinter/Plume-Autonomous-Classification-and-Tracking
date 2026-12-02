@@ -3,7 +3,9 @@ R33).
 
 ``Assembler`` holds one environment (graph, environment, study, configuration and the
 traced geometry of every pose) and builds the solver input of any ``Point``. It reuses
-work: the geometry is traced once (``EnvSetup``), the load view once per pose and frame,
+work: the geometry is traced once (``EnvSetup``), the load view once per geometry and
+frame (in the ``envload.ViewStore`` given to the constructor, which the resolve and the
+heat-flow pages of the command share; a private store when none is given),
 the flux-set-free unit part of the incident loads (``envload.unit_loads``, the one
 (cap x time) albedo product) once per (pose, frame, beta) (an LRU of ``UNIT_LRU_SIZE``
 entries), the incident loads once per (pose, frame, beta, flux set) (an LRU of
@@ -53,12 +55,13 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..cases.envload import (
+    FrameKey,
     Frames,
     LoadView,
     SurfaceLoads,
     UnitLoads,
+    ViewStore,
     free_frames,
-    prepare_view,
     scale_loads,
     station_frames,
     unit_loads,
@@ -89,8 +92,6 @@ from .schedule import ModePlan, mode_plan, node_power, power_at, sample_times
 DEFAULT_START_K: float = 293.15
 LRU_SIZE: int = 64
 UNIT_LRU_SIZE: int = 12
-
-FrameKey = tuple[str, int | str]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -198,18 +199,25 @@ def output_nodes(graph: Graph, env: Environment) -> tuple[str, ...]:
 class Assembler:
     """Builds the solver input of any point of one environment (see module notes).
 
-    Inputs (constructor): setup (EnvSetup).
-    Notes: mutable caches; use it in one process only.
+    Inputs (constructor): setup (EnvSetup); views (ViewStore | None): the load views of
+        the command, shared with the resolve and other assemblers; None for a private
+        store.
+    Notes: mutable caches; use it in one process only (it is never pickled; a pool
+        worker builds its own).
     """
 
-    def __init__(self, setup: EnvSetup) -> None:
-        """Store the setup and empty caches. Inputs: setup (EnvSetup). Outputs: None."""
+    def __init__(self, setup: EnvSetup, views: ViewStore | None = None) -> None:
+        """Store the setup and empty caches.
+
+        Inputs: setup (EnvSetup); views (ViewStore | None): None for a private store.
+        Outputs: None.
+        """
         self.setup = setup
+        self.views = views if views is not None else ViewStore()
         self.names = node_names(setup.graph, setup.env)
         self.index = {name: i for i, name in enumerate(self.names)}
         self.regions = kernel_regions(setup.env)
         self.finishes = finish_table(setup.graph, setup.env)
-        self._views: dict[tuple[str, FrameKey], LoadView] = {}
         self._exchanges: dict[tuple[str, int | None], Exchange] = {}
         self._absorb: dict[tuple[str, int | None, Life], tuple[Absorption, Absorption]] = {}
         self._links: dict[tuple[str, int | None], tuple[RadLink, ...]] = {}
@@ -257,17 +265,17 @@ class Assembler:
         return self._exchanges[key]
 
     def view(self, point: Point) -> LoadView:
-        """Load view of a point (cached per pose and frame).
+        """Load view of a point (from the view store: once per geometry and frame).
 
         Inputs: point (Point). Outputs: LoadView.
+        Notes: keyed by the geometry key of the pose, the frame key, the environment
+            name and the altitude (``ViewStore``), so two poses with one geometry share it.
         """
         fkey, frames = self.frames(point)
-        key = (point.pose, fkey)
-        if key not in self._views:
-            geo = self._geo(point.pose)[1]
-            altitude = self.setup.study.orbit.altitude_m
-            self._views[key] = prepare_view(geo.visibility, frames, self.regions, altitude)
-        return self._views[key]
+        geo = self._geo(point.pose)[1]
+        altitude = self.setup.study.orbit.altitude_m
+        env = self.setup.env.name
+        return self.views.view(geo.key, fkey, env, geo.visibility, frames, self.regions, altitude)
 
     def unit(self, point: Point) -> UnitLoads:
         """Flux-set-free unit part of the incident flux (LRU cache by pose, frame and beta).

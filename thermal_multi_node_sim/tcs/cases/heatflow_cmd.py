@@ -13,7 +13,8 @@ Order (``execute_heatflow``):
     3. Read the state files of the ``state_file`` starts of the cases solved (rule I1).
     4. Trace only the (environment, pose) pairs of the case and of the cases it refers to
        (``runner.needed_cases``) with ``check_cmd.trace_and_resolve``.
-    5. Solve them (``runner.solve_cases`` with ``wanted`` the case).
+    5. Solve them (``runner.solve_run`` with ``wanted`` the case; in this process unless
+       ``--workers`` is above 1 and they are at least ``runner.POOL_MIN_CASES`` cases).
     6. Write ``flows*.csv`` and ``heatflow*.html`` of the case
        (``flows.write_heatflow_files``) into ``<out>/<graph>/<cases>/cases/<ID>/``.
 
@@ -30,6 +31,10 @@ Non-obvious behaviour:
       stops it, the solve fails (nothing is written) or a result rule gives an ERROR.
     - Paths of ``study.json``, ``environments/``, ``runs/`` and ``.cache/`` default to the
       tool folder. ``--workers`` defaults to 1 (one case is solved).
+    - One ``envload.ViewStore`` for the command: the resolve fills it and the assemblers
+      of this process take their views from it. The pages reuse the assemblers of the
+      solve (``SolveRun.assemblers``).
+    - ``accel.warn_fallback`` is called once before the solve (stderr only).
 
 Classes: HeatflowRequest. Functions: request_of, request_case, execute_heatflow,
 cmd_heatflow.
@@ -44,6 +49,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .. import accel
 from ..check_cmd import (
     CACHE_DIR,
     TOOL_ROOT,
@@ -64,9 +70,10 @@ from ..types import Finding, Severity, Side
 from .assemble import output_nodes
 from .bounds import bound_fluxes
 from .checks import case_findings
+from .envload import ViewStore
 from .flows import write_heatflow_files
 from .folders import run_folder
-from .runner import env_setups, needed_cases, solve_cases
+from .runner import env_setups, needed_cases, solve_processes, solve_run
 from .solve_case import Failed
 from .state import check_state_starts
 
@@ -198,11 +205,15 @@ def execute_heatflow(req: HeatflowRequest) -> int:
         return _stop(title, i1, "fix the state files first")
     ci = _narrowed(ci, chosen)
     graph_dir = req.out_root / title
-    geo = trace_and_resolve(ci, req.graph, graph_dir, (req.cache_dir, req.use_cache))
+    views = ViewStore()
+    geo = trace_and_resolve(ci, req.graph, graph_dir, (req.cache_dir, req.use_cache), views)
     if has_error(geo.findings):
         return _stop(title, geo.findings, "fix the geometry ERROR findings first")
+    accel.warn_fallback()
     setups = env_setups(ci, geo)
-    solutions = solve_cases(setups, ci.cases, [case.id], state_temps, req.workers)
+    processes = solve_processes(len(chosen), req.workers)
+    solved = solve_run(setups, ci.cases, [case.id], state_temps, processes, views)
+    solutions = solved.solutions
     solution = solutions[case.id]
     if isinstance(solution, Failed):
         print(f"heatflow {title}: case '{case.id}' failed: {solution.error}")
@@ -213,7 +224,9 @@ def execute_heatflow(req: HeatflowRequest) -> int:
     every = (*ci.findings, *geo.findings, *found)
     pages = PageSource(tuple(geo.results), ci.report, ci.inputs, every)
     run_dir = run_folder(req.out_root, title, case_file.name)
-    written = write_heatflow_files(run_dir, [solution], setups, pages, req.flux)
+    written = write_heatflow_files(
+        run_dir, [solution], setups, pages, req.flux, assemblers=solved.assemblers, views=views
+    )
     print(f"heatflow {title}/{case_file.name}: case {case.id}, {len(written) // 2} page(s)")
     _print_findings(title, found)
     for path in [*geo.outputs, *written]:

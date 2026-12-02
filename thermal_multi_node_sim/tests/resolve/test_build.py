@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tcs.cases import envload
 from tcs.geometry.cache import GeometryResult, GeometrySettings, compute_geometry
 from tcs.geometry.place import PlacedGeometry, place
 from tcs.inputs.env_schema import Environment
@@ -243,7 +244,7 @@ def test_one_view_and_exchange_per_reference_frame(
     env = dataclasses.replace(tr, reference_loads=ref)
     placed, geo = _traced("transfer", "stowed", 4000, 300)
     calls: list[str] = []
-    view, exchange = build.prepare_view, build.exchange_for
+    view, exchange = envload.prepare_view, build.exchange_for
 
     def counted_view(*args: object) -> object:
         """Count and build."""
@@ -255,7 +256,7 @@ def test_one_view_and_exchange_per_reference_frame(
         calls.append("exchange")
         return exchange(*args)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(build, "prepare_view", counted_view)
+    monkeypatch.setattr(envload, "prepare_view", counted_view)
     monkeypatch.setattr(build, "exchange_for", counted_exchange)
     rows = _build(graph, env, study, placed, geo).resolved.reference_loads
     frames = len(reference_points(env))

@@ -1,12 +1,15 @@
-"""Tests of tcs.cases.runner: the cases a subset needs, level-by-level solving and
-blocked cases."""
+"""Tests of tcs.cases.runner: the cases a subset needs, level-by-level solving, blocked
+cases, the main-process threshold and the assemblers a solve hands on."""
 
 import json
 from typing import Any
 
 import numpy as np
+import pytest
+from tcs.cases import runner
 from tcs.cases.assemble import EnvSetup
-from tcs.cases.runner import needed_cases, solve_cases
+from tcs.cases.envload import ViewStore
+from tcs.cases.runner import needed_cases, solve_cases, solve_processes, solve_run
 from tcs.cases.solve_case import Failed, TransientSolution
 from tcs.inputs.case_schema import CaseDef, resolve_cases
 from tcs.inputs.load import cases_from_text
@@ -73,3 +76,28 @@ def test_blocked_cases(chain_setup: EnvSetup) -> None:
     assert isinstance(t2, Failed) and t2.blocked_by == "t1"
     assert not isinstance(sols["cold"], Failed)
     assert isinstance(sols["u"], TransientSolution)
+
+
+def test_solve_processes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Below the threshold, or with one worker, this process solves; else the pool."""
+    limit = runner.POOL_MIN_CASES
+    assert solve_processes(limit - 1, 6) == 1
+    assert solve_processes(limit, 6) == 6
+    assert solve_processes(10 * limit, 1) == 1
+    monkeypatch.setattr(runner, "POOL_MIN_CASES", 2)
+    assert solve_processes(1, 4) == 1 and solve_processes(2, 4) == 4
+
+
+def test_solve_run_hands_on_its_assemblers(chain_setup: EnvSetup) -> None:
+    """solve_run gives the solutions of solve_cases, one process and the assemblers of this
+    process, which hold the store given."""
+    store = ViewStore()
+    run = solve_run({"bench": chain_setup}, CASES, None, {}, 1, store)
+    assert run.processes == 1 and list(run.assemblers) == ["bench"]
+    asm = run.assemblers["bench"]
+    assert asm.setup is chain_setup and asm.views is store and len(store) == 1
+    plain = solve_cases({"bench": chain_setup}, CASES, None, {}, 1)
+    assert list(plain) == list(run.solutions)
+    a, b = plain["t2"], run.solutions["t2"]
+    assert isinstance(a, TransientSolution) and isinstance(b, TransientSolution)
+    np.testing.assert_array_equal(a.run.final_k, b.run.final_k)

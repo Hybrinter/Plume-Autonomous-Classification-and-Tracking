@@ -16,7 +16,9 @@ Order of a run (``execute_run``):
        (``check_cmd.trace_and_resolve``): ``validation.md``, ``view.html`` and
        ``<environment>/resolved/`` go to ``<out>/<graph>/`` as ``check`` writes them. A
        geometry ERROR stops the run before the solve.
-    4. Solve every case (``runner.solve_cases``, ``--workers`` processes).
+    4. Solve every case (``runner.solve_run``): in this process when the case file has
+       fewer than ``runner.POOL_MIN_CASES`` cases or ``--workers`` is 1, else in a spawn
+       pool of ``--workers`` processes (``runner.solve_processes``).
     5. Rows, the check rules of the cases, the files (``outputs.write_run_files``), the
        margins block printed and flushed (``margins_text.margin_block``), the heat-flow
        tables and pages of the bound and ``orbit`` cases with ``"heatflow": true``
@@ -50,8 +52,16 @@ Non-obvious behaviour:
       of the run (``<out>/<graph>/<name>/`` holds that environment's ``resolved/``),
       else 0.
     - ``draw_charts`` is the one call into the chart code; it imports it when called.
-    - The heat-flow files are built in this process: one ``Assembler`` per environment
-      from the environment setups of the solve (the geometry is already traced).
+    - The heat-flow files are built in this process with the ``Assembler``s of this
+      process that the solve used (``SolveRun.assemblers``): after a main-process solve
+      their views and loads are cached, so the pages compute only the loads that the
+      LRUs of the assemblers have dropped since the solve.
+    - One ``envload.ViewStore`` per run: the resolve fills it, and the assemblers of
+      this process (solve and heat-flow pages) take their views from it, so each view is
+      built once. It never goes to a pool worker.
+    - ``accel.warn_fallback`` is called once before the solve: one stderr line when
+      Numba is not usable; stdout is unchanged. ``run.json`` records the solve kernel
+      and the number of solve processes.
 
 Classes: RunRequest. Functions: request_of, draw_charts, execute_run, cmd_run.
 
@@ -65,6 +75,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .. import accel
 from ..check_cmd import (
     CACHE_DIR,
     TOOL_ROOT,
@@ -85,12 +96,13 @@ from ..report.validation_md import count_by_severity, unique_findings
 from ..types import Finding, Severity
 from .assemble import output_nodes
 from .checks import case_findings
+from .envload import ViewStore
 from .flows import heatflow_solutions, write_heatflow_files
 from .folders import SwapError, clean_leftovers, remove_path, run_folder, swap_in, temp_path
 from .outputs import InputFiles, write_run_files
 from .results import summary_rows
 from .run_record import RunSources, Seconds, run_json, stamp, write_run_json
-from .runner import env_setups, solve_cases
+from .runner import env_setups, solve_processes, solve_run
 from .solve_case import CaseSolution
 from .state import check_state_starts
 
@@ -192,7 +204,8 @@ class _Checked:
         (tuple[Finding, ...]): rule I1; state_temps (dict[str, dict[str, float]]);
         target (Path); title (str): graph name; started (str); start (float):
         ``perf_counter`` at the start; t_trace (float), s; tmp (Path): the temporary
-        folder of the run (``folders.temp_path``, made once).
+        folder of the run (``folders.temp_path``, made once); views (ViewStore): the
+        load views of the run, filled by the resolve.
     """
 
     req: RunRequest
@@ -206,6 +219,7 @@ class _Checked:
     start: float
     t_trace: float
     tmp: Path
+    views: ViewStore
 
 
 def _record(
@@ -236,9 +250,13 @@ def _solve_and_write(run: _Checked) -> int:
     graph, study, configs, case_file = ci.inputs.graph, ci.inputs.study, ci.configs, ci.case_file
     assert graph is not None and study is not None and configs is not None
     assert case_file is not None
+    accel.warn_fallback()
+    kernel = accel.kernel_name()
     t_solve = time.perf_counter()
     setups = env_setups(ci, geo)
-    solutions = solve_cases(setups, ci.cases, None, run.state_temps, req.workers)
+    processes = solve_processes(len(ci.cases), req.workers)
+    solved = solve_run(setups, ci.cases, None, run.state_temps, processes, run.views)
+    solutions = solved.solutions
     t_solve = time.perf_counter() - t_solve
     t_report = time.perf_counter()
     envs = {env.name: env for env in ci.inputs.environments}
@@ -249,6 +267,7 @@ def _solve_and_write(run: _Checked) -> int:
     base = RunSources(
         graph.name, case_file.name, files, req.workers, run.started, run.started,
         Seconds(0.0, run.t_trace, t_solve, 0.0), geo.traced, geo.from_cache, req.charts,
+        kernel, solved.processes,
     )  # fmt: skip
     tmp = run.tmp
     charts: list[Path] = []
@@ -260,7 +279,10 @@ def _solve_and_write(run: _Checked) -> int:
         write_run_files(tmp, solutions, rows, margins, found, graph_id, files)
         print("\n".join(margin_block(margins)), flush=True)
         pages = PageSource(tuple(geo.results), ci.report, ci.inputs, tuple(every))
-        write_heatflow_files(tmp, heatflow_solutions(solutions), setups, pages, None)
+        write_heatflow_files(
+            tmp, heatflow_solutions(solutions), setups, pages, None,
+            assemblers=solved.assemblers, views=run.views,
+        )  # fmt: skip
         _record(run, base, solutions, every, t_report)
         if req.charts:
             charts = draw_charts(tmp)
@@ -312,7 +334,8 @@ def execute_run(req: RunRequest) -> int:
     for line in clean_leftovers(target):
         print(f"  {line}")
     t_trace = time.perf_counter()
-    geo = trace_and_resolve(ci, req.graph, graph_dir, (req.cache_dir, req.use_cache))
+    views = ViewStore()
+    geo = trace_and_resolve(ci, req.graph, graph_dir, (req.cache_dir, req.use_cache), views)
     write_check_pages(ci, geo, graph_dir, title)
     t_trace = time.perf_counter() - t_trace
     if has_error(geo.findings):
@@ -321,7 +344,7 @@ def execute_run(req: RunRequest) -> int:
         return 1
     tmp = temp_path(target)
     checked = _Checked(
-        req, ci, geo, tuple(i1), state_temps, target, title, started, start, t_trace, tmp
+        req, ci, geo, tuple(i1), state_temps, target, title, started, start, t_trace, tmp, views
     )
     return _solve_and_write(checked)
 

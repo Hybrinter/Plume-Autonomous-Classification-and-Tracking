@@ -34,6 +34,9 @@ Non-obvious behaviour:
     - File hashes are SHA-256 of the bytes with ``\\r\\n`` read as ``\\n``.
     - ``--no-cache`` neither reads nor writes the geometry cache.
     - A graph without any payload surface has nothing to trace: it is a G1 ERROR.
+    - ``trace_and_resolve`` takes the load views of the command (``envload.ViewStore``):
+      ``run`` and ``heatflow`` pass the store their solve uses, so each view is built
+      once per command; ``check`` passes none and the resolve uses one private store.
 
 Classes: CheckInputs, GeometryRun. Functions: file_sha256, write_text, env_paths,
 show_path, no_surface_findings, geometry_settings, wanted_pairs, load_check_inputs,
@@ -50,6 +53,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .cases.envload import ViewStore
 from .geometry.cache import (
     GeometryResult,
     GeometrySettings,
@@ -335,13 +339,18 @@ def _geometry(
 
 
 def trace_and_resolve(
-    ci: CheckInputs, graph_path: Path, run_dir: Path, cache: tuple[Path, bool]
+    ci: CheckInputs,
+    graph_path: Path,
+    run_dir: Path,
+    cache: tuple[Path, bool],
+    views: ViewStore | None = None,
 ) -> GeometryRun:
     """Place, trace, check and resolve every wanted pair; write the resolved files.
 
     Inputs: ci (CheckInputs): from ``load_check_inputs``; graph_path (Path): for its hash;
     run_dir (Path): ``<out>/<graph name>``; cache (tuple[Path, bool]): cache folder and
-    whether to use it.
+    whether to use it; views (ViewStore | None): the load views of the command, filled
+    by the resolve; None for one private store.
     Outputs: GeometryRun; empty when ``ci.ready`` is False (nothing is traced).
     Notes: writes ``run_dir/<environment>/resolved/<pose>.json`` and
     ``<pose>.view_factors.csv`` for each pair.
@@ -351,6 +360,7 @@ def trace_and_resolve(
     if graph is None or study is None or configs is None or not ci.ready:
         return run
     settings = geometry_settings(configs.geometry)
+    store = views if views is not None else ViewStore()
     tol = configs.checks.geometry_check_tol
     memo: dict[str, GeometryResult] = {}
     by_name = {p.name: p for p in ci.env_files}
@@ -369,7 +379,7 @@ def trace_and_resolve(
         folder = run_dir / env.name / "resolved"
         for placed, geo in traced:
             result = build_resolved(
-                graph, env, study, placed, geo, hashes, configs.geometry, configs.loads
+                graph, env, study, placed, geo, hashes, configs.geometry, configs.loads, store
             )
             run.findings += result.findings
             json_path = folder / f"{placed.pose}.json"

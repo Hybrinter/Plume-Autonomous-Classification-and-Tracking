@@ -3,7 +3,7 @@
 Four tests after the switch tests are independent review checks (a Radau reference, a
 cycle energy balance, an analytic load step, an analytic periodic mean). The tests at the
 end compare the compiled time-step kernel with the Python path and check where it hands
-steps back to Python.
+steps back to Python; the last one checks the kernel warm-up.
 """
 
 import dataclasses
@@ -1009,3 +1009,31 @@ def test_kernel_soft_power_limit_near_knee(configs: Configs) -> None:
     assert ratio.min() < 0.95 and ratio.max() > 1.2
     assert hist.temps_prev is not None and np.array_equal(hist.temps_prev, out[-2])
     assert hist.h_prev == pytest.approx(float(grid[-1] - grid[-2]))
+
+
+def test_warm_up_runs_the_kernel(
+    kernel: str, configs: Configs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """warm_up integrates through the compiled kernel, and does nothing without it."""
+    entered: list[int] = []
+    real = solve._kernel_steps
+
+    def counted(
+        cn: CompiledNetwork,
+        grid: FloatArray,
+        loads: FloatArray,
+        temps_out: FloatArray,
+        first: int,
+        hist: solve._History,
+        g: FloatArray,
+        q_max: FloatArray,
+        cfg: IntegratorConfig,
+    ) -> int:
+        """Count and run the kernel."""
+        entered.append(first)
+        return int(real(cn, grid, loads, temps_out, first, hist, g, q_max, cfg))
+
+    monkeypatch.setattr(solve, "_kernel_steps", counted)
+    ran = solve.warm_up(configs.integrator)
+    assert ran is (kernel == "compiled")
+    assert bool(entered) is ran

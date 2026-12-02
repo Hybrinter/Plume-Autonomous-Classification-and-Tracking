@@ -11,6 +11,7 @@ import pytest
 import tcs.cases.heatflow_cmd as heatflow_cmd
 from tcs.cases.bounds import bound_fluxes
 from tcs.cases.heatflow_cmd import HeatflowRequest, execute_heatflow, request_of
+from tcs.cases.runner import SolveRun
 from tcs.cases.solve_case import CaseSolution, Failed
 from tcs.check_cmd import TOOL_ROOT
 from tcs.cli import build_parser
@@ -184,11 +185,13 @@ def test_failed_solve(
 
     def failed(
         setups: object, cases: Sequence[CaseDef], wanted: Collection[str], *rest: object
-    ) -> dict[str, CaseSolution]:
+    ) -> SolveRun:
         """Every wanted case fails."""
-        return {c.id: Failed(c, "no root", None) for c in cases if c.id in wanted}
+        lost = {c.id: Failed(c, "no root", None) for c in cases if c.id in wanted}
+        solutions: dict[str, CaseSolution] = dict(lost)
+        return SolveRun(solutions, 1, {})
 
-    monkeypatch.setattr(heatflow_cmd, "solve_cases", failed)
+    monkeypatch.setattr(heatflow_cmd, "solve_run", failed)
     out = tmp_path / "runs"
     assert _run(tray_run_bench, cases_file, out, "o") == 1
     assert "case 'o' failed: no root" in capsys.readouterr().out

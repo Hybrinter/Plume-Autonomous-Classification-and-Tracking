@@ -9,15 +9,18 @@ loads at orientation 0 and at the orientation named by ``reference_loads`` (once
 
 Reference loads (and rules G8 and E3) are computed by ``refloads``; this module raises
 the E3 finding from their largest bookkeeping error. The first reference point is the
-reference frame itself; its exchange and load view are reused (by index), not rebuilt.
+reference frame itself; its exchange is reused (by index), not rebuilt. The load views
+come from an ``envload.ViewStore`` keyed by the frame key (``frame_key``), so the first
+reference point gets the view of the reference frame, and a store the caller passes in
+(``run``, ``heatflow``) hands the same views to the ``Assembler``s of the solve.
 
 Poses (``poses_used``): the poses an environment declares (``poses``), else every pose of
 the graph. The radiation links use the emittances of the finishes, which do not change
 with life. The ``numerics`` block takes the trace settings from ``GeometryConfig``; the
 flux samples per orbit of the reference loads come from ``LoadsConfig``.
 
-Functions: poses_used, finish_table, reference_frame, reference_points, exchange_for,
-build_resolved.
+Functions: poses_used, finish_table, reference_frame, reference_points, frame_key,
+exchange_for, build_resolved.
 
 Satisfies: spec 5.6 steps 5 to 8, 5.9, rules G8, E3 (reference points); notes R7, R10,
 R11, R20.
@@ -28,11 +31,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..cases.envload import (
+    FrameKey,
     Frames,
     LoadView,
+    ViewStore,
     earth_views,
     free_frames,
-    prepare_view,
     station_frames,
 )
 from ..geometry.cache import GeometryResult
@@ -112,6 +116,17 @@ def reference_points(env: Environment) -> tuple[RefPoint, ...]:
     if env.attitude.kind is not AttitudeKind.FREE or ref is None or not ref.orientation:
         return (first,)
     return first, RefPoint(free_frames(ref.orientation), None, ref.orientation)
+
+
+def frame_key(point: RefPoint) -> FrameKey:
+    """View-store frame key of a reference point, as ``Assembler.frames`` gives it.
+
+    Inputs: point (RefPoint). Outputs: FrameKey: ``("A", attitude value)`` for a station
+        frame, else ``("O", orientation)`` (orientation 0 when it has none).
+    """
+    if point.attitude is not None:
+        return "A", point.attitude
+    return "O", point.orientation if point.orientation is not None else 0
 
 
 def exchange_for(
@@ -235,34 +250,42 @@ def build_resolved(
     hashes: tuple[str, str],
     geometry_cfg: GeometryConfig,
     loads_cfg: LoadsConfig,
+    views: ViewStore | None = None,
 ) -> BuildResult:
     """Resolve one environment and pose.
 
     Inputs: graph; env; study; placed (PlacedGeometry of ``placed.pose``); geo
     (GeometryResult of that placement); hashes (tuple[str, str]): SHA-256 of the graph
     and environment files (R16); geometry_cfg (GeometryConfig): written to
-    ``numerics``; loads_cfg (LoadsConfig): flux samples per orbit.
+    ``numerics``; loads_cfg (LoadsConfig): flux samples per orbit; views (ViewStore |
+    None): the load views of the command; None for a private store.
     Outputs: BuildResult.
     Notes: assumes inputs without static ERROR findings; raises ValueError otherwise. The
     first reference point is always the frame of ``reference_frame`` (a new object with
-    the same rotations), so its exchange and load view are those built for the reference
-    frame, reused by index: ``exchange_for`` and ``prepare_view`` run once per distinct
-    frame.
+    the same rotations), so its exchange is the one built for the reference frame, reused
+    by index, and its view comes from the store under the same key: ``exchange_for`` and
+    ``prepare_view`` run once per distinct frame (``prepare_view`` not at all when the
+    store already holds the view).
     """
     regions = kernel_regions(env)
     altitude = study.orbit.altitude_m
+    store = views if views is not None else ViewStore()
     ref = reference_frame(env)
     ex = exchange_for(placed, geo, env, ref.frames)
-    view = prepare_view(geo.visibility, ref.frames, regions, altitude)
+
+    def view_of(point: RefPoint) -> LoadView:
+        """The stored view of a frame. Inputs: point (RefPoint). Outputs: LoadView."""
+        key = frame_key(point)
+        return store.view(geo.key, key, env.name, geo.visibility, point.frames, regions, altitude)
+
+    view = view_of(ref)
     finishes = tuple(p.finish for p in placed.surfaces)
     table = finish_table(graph, env)
     acc = RefOut([], [], 0.0)
     if env.reference_loads is not None:
         for k, point in enumerate(reference_points(env)):
             p_ex = ex if k == 0 else exchange_for(placed, geo, env, point.frames)
-            p_view = (
-                view if k == 0 else prepare_view(geo.visibility, point.frames, regions, altitude)
-            )
+            p_view = view_of(point)
             steps = loads_cfg.flux_steps_per_orbit
             ctx = RefContext(placed, p_ex, study, finishes, table, steps)
             for beta in env.reference_loads.beta_deg:

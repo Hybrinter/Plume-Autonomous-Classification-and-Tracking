@@ -1,15 +1,21 @@
-"""Tests of tcs.cases.work: tasks solved in this process and in a spawn pool."""
+"""Tests of tcs.cases.work: tasks solved in this process and in a spawn pool, the kernel
+warmed up before the pool, the view store of the local assemblers."""
 
 import json
 import pickle
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+import pytest
+from tcs.cases import work
 from tcs.cases.assemble import EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.solve_case import OrbitSolution, TransientSolution
 from tcs.cases.work import Executor, SolveTask, init_worker, run_task
 from tcs.inputs.case_schema import CaseDef, resolve_cases
 from tcs.inputs.load import cases_from_text
+from tcs.settings import IntegratorConfig
 
 PLACE: dict[str, Any] = {"environment": "bench", "pose": "p", "attitude": "XVV_POS"}
 ORBIT: dict[str, Any] = {**PLACE, "id": "o", "kind": "orbit", "beta_deg": 0.0,
@@ -54,3 +60,43 @@ def test_pool_and_serial_agree(chain_setup: EnvSetup) -> None:
         assert isinstance(a, OrbitSolution) and isinstance(b, OrbitSolution)
         np.testing.assert_array_equal(a.result.t_max_k, b.result.t_max_k)
         assert a.result.orbits == b.result.orbits
+
+
+def test_kernel_warmed_before_the_pool(
+    chain_setup: EnvSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With more than one worker the kernel is warmed up in this process before the pool
+    starts; the local assemblers share the given store; the pool gets only the setups."""
+    events: list[str] = []
+    starts: list[tuple[object, ...]] = []
+
+    class FakePool:
+        """Stand-in for the process pool: records its start."""
+
+        def __init__(
+            self, max_workers: int, mp_context: object,
+            initializer: Callable[..., None], initargs: tuple[object, ...],
+        ) -> None:  # fmt: skip
+            """Record the start."""
+            events.append("pool")
+            starts.append(initargs)
+
+        def shutdown(self, wait: bool, cancel_futures: bool) -> None:
+            """Nothing to stop."""
+
+    def warm(cfg: IntegratorConfig) -> bool:
+        """Record the warm-up."""
+        assert cfg is chain_setup.configs.integrator
+        events.append("warm")
+        return True
+
+    monkeypatch.setattr(work, "ProcessPoolExecutor", FakePool)
+    monkeypatch.setattr(work, "warm_up", warm)
+    store = ViewStore()
+    with work.Executor(1, (chain_setup,), store) as ex:
+        assert ex.assemblers[0].views is store
+    assert events == []
+    with work.Executor(3, (chain_setup,), store) as ex:
+        assert ex.assemblers[0].views is store
+    assert events == ["warm", "pool"]
+    assert starts == [((chain_setup,),)]

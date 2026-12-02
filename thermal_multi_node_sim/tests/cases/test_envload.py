@@ -1,5 +1,5 @@
 """Tests of tcs.cases.envload: loads without blockers equal the kept face_fluxes, shading by a
-plate and by sky regions, the frame rule, and cylinder facets.
+plate and by sky regions, the frame rule, cylinder facets and the view store.
 
 Tolerances: solar and Earth infrared of a lone face are compared exactly or to 1e-12
 relative; albedo to 1e-12 relative (the matrix product sums in another order when the
@@ -7,11 +7,14 @@ facet count differs).
 """
 
 import math
+import pickle
 
 import numpy as np
 import pytest
+from tcs.cases import envload
 from tcs.cases.envload import (
     Frames,
+    ViewStore,
     earth_views,
     free_frames,
     incident_loads,
@@ -221,3 +224,34 @@ def test_orbit_mean_and_closed_form_earth_view() -> None:
     mean = orbit_mean(loads.incident)
     assert mean[2][0] == pytest.approx(HOT.olr_w_per_m2 * earth_view_factor(n, H), rel=1e-12)
     assert float(got[2][0, 0]) == pytest.approx(float(mean[2][0]), rel=1e-12)
+
+
+def test_view_store_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One view per (geometry key, frame key, environment, altitude); a store does not
+    pickle."""
+    vmap = compute_visibility((_plate(np.array([0.0, 0.0, 1.0])),), 200)
+    calls: list[int] = []
+    real = envload.prepare_view
+
+    def counted(*args: object) -> object:
+        """Count and build."""
+        calls.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(envload, "prepare_view", counted)
+    store = ViewStore()
+    frames = station_frames(Attitude.XVV_POS)
+    first = store.view("g", ("A", "XVV_POS"), "e", vmap, frames, (), H)
+    again = store.view("g", ("A", "XVV_POS"), "e", vmap, station_frames(Attitude.XVV_POS), (), H)
+    assert again is first and len(calls) == 1
+    others = [
+        store.view("g", ("A", "XVV_POS"), "other", vmap, frames, (), H),
+        store.view("g", ("O", 0), "e", vmap, IDENT, (), H),
+        store.view("g", ("A", "YVV_POS"), "e", vmap, frames, (), H),
+        store.view("h", ("A", "XVV_POS"), "e", vmap, frames, (), H),
+        store.view("g", ("A", "XVV_POS"), "e", vmap, frames, (), H + 1.0),
+    ]
+    assert len({id(v) for v in [first, *others]}) == 6
+    assert len(calls) == 6 and len(store) == 6
+    with pytest.raises(TypeError):
+        pickle.dumps(store)

@@ -1,8 +1,9 @@
 """Tests of tcs.cases.run_cmd: whole runs of the tray bench with reduced geometry and the
 chart call replaced: the run folder tree, the tables, run.json, findings.md, worker
 count, a changed configs copy, a blocked case, state-file starts, stops before the solve,
-the swap of the run folder, the printed margins block, --no-charts and two runs of one
-target at once (real processes)."""
+the swap of the run folder, the printed margins block, --no-charts, two runs of one
+target at once (real processes), the main-process solve against the pool, one load view
+per run and the solve kernel in run.json."""
 
 import contextlib
 import csv
@@ -13,14 +14,19 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from multiprocessing.context import BaseContext
 from pathlib import Path
 from typing import Any, Protocol
 
 import pytest
 import tcs.cases.run_cmd as run_cmd
-from tcs.cases.assemble import EnvSetup
+from tcs import env as env_module
+from tcs.cases import envload, runner, work
+from tcs.cases.assemble import Assembler, EnvSetup
 from tcs.cases.bounds import bound_fluxes
+from tcs.cases.envload import ViewStore
 from tcs.cases.run_cmd import RunRequest, execute_run, request_of
 from tcs.cases.solve_case import CaseSolution
 from tcs.check_cmd import TOOL_ROOT
@@ -216,14 +222,141 @@ def test_findings_md(base: Base) -> None:
     assert text.startswith("# Findings of the cases: chain / bench_cases")
 
 
-def test_worker_count_does_not_change_the_tables(base: Base, tmp_path: Path, charts: None) -> None:
-    """Two workers give byte-identical summary.csv and margins.csv."""
+class _Pools:
+    """Spy on the process pool of the solve: counts the pools started."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Replace the pool class of tcs.cases.work with a counting subclass."""
+        self.started = 0
+        spy = self
+
+        class Counted(ProcessPoolExecutor):
+            """The real pool, counted."""
+
+            def __init__(
+                self, max_workers: int, mp_context: BaseContext,
+                initializer: Callable[[tuple[EnvSetup, ...]], None],
+                initargs: tuple[tuple[EnvSetup, ...]],
+            ) -> None:  # fmt: skip
+                """Count and start."""
+                spy.started += 1
+                super().__init__(
+                    max_workers=max_workers, mp_context=mp_context, initializer=initializer,
+                    initargs=initargs,
+                )  # fmt: skip
+
+        monkeypatch.setattr(work, "ProcessPoolExecutor", Counted)
+
+
+def _same_files(a: Path, b: Path) -> None:
+    """Both run folders hold the same files, byte-identical but run.json."""
+    assert _files(a) == _files(b)
+    for name in sorted(_files(a) - {"run.json"}):
+        assert (a / name).read_bytes() == (b / name).read_bytes(), name
+
+
+def test_worker_count_does_not_change_the_tables(
+    base: Base, tmp_path: Path, charts: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two workers in the spawn pool (threshold lowered) give byte-identical tables."""
+    pools = _Pools(monkeypatch)
+    monkeypatch.setattr(runner, "POOL_MIN_CASES", 1)
     out = tmp_path / "runs"
     assert execute_run(_request(base.bench, base.cases, out, workers=2)) == 0
+    assert pools.started == 1
     for name in ("summary.csv", "margins.csv"):
         assert (out / "chain" / NAME / name).read_bytes() == (base.run_dir / name).read_bytes()
+    _same_files(out / "chain" / NAME, base.run_dir)
     data = json.loads((out / "chain" / NAME / "run.json").read_text("utf-8"))
-    assert data["workers"] == 2
+    assert data["workers"] == 2 and data["solve_processes"] == 2
+
+
+def test_small_case_file_solves_in_this_process(
+    base: Base, tmp_path: Path, charts: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Below the threshold no pool starts, whatever --workers says."""
+    assert len(CASES) < runner.POOL_MIN_CASES
+    pools = _Pools(monkeypatch)
+    out = tmp_path / "runs"
+    assert execute_run(_request(base.bench, base.cases, out, workers=4)) == 0
+    assert pools.started == 0
+    data = json.loads((out / "chain" / NAME / "run.json").read_text("utf-8"))
+    assert data["workers"] == 4 and data["solve_processes"] == 1
+    _same_files(out / "chain" / NAME, base.run_dir)
+
+
+def test_run_json_solve_kernel(
+    kernel: str, base: Base, tmp_path: Path, charts: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """run.json names the solve kernel; only the numpy fallback writes its stderr line."""
+    out = tmp_path / "runs"
+    assert execute_run(_request(base.bench, base.cases, out)) == 0
+    data = json.loads((out / "chain" / NAME / "run.json").read_text("utf-8"))
+    assert data["kernels"] == {"solve": kernel} and data["solve_processes"] == 1
+    printed = capsys.readouterr()
+    assert ("Numba is not available" in printed.err) is (kernel == "numpy")
+    assert "Numba" not in printed.out
+    _same_files(out / "chain" / NAME, base.run_dir)
+
+
+def test_one_view_per_run_and_pages_reuse_the_solve(
+    base: Base, tmp_path: Path, charts: None, monkeypatch: pytest.MonkeyPatch,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+) -> None:  # fmt: skip
+    """One prepare_view per (geometry, frame, environment) across resolve, solve and pages;
+    the pages compute no unit loads; the pool run writes the same files."""
+    cases = case_file_writer(tmp_path / "cases", NAME, [
+        {**CASES[0], "heatflow": True}, CASES[1], {**ORBIT, "heatflow": True}, *CASES[3:],
+    ])  # fmt: skip
+    counts = {"view": 0, "product": 0}
+    real_view, real_product = envload.prepare_view, env_module._cap_product
+    real_pages = run_cmd.write_heatflow_files
+
+    def counted_view(*args: object) -> object:
+        """Count and build."""
+        counts["view"] += 1
+        return real_view(*args)
+
+    def counted_product(*args: object) -> object:
+        """Count and compute."""
+        counts["product"] += 1
+        return real_product(*args)
+
+    in_pages: list[dict[str, int]] = []
+
+    def pages(
+        run_dir: Path, solutions: Sequence[CaseSolution], setups: Mapping[str, EnvSetup],
+        source: PageSource, flux: str | None, assemblers: Mapping[str, Assembler] | None = None,
+        views: ViewStore | None = None,
+    ) -> list[Path]:  # fmt: skip
+        """Write the pages and record what they computed."""
+        before = dict(counts)
+        written: list[Path] = real_pages(
+            run_dir, solutions, setups, source, flux, assemblers=assemblers, views=views
+        )
+        in_pages.append({k: counts[k] - before[k] for k in counts})
+        return written
+
+    monkeypatch.setattr(envload, "prepare_view", counted_view)
+    monkeypatch.setattr(env_module, "_cap_product", counted_product)
+    monkeypatch.setattr(run_cmd, "write_heatflow_files", pages)
+    main_out = tmp_path / "main"
+    assert execute_run(_request(base.bench, cases, main_out, workers=2)) == 0
+    assert counts["view"] == 1 and counts["product"] > 0
+    assert in_pages == [{"view": 0, "product": 0}]
+    main_dir = main_out / "chain" / NAME
+    assert (main_dir / "cases" / "hot").is_dir() and (main_dir / "cases" / "o").is_dir()
+    pools = _Pools(monkeypatch)
+    monkeypatch.setattr(runner, "POOL_MIN_CASES", 1)
+    pool_out = tmp_path / "pool"
+    assert execute_run(_request(base.bench, cases, pool_out, workers=2)) == 0
+    assert pools.started == 1
+    _same_files(main_dir, pool_out / "chain" / NAME)
+    for env_name in ("bench",):
+        resolved = Path(env_name) / "resolved" / "p.json"
+        a, b = main_out / "chain" / resolved, pool_out / "chain" / resolved
+        assert a.read_bytes() == b.read_bytes()
 
 
 def test_config_dir_copy_changes_the_result(
@@ -311,7 +444,7 @@ def _forbid(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("reached")
 
     monkeypatch.setattr(run_cmd, "trace_and_resolve", boom)
-    monkeypatch.setattr(run_cmd, "solve_cases", boom)
+    monkeypatch.setattr(run_cmd, "solve_run", boom)
 
 
 def test_missing_state_file_stops_before_the_solve(
@@ -484,11 +617,14 @@ def test_margins_printed_before_pages_and_charts(
 
     def pages(
         run_dir: Path, solutions: Sequence[CaseSolution], setups: Mapping[str, EnvSetup],
-        source: PageSource, flux: str | None,
+        source: PageSource, flux: str | None, assemblers: Mapping[str, Assembler] | None = None,
+        views: ViewStore | None = None,
     ) -> list[Path]:  # fmt: skip
         """Write the pages after recording."""
         seen("pages")
-        written: list[Path] = real_pages(run_dir, solutions, setups, source, flux)
+        written: list[Path] = real_pages(
+            run_dir, solutions, setups, source, flux, assemblers=assemblers, views=views
+        )
         return written
 
     def charts(run_dir: Path) -> list[Path]:

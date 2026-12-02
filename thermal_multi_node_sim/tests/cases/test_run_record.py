@@ -100,7 +100,8 @@ def test_run_json_layout(tmp_path: Path) -> None:
     data = run_json(src, {}, found)
     assert list(data) == [
         "schema", "graph", "cases", "study", "environments", "configs", "tool_sha256",
-        "workers", "started", "finished", "seconds", "geometry", "solved", "findings",
+        "workers", "solve_processes", "kernels", "started", "finished", "seconds",
+        "geometry", "solved", "findings",
         "case_results", "bound_loads", "charts_drawn",
     ]  # fmt: skip
     assert data["schema"] == RUN_SCHEMA == "tcs-run/3"

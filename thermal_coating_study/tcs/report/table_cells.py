@@ -13,9 +13,10 @@ Non-obvious behaviour:
     - The precision per kind follows notes R18: temperatures (and temperature
       differences and rates) to 0.001, powers to 1e-6 W, shares (duty, view factors) to
       1e-6, conductances to 6 significant digits. ``RATIO`` (relative errors) and
-      ``ANGLE`` use 6 significant digits; ``TIME`` uses 0.001 s.
+      ``ANGLE`` use 6 significant digits; ``TIME`` uses 0.001 s; ``HOURS`` (times
+      in hours) uses 1e-6 h.
 
-Satisfies: spec 5.12, notes R17, R18 (thermal tool redesign).
+Satisfies: spec 6 (result tables; thermal tool redesign).
 """
 
 import enum
@@ -32,6 +33,7 @@ class FloatKind(enum.Enum):
     RATIO = "RATIO"
     ANGLE = "ANGLE"
     TIME = "TIME"
+    HOURS = "HOURS"
 
 
 def _fixed(value: float, decimals: int) -> str:
@@ -70,7 +72,7 @@ def fmt_float(value: float | None, kind: FloatKind) -> str:
         return "inf" if value > 0.0 else "-inf"
     if kind is FloatKind.TEMP or kind is FloatKind.TIME:
         return _fixed(value, 3)
-    if kind is FloatKind.POWER or kind is FloatKind.SHARE:
+    if kind is FloatKind.POWER or kind is FloatKind.SHARE or kind is FloatKind.HOURS:
         return _fixed(value, 6)
     return _significant(value, 6)
 

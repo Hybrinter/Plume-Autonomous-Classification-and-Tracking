@@ -1,205 +1,264 @@
-"""Tests of the result tables: round trips, formatting, empty cells, point names, summary."""
+"""Tests of the result tables: fixed headers, round trips, empty cells, paths, file order."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from tcs.inputs.env_schema import CaseKind
+from tcs.inputs.case_schema import CaseKind
+from tcs.report.limits import Regime
 from tcs.report.tables import (
-    CASE_COLUMNS,
-    CaseRow,
     FloatKind,
     FlowKind,
     FlowRow,
     History,
     HistoryRow,
-    PointKey,
+    MarginRow,
+    PeakRow,
     SummaryRow,
-    case_table_path,
+    case_charts_dir,
+    case_dir,
+    case_kind_word,
     flows_path,
     fmt_float,
+    heatflow_page_path,
     history_path,
-    history_points,
-    parse_point_name,
-    point_name,
-    read_case_table,
+    input_dir,
+    margins_path,
+    parse_case_kind,
+    peaks_path,
     read_flows,
     read_history,
+    read_margins,
+    read_peaks,
     read_summary,
+    run_charts_dir,
+    sorted_summary,
+    state_path,
     summary_path,
-    summary_rows,
-    write_case_table,
     write_flows,
     write_history,
+    write_margins,
+    write_peaks,
     write_summary,
 )
 
+SUMMARY_HEADER = (
+    "environment,case,kind,regime,flux,life,pose,attitude,orientation,orientation_index,"
+    "beta_deg,schedule,duty,mode,node,t_max_c,t_min_c,t_mean_c,t_orbit_mean_c,"
+    "max_rate_c_per_min,limit_cold_c,limit_hot_c,margin_cold_k,margin_hot_k,converged,"
+    "orbits,settle_orbit,settle_time_h,energy_imbalance,q_mount_mean_w,q_mount_max_w,"
+    "envelope_load_w,envelope_beta_deg,envelope_angle_deg"
+)
+MARGINS_HEADER = (
+    "environment,regime,node,bound_hot_c,bound_cold_c,peak_max_c,peak_max_case,peak_min_c,"
+    "peak_min_case,limit_cold_c,limit_hot_c,margin_cold_k,margin_hot_k"
+)
+PEAKS_HEADER = "orbit,node,t_max_c,t_min_c,d_max_k,d_min_k,settled"
+FLOWS_HEADER = "kind,id,a,b,mean_w,min_w,max_w"
 
-def _row(point: str, node: str, t_min: float, t_max: float) -> CaseRow:
-    """A cyclic row with the given extremes."""
-    row = CaseRow(
-        "on_facility", "eol", "hot", CaseKind.CYCLIC_SWEEP, "imaging", "az93", point, None,
-        0.0, None, 0.5, 0, node, t_min, t_max, 20.0, 21.5, 0.75, -5.0, 45.0, t_min + 5.0,
-        45.0 - t_max, True, 0.002, 1.5e-9, 1.25, 2.5,
+
+def _header(path: Path) -> str:
+    """First line of a written table."""
+    return path.read_text(encoding="utf-8").splitlines()[0]
+
+
+def _orbit_row(case: str, node: str) -> SummaryRow:
+    """A full orbit row of a free environment."""
+    return SummaryRow(
+        "transfer", case, CaseKind.ORBIT, Regime.SURVIVAL, "low_olr", "bol", "stowed", None,
+        "x=ram z=nadir", 0, 0.0, "off", None, None, node, -10.25, -30.5, -20.125, -20.0,
+        0.375, -25.0, 60.0, -5.5, 70.25, True, 12, None, None, 1.5e-09, 0.25, 0.75, None,
+        None, None,
     )  # fmt: skip
-    return row
 
 
-def test_case_table_round_trip(tmp_path: Path) -> None:
-    """Case rows written and read back are equal, empty cells included."""
-    rows = [
-        _row("beta+0", "jetson", 10.0, 30.25),
-        replace(_row("beta+0", "swir_lens", -3.5, 12.125), limit_cold_c=None, margin_cold_k=None),
-        replace(
-            _row("att07_beta-45", "tray", -20.0, -20.0), kind=CaseKind.STEADY_SWEEP,
-            orientation=7, beta_deg=-45.0, max_rate_c_per_min=None, converged=None,
-            q_mount_mean_w=None, q_mount_max_w=None, t_steady_c=None,
-        ),
-    ]  # fmt: skip
-    path = case_table_path(tmp_path, "hot")
-    write_case_table(path, rows)
-    assert read_case_table(path) == rows
-    text = path.read_bytes().decode("utf-8")
-    assert text.splitlines()[0] == ",".join(CASE_COLUMNS)
-    assert "\r" not in text and text.endswith("\n")
-    tray = text.splitlines()[3].split(",")
-    assert tray[CASE_COLUMNS.index("max_rate_c_per_min")] == ""
-    assert tray[CASE_COLUMNS.index("kind")] == "steady_sweep"
+def _bound_row(flux: str, node: str) -> SummaryRow:
+    """A hot bound row of a station environment."""
+    return SummaryRow(
+        "on_facility", "of_hot_bound", CaseKind.BOUND_HOT, Regime.OPERATING, flux, None,
+        "operating", "XVV_POS", None, None, None, None, None, "imaging", node, 55.5, 55.5,
+        None, None, None, -5.0, 45.0, 60.5, -10.5, True, None, None, None, 2.5e-07, 1.0,
+        1.0, 3.125, -75.0, 182.5,
+    )  # fmt: skip
 
 
 def test_summary_round_trip(tmp_path: Path) -> None:
-    """Summary rows written and read back are equal."""
+    """Summary rows of every kind round trip; empty cells read back as None."""
+    settle = replace(
+        _orbit_row("tr_cooldown", "jetson"), kind=CaseKind.TRANSIENT, t_orbit_mean_c=None,
+        settle_orbit=7, settle_time_h=10.811111, duty=0.5,
+    )  # fmt: skip
+    cold = replace(
+        _bound_row("low_olr", "tray"), kind=CaseKind.BOUND_COLD, regime=Regime.SURVIVAL,
+        mode="off", limit_cold_c=None, limit_hot_c=None, margin_cold_k=None,
+        margin_hot_k=None, envelope_load_w=None, envelope_beta_deg=None,
+        envelope_angle_deg=None,
+    )  # fmt: skip
+    rows = [_bound_row("high_olr", "jetson"), cold, _orbit_row("tr_off_cold", "jetson"), settle]
+    path = summary_path(tmp_path)
+    write_summary(path, rows)
+    assert read_summary(path) == rows
+    text = path.read_bytes().decode("utf-8")
+    assert _header(path) == SUMMARY_HEADER
+    assert "\r" not in text and text.endswith("\n")
+    bound = text.splitlines()[1].split(",")
+    columns = SUMMARY_HEADER.split(",")
+    assert bound[columns.index("kind")] == "bound_hot"
+    assert bound[columns.index("regime")] == "operating"
+    assert bound[columns.index("life")] == ""
+    assert bound[columns.index("t_mean_c")] == ""
+    orbit = text.splitlines()[3].split(",")
+    assert orbit[columns.index("orientation")] == "x=ram z=nadir"
+    assert orbit[columns.index("attitude")] == ""
+    assert orbit[columns.index("orientation_index")] == "0"
+
+
+def test_margins_round_trip(tmp_path: Path) -> None:
+    """Margin rows round trip; empty cells read back as None."""
     rows = [
-        SummaryRow("transfer", "bol", "steady_cold", "az93", "jetson", 1.5, "att07_beta-45",
-                   -30.25, "att00_beta+0", 1.5, -30.25, None, None, None, None, None, None, None),
+        MarginRow("on_facility", Regime.OPERATING, "jetson", 60.0, None, 46.0, "of_imaging_hot",
+                  34.0, "of_imaging_hot", -20.0, 90.0, 54.0, 44.0),
+        MarginRow("on_facility", Regime.SURVIVAL, "tray", None, -48.0, None, None, None, None,
+                  None, None, None, None),
     ]  # fmt: skip
-    write_summary(summary_path(tmp_path), rows)
-    assert read_summary(summary_path(tmp_path)) == rows
+    path = margins_path(tmp_path)
+    write_margins(path, rows)
+    assert read_margins(path) == rows
+    assert _header(path) == MARGINS_HEADER
+    assert path.read_text(encoding="utf-8").splitlines()[2].startswith("on_facility,survival,")
 
 
 def test_history_round_trip(tmp_path: Path) -> None:
-    """History tables keep their node columns and rows."""
+    """History tables keep their node columns and rows; no coating column."""
     history = History(
         ("jetson", "tray"),
         (
-            HistoryRow("az93", 0.0, True, "imaging", (20.5, -3.25)),
-            HistoryRow("az93", 60.0, False, "idle", (19.875, -3.5)),
+            HistoryRow(0.0, True, "imaging", (20.5, -3.25)),
+            HistoryRow(92.667, False, "idle", (19.875, -3.5)),
         ),
     )
-    path = history_path(tmp_path, "hot", "beta+0")
+    path = history_path(case_dir(tmp_path, "of_imaging_hot"))
     write_history(path, history)
-    assert path.name == "hot__beta+0_history.csv"
     assert read_history(path) == history
-    assert path.read_text(encoding="utf-8").splitlines()[0] == "coating,t_s,sunlit,mode,jetson,tray"
+    assert _header(path) == "t_s,sunlit,mode,jetson,tray"
+
+
+def test_peaks_round_trip(tmp_path: Path) -> None:
+    """Peak rows round trip; a set-duration run has empty distances."""
+    rows = [
+        PeakRow(1, "jetson", 30.5, 14.25, -15.5, -19.75, False),
+        PeakRow(8, "jetson", 45.95, 33.975, -0.05, -0.025, True),
+        PeakRow(1, "tray", 2.5, -1.0, None, None, None),
+    ]
+    path = peaks_path(case_dir(tmp_path, "of_imaging_settle"))
+    write_peaks(path, rows)
+    assert read_peaks(path) == rows
+    assert _header(path) == PEAKS_HEADER
+    assert path.read_text(encoding="utf-8").splitlines()[3] == "1,tray,2.500,-1.000,,,"
 
 
 def test_flows_round_trip(tmp_path: Path) -> None:
     """Flow tables round trip; a missing end is an empty cell."""
     rows = [
-        FlowRow("az93", FlowKind.CONDUCTOR, "strap_1", "jetson", "plate", 1.5, -0.25, 3.0),
-        FlowRow("az93", FlowKind.ENV_EARTH_IR, "jetson", "jetson", None, 0.5, 0.5, 0.5),
+        FlowRow(FlowKind.CONDUCTOR, "strap_1", "jetson", "plate", 1.5, -0.25, 3.0),
+        FlowRow(FlowKind.ENV_EARTH_IR, "jetson", "jetson", None, 0.5, 0.5, 0.5),
     ]
-    path = flows_path(tmp_path, "hot", "beta+0")
+    path = flows_path(case_dir(tmp_path, "of_hot_bound"), "high_olr")
     write_flows(path, rows)
-    assert path.name == "flows_hot__beta+0.csv"
     assert read_flows(path) == rows
+    assert _header(path) == FLOWS_HEADER
     assert "env_earth_ir,jetson,jetson,," in path.read_text(encoding="utf-8")
 
 
-def test_wrong_header_raises(tmp_path: Path) -> None:
+def test_paths() -> None:
+    """Paths follow the run folder layout."""
+    run = Path("runs/baseline/baseline")
+    case = case_dir(run, "of_hot_bound")
+    assert summary_path(run) == run / "summary.csv"
+    assert margins_path(run) == run / "margins.csv"
+    assert input_dir(run) == run / "input"
+    assert run_charts_dir(run) == run / "charts"
+    assert case == run / "cases" / "of_hot_bound"
+    assert history_path(case) == case / "history.csv"
+    assert peaks_path(case) == case / "peaks.csv"
+    assert state_path(case) == case / "state.json"
+    assert flows_path(case, None) == case / "flows.csv"
+    assert flows_path(case, "high_olr") == case / "flows_high_olr.csv"
+    assert heatflow_page_path(case, None) == case / "heatflow.html"
+    assert heatflow_page_path(case, "low_olr") == case / "heatflow_low_olr.html"
+    assert case_charts_dir(case) == case / "charts"
+
+
+@pytest.mark.parametrize(
+    "reader", [read_summary, read_margins, read_peaks, read_flows, read_history]
+)
+def test_wrong_header_raises(tmp_path: Path, reader: Callable[[Path], object]) -> None:
     """A table with other columns is refused."""
     path = tmp_path / "x.csv"
-    path.write_text("a,b\n1,2\n", encoding="utf-8")
+    path.write_text("a,b,c\n1,2,3\n", encoding="utf-8")
     with pytest.raises(ValueError, match="columns"):
-        read_case_table(path)
+        reader(path)
+
+
+def test_old_summary_refused(tmp_path: Path) -> None:
+    """A summary with the old coating columns is refused."""
+    path = tmp_path / "summary.csv"
+    path.write_text("environment,life,case,coating,node\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="columns"):
+        read_summary(path)
 
 
 def test_comma_in_text_raises(tmp_path: Path) -> None:
     """A text cell with a comma is refused."""
     with pytest.raises(ValueError):
-        write_case_table(tmp_path / "x.csv", [_row("beta+0", "a,b", 1.0, 2.0)])
+        write_summary(tmp_path / "x.csv", [_orbit_row("a,b", "jetson")])
+
+
+def test_case_kind_words() -> None:
+    """Case kind words round trip; an unknown word is refused."""
+    assert [case_kind_word(k) for k in CaseKind] == [
+        "bound_hot",
+        "bound_cold",
+        "orbit",
+        "transient",
+    ]
+    for kind in CaseKind:
+        assert parse_case_kind(case_kind_word(kind)) is kind
+    with pytest.raises(ValueError):
+        parse_case_kind("cyclic_sweep")
+
+
+def test_sorted_summary() -> None:
+    """Summary rows sort by case-file order, flux set order and node order."""
+    rows = [
+        _bound_row("high_olr", "tray"),
+        _orbit_row("tr_off_cold", "jetson"),
+        _bound_row("high_olr", "jetson"),
+        _bound_row("high_albedo", "tray"),
+    ]
+    cases = ["of_hot_bound", "tr_off_cold"]
+    fluxes = ["high_albedo", "high_olr", "low_olr"]
+    out = sorted_summary(rows, cases, fluxes, ["jetson", "tray"])
+    assert [(r.case, r.flux, r.node) for r in out] == [
+        ("of_hot_bound", "high_albedo", "tray"),
+        ("of_hot_bound", "high_olr", "jetson"),
+        ("of_hot_bound", "high_olr", "tray"),
+        ("tr_off_cold", "low_olr", "jetson"),
+    ]
+    with pytest.raises(ValueError, match="node"):
+        sorted_summary(rows, cases, fluxes, ["jetson"])
 
 
 def test_fmt_float() -> None:
-    """The formatting helper follows notes R18 and writes no negative zero."""
+    """The formatting helper writes no negative zero and keeps the precision per kind."""
     assert fmt_float(None, FloatKind.TEMP) == ""
     assert fmt_float(-12.34567, FloatKind.TEMP) == "-12.346"
     assert fmt_float(-0.0001, FloatKind.TEMP) == "0.000"
     assert fmt_float(1.23456789, FloatKind.POWER) == "1.234568"
     assert fmt_float(0.5, FloatKind.SHARE) == "0.500000"
+    assert fmt_float(10.8111111, FloatKind.HOURS) == "10.811111"
     assert fmt_float(0.123456789, FloatKind.CONDUCTANCE) == "0.123457"
     assert fmt_float(1234567.0, FloatKind.CONDUCTANCE) == "1.23457e+06"
     assert fmt_float(-45.0, FloatKind.ANGLE) == "-45"
     assert fmt_float(float("inf"), FloatKind.TEMP) == "inf"
-
-
-@pytest.mark.parametrize(
-    ("parts", "name"),
-    [
-        ((None, 0.0, None), "beta+0"),
-        ((None, -0.0, None), "beta+0"),
-        ((None, 75.0, None), "beta+75"),
-        ((None, -75.0, 1.0), "beta-75_duty100"),
-        ((7, -45.0, None), "att07_beta-45"),
-        ((None, 37.5, 0.5), "beta+37p5_duty050"),
-        ((None, None, 0.29), "duty029"),
-        ((None, None, 0.125), "duty012p5"),
-        ((12, None, 0.0), "att12_duty000"),
-        ((None, None, None), "run"),
-    ],
-)
-def test_point_names(parts: tuple[int | None, float | None, float | None], name: str) -> None:
-    """Point names follow notes R23 and parse back to the same values."""
-    assert point_name(*parts) == name
-    key = parse_point_name(name)
-    assert key == PointKey(*parts)
-    assert point_name(key.orientation, key.beta_deg, key.duty) == name
-
-
-@pytest.mark.parametrize("name", ["beta0", "beta+1.5", "duty50_beta+0", "att07_att08", "x"])
-def test_bad_point_names(name: str) -> None:
-    """Names that are not point names are refused."""
-    with pytest.raises(ValueError):
-        parse_point_name(name)
-
-
-def test_history_points(tmp_path: Path) -> None:
-    """History points of a case ignore files of a case with a longer id."""
-    history = History(("a",), (HistoryRow("az93", 0.0, True, "off", (1.0,)),))
-    write_history(history_path(tmp_path, "power_loss", "run"), history)
-    write_history(history_path(tmp_path, "power_loss_hot", "run"), history)
-    write_history(history_path(tmp_path, "hot", "beta+45"), history)
-    write_history(history_path(tmp_path, "hot", "beta+0"), history)
-    assert history_points(tmp_path, "power_loss") == ["run"]
-    assert history_points(tmp_path, "hot") == ["beta+0", "beta+45"]
-    assert history_points(tmp_path, "cold") == []
-
-
-def test_summary_rows() -> None:
-    """Summary: highest maximum, lowest minimum and where; margins of the extremes."""
-    rows = [
-        replace(_row("beta-75", "jetson", 5.0, 30.0), t_steady_c=18.0, q_mount_max_w=1.0),
-        replace(_row("beta+0", "jetson", -2.0, 41.0), t_steady_c=25.0, max_rate_c_per_min=1.5),
-        replace(_row("beta+75", "jetson", -2.0, 41.0), t_steady_c=24.0, q_mount_max_w=4.0),
-        replace(_row("beta+0", "swir_lens", 1.0, 2.0), limit_hot_c=None),
-        replace(_row("beta+0", "jetson", 0.0, 0.0), coating="azw_la2"),
-    ]
-    out = summary_rows(rows)
-    assert [(r.coating, r.node) for r in out] == [
-        ("az93", "jetson"),
-        ("az93", "swir_lens"),
-        ("azw_la2", "jetson"),
-    ]
-    first = out[0]
-    assert (first.t_max_c, first.at_max, first.t_min_c, first.at_min) == (
-        41.0,
-        "beta+0",
-        -2.0,
-        "beta+0",
-    )
-    assert (first.t_steady_max_c, first.t_steady_min_c) == (25.0, 18.0)
-    assert first.max_rate_c_per_min == 1.5
-    assert first.q_mount_max_w == 4.0
-    assert first.margin_hot_k == pytest.approx(45.0 - 41.0)
-    assert first.margin_cold_k == pytest.approx(-2.0 - (-5.0))
-    assert out[1].limit_hot_c is None and out[1].margin_hot_k is None

@@ -1,19 +1,23 @@
-"""Which temperature limit applies to a node in a case (spec 4.4, 5.7; notes R15).
+"""Regime of a case and the temperature limits that apply to a node in it.
 
-``applicable_limits`` is the single rule used by the picks, the margins in the tables,
-the bar charts and rule E7. Time and sweep charts draw every limit a node has
-(``all_limits``), not only the one that applies.
+``applicable_limits`` is the single rule used by the margins in the tables, the charts
+and rule E7. Time charts draw every limit a node has (``all_limits``), not only the
+ones that apply.
 
 Non-obvious behaviour:
-    - The rule depends only on whether the case's schedule (after inheritance, notes R4)
-      is the schedule ``off``: in an ``off`` case the survival limits apply and nothing
-      else, so a node with operating limits only (the Jetson) has no limit there. In any
-      other case the operating limit applies, and the survival limit on a side where the
-      node has no operating limit (the lenses).
+    - A case is in the ``survival`` regime when its schedule (orbit, transient) or its
+      power mode (bound) is ``off``, else in the ``operating`` regime (``regime_of``).
+    - Survival regime: the survival limits apply and nothing else, so a node with
+      operating limits only (the Jetson) has no limit there. Operating regime: the
+      operating limit applies, and the survival limit on a side where the node has no
+      operating limit (the lenses).
     - Works in any one temperature unit: the margins are differences.
     - ``has_limit`` counts the four temperature limits and the maximum rate.
 
-Satisfies: spec 4.4 "How the limits are used", 5.7 "Which limit applies", notes R15.
+Classes: Regime, LimitKind, ApplicableLimits, LimitValue. Functions: regime_of,
+regime_word, parse_regime, applicable_limits, margins, all_limits, has_limit.
+
+Satisfies: spec 2 "Regime", 3.4, 5.9 (thermal tool redesign).
 """
 
 import enum
@@ -21,7 +25,42 @@ from dataclasses import dataclass
 
 from ..inputs.graph_schema import Limits
 
-OFF_SCHEDULE = "off"
+OFF_WORD = "off"
+
+
+class Regime(enum.Enum):
+    """Regime of a case: with power (operating) or without (survival)."""
+
+    OPERATING = "OPERATING"
+    SURVIVAL = "SURVIVAL"
+
+
+def regime_of(word: str | None) -> Regime:
+    """Regime of a case from its schedule (orbit, transient) or its mode (bound).
+
+    Inputs: word (str | None): the schedule id or the power mode in force.
+    Outputs: Regime: ``SURVIVAL`` for ``off``, else ``OPERATING`` (None included).
+    """
+    return Regime.SURVIVAL if word == OFF_WORD else Regime.OPERATING
+
+
+def regime_word(regime: Regime) -> str:
+    """File word of a regime: ``operating`` or ``survival``.
+
+    Inputs: regime (Regime). Outputs: str.
+    """
+    return regime.value.lower()
+
+
+def parse_regime(word: str) -> Regime:
+    """Regime from its file word.
+
+    Inputs: word (str). Outputs: Regime. Notes: raises ValueError for an unknown word.
+    """
+    for regime in Regime:
+        if regime_word(regime) == word:
+            return regime
+    raise ValueError(f"regime '{word}' is not 'operating' or 'survival'.")
 
 
 class LimitKind(enum.Enum):
@@ -52,21 +91,16 @@ class LimitValue:
     value_k: float
 
 
-def is_off_schedule(schedule_id: str | None) -> bool:
-    """True for the schedule ``off``. Inputs: schedule_id (str | None). Outputs: bool."""
-    return schedule_id == OFF_SCHEDULE
+def applicable_limits(limits: Limits | None, regime: Regime) -> ApplicableLimits:
+    """The limits that apply to a node in a regime.
 
-
-def applicable_limits(limits: Limits | None, schedule_off: bool) -> ApplicableLimits:
-    """The limits that apply to a node in a case.
-
-    Inputs: limits (Limits | None): the node's limits, kelvin; schedule_off (bool): the
-        case's schedule is ``off`` (``is_off_schedule``).
+    Inputs: limits (Limits | None): the node's limits, kelvin; regime (Regime): of the
+        case (``regime_of``).
     Outputs: ApplicableLimits in kelvin; both None for a node without limits.
     """
     if limits is None:
         return ApplicableLimits(None, None)
-    if schedule_off:
+    if regime is Regime.SURVIVAL:
         return ApplicableLimits(limits.cold_survival_k, limits.hot_survival_k)
     cold = limits.cold_operating_k
     hot = limits.hot_operating_k

@@ -439,8 +439,8 @@ The trace of the three environments takes about 550 s when the geometry is not c
 (measured with `check`: 549 s, on an idle 4-core machine, with the settings of
 `configs/geometry.json`, in the coating trade version; the trace code has not changed).
 It is needed once after every change of a surface, a pose or a geometry setting. With
-144 visibility points per surface it took about 270 s. A change of the geometry speed is
-specified in `design/geometry_trace_speedup_spec.md` and is not made yet.
+144 visibility points per surface it took about 270 s. A speed-up of the trace, the solves
+and the run is specified in `design/speedup_spec.md` and is not made yet.
 
 The solve times of this version are not yet measured on the reference machine.
 `run.json` records the seconds of each phase (`trace`, `solve`, `report`, `total`) of
@@ -583,4 +583,4 @@ Left out on purpose:
   the orbit-mean loads and power; the bound cases use the envelope or the Earth infrared
   loads.
 - A web server, JavaScript libraries and time-stamped run folders.
-- A faster geometry trace (`design/geometry_trace_speedup_spec.md`, a later change).
+- A faster trace, faster solves and a faster run (`design/speedup_spec.md`, a later change).

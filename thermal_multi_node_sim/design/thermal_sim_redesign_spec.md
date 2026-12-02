@@ -4,7 +4,7 @@ Status: implemented; revision 3 records the points where the implementation diff
 (section 13). Revision 2 worked in the review comments of 2026-12-01.
 Date: 2026-12-01; revision 3: 2026-12-02.
 Scope: the folder `thermal_multi_node_sim/` (the tool `thermal.py`, package `tcs/`).
-Companion: `geometry_trace_speedup_spec.md` (the speed of the geometry trace; a separate
+Companion: `speedup_spec.md` (the speed of the trace, the solves and the run; a separate
 change).
 
 This document says what the owner wants to change and what the tool does today. A plan
@@ -746,7 +746,7 @@ and `README.md` describe the result.
     `cases/<case id>/`. `heatflow` takes a bound or an `orbit` case only, and its
     `--workers` defaults to 1.
 14. `check` accepts `--workers` for a uniform command line, but the trace runs in one
-    process until the change of `geometry_trace_speedup_spec.md` is made.
+    process until the change of `speedup_spec.md` is made.
 15. Orientation. The orientation of a free environment in the installed case file
     `cases/baseline.json` is `{"x": "ram", "z": "nadir"}`, index 0, the identity, as a
     placeholder (open point 2). The LVLH convention of the tool is +x ram, +y starboard,

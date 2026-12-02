@@ -72,6 +72,8 @@ BAND_KINDS: tuple[FlowKind, ...] = (FlowKind.ENV_SOLAR, FlowKind.ENV_ALBEDO, Flo
 LOAD_KINDS: frozenset[FlowKind] = frozenset({FlowKind.POWER, *BAND_KINDS})
 LINK_KINDS: frozenset[FlowKind] = frozenset({FlowKind.CONDUCTOR, FlowKind.RADIATION})
 
+type TempsC = dict[str, tuple[float, float, float]]
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class CaseFlows:
@@ -93,7 +95,7 @@ class CaseFlows:
     pose: str
     life: Life | None
     rows: tuple[FlowRow, ...]
-    temps_c: dict[str, tuple[float, float, float]]
+    temps_c: TempsC
     diffusion: tuple[str, ...]
 
     def page(self) -> FlowPage:
@@ -175,11 +177,11 @@ def _flow_rows(
     return out
 
 
-def _temps_c(asm: Assembler, t_s: FloatArray, temps_k: FloatArray) -> dict[str, tuple[float, ...]]:
+def _temps_c(asm: Assembler, t_s: FloatArray, temps_k: FloatArray) -> TempsC:
     """(mean, min, max) deg C of every output node.
 
     Inputs: asm (Assembler); t_s (FloatArray (T,)); temps_k (FloatArray (T, N)), K.
-    Outputs: dict node -> (mean, min, max).
+    Outputs: dict node -> (mean, min, max), deg C.
     """
     mean, lo, hi = _stats(t_s, temps_k)
     return {
@@ -191,11 +193,6 @@ def _temps_c(asm: Assembler, t_s: FloatArray, temps_k: FloatArray) -> dict[str, 
 def _diffusion(net: Network) -> tuple[str, ...]:
     """Names of the diffusion nodes. Inputs: net (Network). Outputs: tuple[str, ...]."""
     return tuple(n.name for n in net.nodes if not n.boundary)
-
-
-def _three(values: dict[str, tuple[float, ...]]) -> dict[str, tuple[float, float, float]]:
-    """Narrow (mean, min, max) tuples to three floats. Outputs: dict node -> triple."""
-    return {k: (v[0], v[1], v[2]) for k, v in values.items()}
 
 
 def orbit_flows(asm: Assembler, sol: OrbitSolution) -> CaseFlows:
@@ -211,7 +208,7 @@ def orbit_flows(asm: Assembler, sol: OrbitSolution) -> CaseFlows:
     loads = (bands.solar, bands.albedo, bands.earth_ir, bands.power)
     rows = _flow_rows(asm, sol.point, net, history, loads)
     p = sol.point
-    temps = _three(_temps_c(asm, series.t_s, series.temps_k))
+    temps = _temps_c(asm, series.t_s, series.temps_k)
     return CaseFlows(
         sol.case.id, p.flux, False, p.environment, p.pose, p.life, tuple(rows), temps,
         _diffusion(net),
@@ -300,7 +297,7 @@ def bound_flows(asm: Assembler, case: CaseDef, solve: BoundSolve) -> CaseFlows:
     power = (solve.problem.mean_loads_w - solve.env_loads_w)[None, :]  # (1, N)
     loads = (surf[0][None, :], surf[1][None, :], surf[2][None, :], power)
     rows = _flow_rows(asm, point, net, (t_s, temps, states), loads)
-    temps_c = _three(_temps_c(asm, t_s, temps))
+    temps_c = _temps_c(asm, t_s, temps)
     return CaseFlows(
         case.id, solve.flux, True, point.environment, point.pose, None, tuple(rows), temps_c,
         _diffusion(net),

@@ -5,28 +5,35 @@
 > that it changes, and `../README.md` describes the tool as it is now. Where the two
 > documents differ, the redesign specification applies. The sections that it changes:
 >
-> - 4.1 Coating values and 4.2 Coating requirements and the viable set: there is no coating
->   axis; silver Teflon 10 mil is an ordinary finish of the graph.
+> - 1 Summary and 2 Decisions this design is built on: the tool is a thermal simulation
+>   for design work, not a coating trade.
+> - 4.1 Coating values and 4.2 Coating requirements and the viable set: there is no
+>   coating axis; silver Teflon 10 mil is an ordinary finish of the graph.
 > - 5.1 Files and layout: new folders `cases/` and `configs/`.
-> - 5.3 The graph file: every surface names a finish; an absorptance can be a map `bol`,
->   `eol`.
-> - 5.4 The environment file: no `cases`, `bars` or `heatflow`; `temp_c` keyed `high`,
->   `low`; new key `poses`.
-> - 5.7 Cases: case files of their own, one point per case, kinds `bound_hot`,
->   `bound_cold`, `orbit`, `transient`; no sweeps.
+> - 5.3 The graph file: the payload: every surface names a finish; an absorptance can be
+>   a map `bol`, `eol`.
+> - 5.4 The environment file: where the payload is: no `cases`, `bars` or `heatflow`;
+>   `temp_c` keyed `high`, `low`; new key `poses`.
+> - 5.6 How radiation and Sun/Earth loads are derived: one radiation network, not one
+>   per coating.
+> - 5.7 Cases: steady states, repeating orbits, transients: case files of their own, one
+>   point per case, kinds `bound_hot`, `bound_cold`, `orbit`, `transient`; no sweeps.
 > - 5.8 The study file: no `coatings` and no `numerics`; six flux sets with a `side`,
 >   `mission_window`, `solar_constant_w_per_m2`.
 > - 5.9 The resolved graph: no coating keys.
-> - 5.10 The interactive view and the heat-flow map: no coating selector; new
+> - 5.10 The interactive view and the heat-flow map: no coating selector; a new
 >   `heatflow` command line.
-> - 5.11 Charts: three charts (margins, orbit history, per-orbit peaks); no sweep and bar
->   charts.
+> - 5.11 Charts: three charts (margins, orbit history, per-orbit peaks); no sweep and no
+>   bar charts.
 > - 5.12 Outputs, caching, run time: the run folder `runs/<graph>/<cases>/`.
-> - 5.13 Command line: no `--quick`, `--steady`, `--only`, `--life`, `--coating`;
+> - 5.13 Command line: no `--quick`, `--steady`, `--only`, `--life`, `--coating`; new
 >   `--config-dir`.
-> - 5.14 Validation: rules O2 and O4 removed; rules B1, E8, S5 for configs added.
-> - 5.18 Deliberately left out: changes to the solver are now made (its constants are
->   configuration values; an orbit-by-orbit stepper).
+> - 5.14 Validation: rules O2 and O4 removed; rules B1 and E8 added; E5 reads the
+>   `min_temp_c` of a finish; S5 checks the configuration values.
+> - 5.15 Verification and build order, 5.16 The agent edit workflow: no `run --quick`
+>   and no `run --steady`.
+> - 5.18 Deliberately left out: the solver now changes (its constants are configuration
+>   values; a transient runs orbit by orbit).
 
 **Status: proposed, waiting for owner review. No code has been changed.**
 

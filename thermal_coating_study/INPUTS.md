@@ -36,8 +36,9 @@ SUPERSEDED by the next lines.
 - Coverage (GIVEN 2026-11-30): one coating covers every exposed surface of the payload,
   except the lens fronts, the Jetson, the camera bodies, the thermal straps and the motor
   face, which keep fixed finishes (section 8A.1). The study compares the four candidate
-  coatings on that basis, not a coating per face.
-- SUPERSEDED (GIVEN 2026-12-01, thermal simulation redesign): the tool is no longer a
+  coatings on that basis, not a coating per face. The candidate and coverage lines above
+  are SUPERSEDED by the next line.
+- Thermal simulation redesign (GIVEN 2026-12-01): the tool is no longer a
   coating trade. It is a thermal simulation for design work. The goal of a design change is
   that the largest and the smallest temperature of every node stay inside the limits of
   that node. Silver Teflon tape 10 mil (254 um) is the finish of the 28 surfaces that took
@@ -69,7 +70,8 @@ the cases. The designer reads `margins.csv` of a run. See `README.md`.
 - Coating life (GIVEN 2026-11-30, second update): the beginning-of-life (BOL) and the
   6-month end-of-life (EOL) absorptance of every coating are both inputs. Which one a run
   uses is chosen when the run is started, for any of the three environments (section 8A.1).
-  SUPERSEDED (GIVEN 2026-12-01, thermal simulation redesign): the life (`bol` or `eol`) is
+  SUPERSEDED by the next line.
+- Life (GIVEN 2026-12-01, thermal simulation redesign): the life (`bol` or `eol`) is
   a field of each `orbit` and `transient` case of a case file, not a choice made when a run
   is started. A hot bound case searches both lives; a cold bound case does not depend on
   the life.
@@ -590,8 +592,8 @@ Notes:
 - One coating, chosen from the four candidates AZ-93, AZW/LA-II, silver Teflon 5 mil and
   silver Teflon 10 mil (GIVEN 2026-11-30, second update), covers every exposed surface
   except the fixed finishes above. Silver Teflon limitations (section 8A.1) are conditions
-  to clear, not exclusions. SUPERSEDED (GIVEN 2026-12-01): silver Teflon 10 mil is the
-  finish; the choice among four candidates is closed (section 1).
+  to clear, not exclusions. SUPERSEDED (owner decision of 2026-12-01, section 1): silver
+  Teflon 10 mil is the finish; the choice among four candidates is closed.
 - Power removal (GIVEN 2026-11-30): facility power can be removed at any time and for any
   duration; the design must tolerate this at any point of the mission (section 2.2).
 - Aegis -46 C to +55 C: a design recommendation, not a hard requirement (GIVEN 2026-11-30,

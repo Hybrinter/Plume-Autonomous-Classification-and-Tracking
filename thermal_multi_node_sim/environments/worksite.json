@@ -1,0 +1,32 @@
+{
+  "schema": "tcs-env/1",
+  "name": "worksite",
+  "description": "Off-facility, the transfer tray attached to the station near ELC-3 as a worksite: the same tray as in transfer.json, under the sky of the site, with a weak attachment to the station. Unknown orientation. Installed as environments/worksite.json.",
+  "frame": "Tray frame, metres. Origin at the centre of the mount footprint on the tray surface; +z away from the tray.",
+  "attitude": {"kind": "free", "set": "axis_aligned_24", "note": "orientation is not known: each case names one of the 24 axis-aligned orientations of the tray; the sky regions stay fixed to the station (station attitude XVV_POS)"},
+  "poses": ["stowed"],
+  "placement": {"origin_m": [0.0, 0.0, 0.0], "rotate": [], "tag": "ASSUMED"},
+  "mount": {"to": "tray", "g_w_per_k": 1.0, "tag": "ASSUMED", "src": "research/conduction_network.md", "note": "plain bolts on the tray"},
+  "finishes": {
+    "tray_anodize": {"absorptance": 0.435, "emittance": 0.84, "tag": "ASSUMED", "note": "clear anodize, aged; the tray is not ours to coat"}
+  },
+  "nodes": [
+    {"id": "tray", "label": "Transfer tray", "kind": "diffusion", "view_xy": [6, 10], "heat_capacity_j_per_k": 18000.0, "tag": "ASSUMED", "note": "about 20 kg of aluminum",
+     "surfaces": [
+       {"id": "tray_top", "normal": "+z", "x_m": [-0.5, 0.5], "y_m": [-0.5, 0.5], "z_m": 0.0, "masked_by": ["mount_footprint"], "finish": "tray_anodize", "tag": "ASSUMED", "note": "1 m^2"},
+       {"id": "tray_bottom", "normal": "-z", "x_m": [-0.5, 0.5], "y_m": [-0.5, 0.5], "z_m": 0.0, "finish": "tray_anodize", "tag": "ASSUMED"}
+     ]},
+    {"id": "station", "label": "Station structure", "kind": "boundary", "view_xy": [13, 5], "temp_c": {"high": 50.0, "low": -50.0, "tag": "ASSUMED", "src": "research/facility_boundary.md"}, "surfaces": []}
+  ],
+  "conductors": [
+    {"id": "tray_attach", "a": "tray", "b": "station",
+     "parts": [
+       {"what": "worksite attachment", "g_w_per_k": 0.1, "tag": "ASSUMED", "note": "weak; worth at most about 3 K. Above about 0.5 W/K it becomes a real input"}
+     ]}
+  ],
+  "sky": [
+    {"id": "starboard", "node": "station", "shape": "cap", "toward": "+y", "half_angle_deg": 60.0, "tag": "ASSUMED", "note": "the 60 deg cone that on_facility.json held before it was mirrored for ELC-3 Site 3; with the 24 orientations and both signs of beta the side does not change the extremes. Replace with what the station fills at the worksite"},
+    {"id": "truss_side", "node": "station", "shape": "cap", "toward": "-z", "half_angle_deg": 45.0, "tag": "ASSUMED", "note": "truss and carrier toward zenith of the site"}
+  ],
+  "reference_loads": {"attitude": 0, "beta_deg": [0, 75], "flux": "low_combined"}
+}

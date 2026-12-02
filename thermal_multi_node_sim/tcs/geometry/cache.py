@@ -1,0 +1,258 @@
+"""Geometry cache: one ``.npz`` per placed geometry with the trace result and the
+visibility map.
+
+Key: SHA-256 (hex) over the canonical text of the placed geometry and the settings that
+change the numbers. Per surface, in order: id, shape kind, every shape number rounded to
+1e-9 m (as an integer count of nanometres; unit vectors as integers of 1e-9), cylinder
+side, holes in order with the same rounding, the ``receive_only`` flag. Then rays per
+surface, seed, direction count, visibility points per surface (the setting; 36 gives the
+same text, and so the same key, as before it was a setting), sectors per cylinder and
+``TRACE_VERSION``. ``chunk_rays`` is not in the key (the result does not depend on it),
+nor is anything that is not geometry (masses, finishes, sky regions).
+
+Files are written to ``geometry_<key>.tmp-<pid>.npz`` and renamed into place
+(``os.replace``), so a crash never leaves a half-written file under the final name. A
+file that cannot be read, holds another key or other ids, or has inconsistent array
+shapes is treated as missing and recomputed (and overwritten).
+
+Functions
+---------
+canonical_text, geometry_key, compute_geometry, save_geometry, load_geometry,
+load_or_compute
+"""
+
+import hashlib
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from ..types import FloatArray
+from .sampling import N_SECTORS, POINTS_PER_SURFACE
+from .shapes import Shape, ShapeKind, Surface
+from .trace import TRACE_VERSION, TraceResult, TraceSettings, trace
+from .visibility import VisibilityMap, compute_visibility
+
+
+@dataclass(frozen=True, slots=True)
+class GeometrySettings:
+    """Settings of one geometry computation.
+
+    Fields: rays_per_surface (int); seed (int); visibility_directions (int);
+    visibility_points (int), ``36 k^2`` sample points per surface; chunk_rays (int), not
+    part of the key.
+    """
+
+    rays_per_surface: int
+    seed: int
+    visibility_directions: int
+    visibility_points: int = POINTS_PER_SURFACE
+    chunk_rays: int = 8192
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class GeometryResult:
+    """Trace result and visibility map of one placed geometry.
+
+    Fields: key (str); trace (TraceResult); visibility (VisibilityMap).
+    """
+
+    key: str
+    trace: TraceResult
+    visibility: VisibilityMap
+
+
+def _nm(values: FloatArray | float) -> str:
+    """Format numbers as integer counts of 1e-9, comma separated.
+
+    Inputs: values (array or float).
+    Outputs: str.
+    """
+    arr = np.atleast_1d(np.asarray(values, dtype=np.float64)) * 1e9
+    return ",".join(str(int(v)) for v in np.rint(arr))
+
+
+def _shape_text(shape: Shape) -> str:
+    """Return the canonical text of one shape.
+
+    Inputs: shape (Shape).
+    Outputs: str.
+    """
+    if shape.kind is ShapeKind.RECT:
+        return f"RECT;{_nm(shape.corner)};{_nm(shape.edge_u)};{_nm(shape.edge_v)}"
+    if shape.kind is ShapeKind.DISC:
+        return f"DISC;{_nm(shape.center)};{_nm(shape.normal)};{_nm(shape.radius_m)}"
+    return (
+        f"CYLINDER;{_nm(shape.center)};{_nm(shape.axis)};{_nm(shape.radius_m)};"
+        f"{_nm(shape.length_m)};{shape.side.value}"
+    )
+
+
+def canonical_text(surfaces: tuple[Surface, ...], settings: GeometrySettings) -> str:
+    """Return the canonical text the cache key is computed from.
+
+    Inputs: surfaces (tuple[Surface, ...]); settings (GeometrySettings).
+    Outputs: str, one line per surface plus one settings line.
+    """
+    lines: list[str] = []
+    for s in surfaces:
+        holes = "|".join(_shape_text(h) for h in s.holes)
+        lines.append(f"{s.id}|{_shape_text(s.shape)}|holes[{holes}]|ro={int(s.receive_only)}")
+    lines.append(
+        f"rays={settings.rays_per_surface};seed={settings.seed};"
+        f"dirs={settings.visibility_directions};points={settings.visibility_points};"
+        f"sectors={N_SECTORS};version={TRACE_VERSION}"
+    )
+    return "\n".join(lines)
+
+
+def geometry_key(surfaces: tuple[Surface, ...], settings: GeometrySettings) -> str:
+    """Return the cache key of a placed geometry and its settings.
+
+    Inputs: surfaces (tuple[Surface, ...]); settings (GeometrySettings).
+    Outputs: str, 64 hex characters.
+    """
+    return hashlib.sha256(canonical_text(surfaces, settings).encode("utf-8")).hexdigest()
+
+
+def compute_geometry(surfaces: tuple[Surface, ...], settings: GeometrySettings) -> GeometryResult:
+    """Trace a placed geometry and compute its visibility map (no cache).
+
+    Inputs: surfaces (tuple[Surface, ...]); settings (GeometrySettings).
+    Outputs: GeometryResult.
+    """
+    tr = trace(
+        surfaces, TraceSettings(settings.rays_per_surface, settings.seed, settings.chunk_rays)
+    )
+    vm = compute_visibility(
+        surfaces,
+        settings.visibility_directions,
+        settings.visibility_points,
+        settings.chunk_rays,
+    )
+    return GeometryResult(key=geometry_key(surfaces, settings), trace=tr, visibility=vm)
+
+
+def cache_path(cache_dir: Path, key: str) -> Path:
+    """Return the cache file of a key.
+
+    Inputs: cache_dir (Path); key (str).
+    Outputs: Path, ``cache_dir / geometry_<key>.npz``.
+    """
+    return cache_dir / f"geometry_{key}.npz"
+
+
+def save_geometry(result: GeometryResult, cache_dir: Path) -> Path:
+    """Write a result to the cache (atomic rename).
+
+    Inputs: result (GeometryResult); cache_dir (Path), created if missing.
+    Outputs: Path of the written file.
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    final = cache_path(cache_dir, result.key)
+    tmp = cache_dir / f"geometry_{result.key}.tmp-{os.getpid()}.npz"
+    tr, vm = result.trace, result.visibility
+    np.savez(
+        tmp,
+        key=np.array(result.key),
+        ids=np.array(tr.ids, dtype=np.str_),
+        areas_m2=tr.areas_m2,
+        receive_only=tr.receive_only,
+        raw=tr.raw,
+        final=tr.final,
+        back_hit_pairs=tr.back_hit_pairs,
+        back_hit=tr.back_hit,
+        worst_back_hit=tr.worst_back_hit,
+        near_escape_raw=tr.near_escape_raw,
+        scalars=np.array(
+            [tr.largest_move_from_raw, tr.row_sum_error, tr.reciprocity_error], dtype=np.float64
+        ),
+        ints=np.array([tr.rays_per_surface, tr.seed], dtype=np.int64),
+        directions=vm.directions,
+        facet_start=vm.facet_start,
+        facet_normals=vm.facet_normals,
+        facet_shares=vm.facet_shares,
+        vis=vm.vis,
+        points_used=vm.points_used,
+    )
+    os.replace(tmp, final)
+    return final
+
+
+def load_geometry(key: str, ids: tuple[str, ...], cache_dir: Path) -> GeometryResult | None:
+    """Read a cached result, or return None if it is missing or not trustworthy.
+
+    Inputs: key (str); ids (tuple[str, ...]), the expected surface ids in order;
+    cache_dir (Path).
+    Outputs: GeometryResult or None.
+    Notes: any read error (truncated or corrupted file, missing array) counts as missing;
+    so do a key or id mismatch and inconsistent shapes.
+    """
+    path = cache_path(cache_dir, key)
+    if not path.is_file():
+        return None
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            if str(z["key"]) != key or tuple(str(i) for i in z["ids"]) != ids:
+                return None
+            n_s = len(ids)
+            scalars, ints = z["scalars"], z["ints"]
+            tr = TraceResult(
+                ids=ids,
+                areas_m2=z["areas_m2"],
+                receive_only=z["receive_only"],
+                raw=z["raw"],
+                final=z["final"],
+                back_hit_pairs=z["back_hit_pairs"],
+                back_hit=z["back_hit"],
+                worst_back_hit=z["worst_back_hit"],
+                near_escape_raw=z["near_escape_raw"],
+                largest_move_from_raw=float(scalars[0]),
+                row_sum_error=float(scalars[1]),
+                reciprocity_error=float(scalars[2]),
+                rays_per_surface=int(ints[0]),
+                seed=int(ints[1]),
+            )
+            vm = VisibilityMap(
+                ids=ids,
+                directions=z["directions"],
+                facet_start=z["facet_start"],
+                facet_normals=z["facet_normals"],
+                facet_shares=z["facet_shares"],
+                vis=z["vis"],
+                points_used=z["points_used"],
+            )
+    except Exception:  # any unreadable file is recomputed, never trusted
+        return None
+    n_f = vm.facet_normals.shape[0]
+    shapes_ok = (
+        tr.final.shape == (n_s, n_s + 1)
+        and tr.raw.shape == (n_s, n_s + 1)
+        and tr.back_hit_pairs.shape == (n_s, n_s)
+        and tr.areas_m2.shape == (n_s,)
+        and vm.facet_start.shape == (n_s + 1,)
+        and int(vm.facet_start[-1]) == n_f
+        and vm.vis.shape == (n_f, vm.directions.shape[0])
+        and bool(np.all(np.isfinite(tr.final)))
+    )
+    if not shapes_ok:
+        return None
+    return GeometryResult(key=key, trace=tr, visibility=vm)
+
+
+def load_or_compute(
+    surfaces: tuple[Surface, ...], settings: GeometrySettings, cache_dir: Path
+) -> tuple[GeometryResult, bool]:
+    """Return the cached result of a geometry, computing and saving it when needed.
+
+    Inputs: surfaces (tuple[Surface, ...]); settings (GeometrySettings); cache_dir (Path).
+    Outputs: (GeometryResult, from_cache (bool)).
+    """
+    key = geometry_key(surfaces, settings)
+    cached = load_geometry(key, tuple(s.id for s in surfaces), cache_dir)
+    if cached is not None:
+        return cached, True
+    result = compute_geometry(surfaces, settings)
+    save_geometry(result, cache_dir)
+    return result, False

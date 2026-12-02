@@ -1313,7 +1313,11 @@ runs/<graph name>/
   prototypes (a rectangle-only trace of about 40 surfaces: 20 to 35 s; one repeating-orbit
   solve: 0.35 s): a full run of the three example environments at both coating lives in
   several minutes on one core after a geometry edit, about a minute with cached geometry
-  on 8 workers. `run --steady`: a few seconds with cached geometry.
+  on 8 workers. `run --steady`: a few seconds with cached geometry. The 0.35 s is a
+  figure of the prototype. Measured with the tool as it is now (desktop, one core,
+  compiled kernels; `../README.md` "Run times"): the 7 `orbit` cases of
+  `cases/baseline.json` take 0.65 s together, and a cold `run --no-charts` of that case
+  file takes 9.3 s.
 
 ### 5.13 Command line
 

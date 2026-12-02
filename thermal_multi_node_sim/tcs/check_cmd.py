@@ -1,21 +1,23 @@
 """The ``check`` command and the three check steps that ``run``, ``heatflow`` and ``diff``
 reuse (spec 5.2, 4.4).
 
-``check GRAPH [--cases FILE] [--env a,b] [--config-dir DIR]``: load the configs, the
-graph, the study, the environments and (with ``--cases``) the case file; run the static
-rules, the case rules and the static geometry rules (G1 to G4, K4) for the (environment,
-pose) pairs that are traced. With an ERROR it writes ``validation.md`` and ``view.html``
-and stops before the trace. Otherwise, per pair: place, trace and map (cached in
-``.cache/geometry_<key>.npz``; the same placed geometry in two environments is traced
-once), the traced rules (G5 to G7, K5), resolve (G8, E3) and write
+``check GRAPH [--cases FILE] [--env a,b] [--config-dir DIR] [--workers N]``: load the
+configs, the graph, the study, the environments and (with ``--cases``) the case file; run
+the static rules, the case rules and the static geometry rules (G1 to G4, K4) for the
+(environment, pose) pairs that are traced. With an ERROR it writes ``validation.md`` and
+``view.html`` and stops before the trace. Otherwise: place every pair, then trace and map
+every geometry that is neither in memory nor in the cache (``.cache/geometry_<key>.npz``)
+on one pool of ``--workers`` threads (``geometry.jobs.compute_jobs``; the same placed
+geometry in two environments is traced once) and save them to the cache; then per pair
+the traced rules (G5 to G7, K5), resolve (G8, E3) and write
 ``<out>/<graph>/<environment>/resolved/<pose>.json`` and ``.view_factors.csv``; then the
 two pages. Other files of an earlier run are left untouched. Exit code 1 if any ERROR.
 
 The three steps:
     - ``load_check_inputs``: load and validate everything; choose the pairs to trace;
       no file is written.
-    - ``trace_and_resolve``: place, trace (cache or compute), check and resolve the pairs;
-      write the resolved files.
+    - ``trace_and_resolve``: place every pair, trace (cache or compute, all geometries on
+      one pool), check and resolve the pairs; write the resolved files.
     - ``write_check_pages``: write ``validation.md`` and ``view.html``.
 
 Non-obvious behaviour:
@@ -30,17 +32,34 @@ Non-obvious behaviour:
       ``configs.checks.max_back_hit``, G6 and G7 take ``configs.checks.geometry_check_tol``.
     - A config ERROR, like an input ERROR, stops before the trace. Config findings come
       first in the findings list.
-    - ``--workers`` is accepted for a uniform command line; the trace runs in this process.
+    - ``--workers`` is the number of trace threads (``cli.workers_of``: default
+      ``TCS_WORKERS``, else half the logical processors; at least 1). The result does not
+      depend on it. With 1, or with the numpy kernels, the rows run in this thread.
+    - ``trace_and_resolve`` calls ``accel.warn_fallback`` before the trace: one stderr
+      line per process when Numba is not usable; stdout is unchanged. It records
+      ``accel.kernel_name()`` in ``GeometryRun.kernel`` (``run.json`` of ``run``).
+    - The geometries are saved to the cache only after every job is computed: a row that
+      raises ends the command with its exception and no cache file is written.
     - File hashes are SHA-256 of the bytes with ``\\r\\n`` read as ``\\n``.
     - ``--no-cache`` neither reads nor writes the geometry cache.
+    - With the cache in use, ``trace_and_resolve`` first deletes the cache files of an
+      older trace version (``geometry.cache.remove_old_versions``) and keeps the deleted
+      paths in ``GeometryRun.removed``; ``removed_line`` gives the one stdout line about
+      them. ``check`` prints it after its ``geometry:`` line, so the first line stays the
+      summary line; ``run`` and ``heatflow`` print it right after the trace, as they print
+      the leftover lines; ``diff`` gets it through ``cmd_check``. Nothing is printed when
+      nothing was deleted, so a second command prints no line.
     - A graph without any payload surface has nothing to trace: it is a G1 ERROR.
+    - ``trace_and_resolve`` takes the load views of the command (``envload.ViewStore``):
+      ``run`` and ``heatflow`` pass the store their solve uses, so each view is built
+      once per command; ``check`` passes None and the resolve uses one private store.
 
 Classes: CheckInputs, GeometryRun. Functions: file_sha256, write_text, env_paths,
 show_path, no_surface_findings, geometry_settings, wanted_pairs, load_check_inputs,
-trace_and_resolve, write_check_pages, cmd_check.
+trace_and_resolve, removed_line, write_check_pages, cmd_check.
 
 Satisfies: spec 4.4 (``--config-dir``), 5.2 (``check``), 6 (``validation.md``,
-``view.html``, ``resolved/<pose>.json``).
+``view.html``, ``resolved/<pose>.json``); speed-up spec 4.2 items 8, 9 and 11, 5 item 5.
 """
 
 import argparse
@@ -50,15 +69,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import accel
+from .cases.envload import ViewStore
+from .cli import workers_of
 from .geometry.cache import (
     GeometryResult,
     GeometrySettings,
-    compute_geometry,
-    geometry_key,
-    load_or_compute,
+    load_geometry,
+    remove_old_versions,
+    save_geometry,
 )
 from .geometry.checks import static_checks, traced_checks
+from .geometry.jobs import GeometryJob, compute_jobs, make_job
 from .geometry.place import PlacedGeometry, place
+from .geometry.shapes import Surface
 from .inputs.case_schema import CaseDef, CaseFile, resolve_cases
 from .inputs.env_schema import Environment
 from .inputs.graph_schema import Graph
@@ -197,6 +221,14 @@ class GeometryRun:
         outputs (list[Path]): resolved files written.
         traced (int): geometries computed; from_cache (int): geometries read from the cache.
             A geometry that two environments share counts once.
+        kernel (str): ``accel.kernel_name()`` when the trace started (``"numpy"`` when
+            nothing was traced).
+        removed (list[Path]): cache files of an older trace version deleted before the
+            trace (``geometry.cache.remove_old_versions``), sorted.
+    Notes: every field has a default because production builds empty or partial runs:
+        ``trace_and_resolve`` starts from ``GeometryRun()`` (and returns it as it is when
+        nothing is traced), and ``run`` stops with ``GeometryRun()`` or
+        ``GeometryRun(findings=...)`` before any trace.
     """
 
     geometry: GeometryByPose = field(default_factory=dict)
@@ -205,6 +237,8 @@ class GeometryRun:
     outputs: list[Path] = field(default_factory=list)
     traced: int = 0
     from_cache: int = 0
+    kernel: str = accel.KERNEL_NUMPY
+    removed: list[Path] = field(default_factory=list)
 
 
 def _env_names(names: str | None) -> set[str] | None:
@@ -308,68 +342,96 @@ def load_check_inputs(
     )
 
 
-def _geometry(
-    placed: PlacedGeometry,
+def _geometries(
+    surfaces: Sequence[tuple[Surface, ...]],
     settings: GeometrySettings,
     cache: tuple[Path, bool],
-    memo: dict[str, GeometryResult],
+    workers: int,
     run: GeometryRun,
-) -> GeometryResult:
-    """Trace and map of a placed geometry, from memory, the cache or computed.
+) -> list[GeometryResult]:
+    """Trace and map of placed geometries, from the cache or computed on one pool.
 
-    Inputs: placed; settings; cache (folder, use it); memo (results by key, filled);
-    run (counts updated). Outputs: GeometryResult.
+    Inputs: surfaces (Sequence[tuple[Surface, ...]]): the kernel surfaces of each placed
+    geometry; settings; cache (folder, use it); workers (int): trace threads; run
+    (counts updated).
+    Outputs: list[GeometryResult], one per entry of ``surfaces``.
+    Notes: one job per distinct key that the cache does not hold; the computed results
+    are saved (with the cache on) after every job is done.
     """
-    surfaces = placed.kernel()
-    key = geometry_key(surfaces, settings)
-    if key in memo:
-        return memo[key]
-    if cache[1]:
-        geo, cached = load_or_compute(surfaces, settings, cache[0])
-    else:
-        geo, cached = compute_geometry(surfaces, settings), False
-    memo[key] = geo
-    run.traced += 0 if cached else 1
-    run.from_cache += 1 if cached else 0
-    return geo
+    by_key: dict[str, GeometryResult] = {}
+    jobs: list[GeometryJob] = []
+    keys: list[str] = []
+    pending: set[str] = set()
+    for surfs in surfaces:
+        job = make_job(surfs, settings)
+        keys.append(job.key)
+        if job.key in by_key or job.key in pending:
+            continue
+        cached = load_geometry(job.key, tuple(s.id for s in surfs), cache[0]) if cache[1] else None
+        if cached is not None:
+            by_key[job.key] = cached
+            run.from_cache += 1
+        else:
+            jobs.append(job)
+            pending.add(job.key)
+    computed = compute_jobs(jobs, workers)
+    for geo in computed:
+        by_key[geo.key] = geo
+        if cache[1]:
+            save_geometry(geo, cache[0])
+    run.traced += len(jobs)
+    return [by_key[k] for k in keys]
 
 
 def trace_and_resolve(
-    ci: CheckInputs, graph_path: Path, run_dir: Path, cache: tuple[Path, bool]
+    ci: CheckInputs,
+    graph_path: Path,
+    run_dir: Path,
+    cache: tuple[Path, bool],
+    views: ViewStore | None,
+    workers: int,
 ) -> GeometryRun:
     """Place, trace, check and resolve every wanted pair; write the resolved files.
 
     Inputs: ci (CheckInputs): from ``load_check_inputs``; graph_path (Path): for its hash;
     run_dir (Path): ``<out>/<graph name>``; cache (tuple[Path, bool]): cache folder and
-    whether to use it.
-    Outputs: GeometryRun; empty when ``ci.ready`` is False (nothing is traced).
-    Notes: writes ``run_dir/<environment>/resolved/<pose>.json`` and
+    whether to use it; views (ViewStore | None): the load views of the command, filled
+    by the resolve; None (``check``, which solves nothing) for one private store; workers
+    (int): trace threads.
+    Outputs: GeometryRun; empty when ``ci.ready`` is False (nothing is traced, no cache
+    file is deleted).
+    Notes: with the cache in use, deletes the cache files of an older trace version first
+    (``GeometryRun.removed``; nothing is printed here). Then places every pair, computes
+    every missing geometry on one pool (``_geometries``), then checks and resolves per
+    environment. Writes ``run_dir/<environment>/resolved/<pose>.json`` and
     ``<pose>.view_factors.csv`` for each pair.
     """
     run = GeometryRun()
     graph, study, configs = ci.inputs.graph, ci.inputs.study, ci.configs
     if graph is None or study is None or configs is None or not ci.ready:
         return run
+    if cache[1]:
+        run.removed = remove_old_versions(cache[0])
+    accel.warn_fallback()
+    run.kernel = accel.kernel_name()
     settings = geometry_settings(configs.geometry)
+    store = views if views is not None else ViewStore()
     tol = configs.checks.geometry_check_tol
-    memo: dict[str, GeometryResult] = {}
     by_name = {p.name: p for p in ci.env_files}
     graph_hash = file_sha256(graph_path)
-    for env in ci.inputs.environments:
-        poses = ci.pairs.get(env.name)
-        if not poses:
-            continue
-        traced: list[tuple[PlacedGeometry, GeometryResult]] = []
-        for pose in poses:
-            placed = place(graph, env, pose)
-            traced.append((placed, _geometry(placed, settings, cache, memo, run)))
+    envs = [env for env in ci.inputs.environments if ci.pairs.get(env.name)]
+    placed_by_env = [[place(graph, env, pose) for pose in ci.pairs[env.name]] for env in envs]
+    flat = [placed for group in placed_by_env for placed in group]
+    geos = iter(_geometries([p.kernel() for p in flat], settings, cache, workers, run))
+    for env, group in zip(envs, placed_by_env, strict=True):
+        traced = [(placed, next(geos)) for placed in group]
         run.geometry[env.name] = {p.pose: (p, g) for p, g in traced}
         run.findings += traced_checks(env, traced, configs.checks.max_back_hit, tol, tol)
         hashes = (graph_hash, file_sha256(by_name[env.source]))
         folder = run_dir / env.name / "resolved"
         for placed, geo in traced:
             result = build_resolved(
-                graph, env, study, placed, geo, hashes, configs.geometry, configs.loads
+                graph, env, study, placed, geo, hashes, configs.geometry, configs.loads, store
             )
             run.findings += result.findings
             json_path = folder / f"{placed.pose}.json"
@@ -379,6 +441,23 @@ def trace_and_resolve(
             run.outputs += [json_path, csv_path]
             run.results.append((env.name, result))
     return run
+
+
+def removed_line(run: GeometryRun) -> str | None:
+    """The stdout line about the cache files of an older trace version.
+
+    Inputs: run (GeometryRun).
+    Outputs: str | None: ``removed <n> cache file(s) of an older trace version from
+        <folder>``, without indentation; None when nothing was deleted.
+    """
+    if not run.removed:
+        return None
+    n = len(run.removed)
+    files = "file" if n == 1 else "files"
+    return (
+        f"removed {n} cache {files} of an older trace version from "
+        f"{show_path(run.removed[0].parent)}"
+    )
 
 
 def write_check_pages(
@@ -413,7 +492,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     graph = ci.inputs.graph
     title = graph.name if graph is not None else graph_path.stem
     run_dir = out_root / title
-    run = trace_and_resolve(ci, graph_path, run_dir, (CACHE_DIR, not args.no_cache))
+    cache = (CACHE_DIR, not args.no_cache)
+    run = trace_and_resolve(ci, graph_path, run_dir, cache, None, workers_of(args.workers))
     pages = write_check_pages(ci, run, run_dir, title)
     findings = [*ci.findings, *run.findings]
     _summary(title, findings, run, ci.ready, args.no_cache, [*pages, *run.outputs])
@@ -433,6 +513,8 @@ def _summary(
 
     Inputs: title; findings; run; traced (bool): the trace started; no_cache (bool);
     outputs (list[Path]): files written. Outputs: None.
+    Notes: the first line is always ``check <title>: <counts>``; the ``removed_line`` of
+    the run, if any, follows the ``geometry:`` line.
     """
     unique = unique_findings(findings)
     counts = count_by_severity(unique)
@@ -446,5 +528,8 @@ def _summary(
         print(f"  geometry: {run.traced} traced, cache not used")
     else:
         print(f"  geometry: {run.traced} traced, {run.from_cache} from the cache")
+    line = removed_line(run)
+    if line is not None:
+        print(f"  {line}")
     for path in outputs:
         print(f"  wrote {show_path(path)}")

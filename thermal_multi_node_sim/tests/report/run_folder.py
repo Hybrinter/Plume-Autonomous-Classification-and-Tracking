@@ -296,7 +296,7 @@ def summary_rows() -> list[SummaryRow]:
 
 def run_record() -> dict[str, object]:
     """The minimal ``run.json`` of the synthetic run."""
-    return {"schema": "tcs-run/2", "graph": {"name": GRAPH}, "cases": {"name": CASES}}
+    return {"schema": "tcs-run/3", "graph": {"name": GRAPH}, "cases": {"name": CASES}}
 
 
 def copy_inputs(run_dir: Path) -> None:

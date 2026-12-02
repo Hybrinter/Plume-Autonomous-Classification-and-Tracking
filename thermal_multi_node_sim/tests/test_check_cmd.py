@@ -4,21 +4,29 @@ batch), the pairs with and without a case file, the cache, a stop on a config or
 ERROR, a graph without surfaces, hashes and paths.
 
 The geometry cache of every test is a temporary folder (``CACHE_DIR`` is patched), so the
-counts of traced and cached geometries do not depend on earlier runs."""
+counts of traced and cached geometries do not depend on earlier runs. Also: one trace per
+geometry key, ``--workers`` and its default reach the pool, the numpy kernels give the
+same files with one stderr line, a row that raises leaves no cache file, and cache files
+of an older trace version are deleted once with one line."""
 
 import json
+import os
 import re
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
+import numpy as np
 import pytest
 import tcs.check_cmd as check_cmd
-import tcs.geometry.cache as geometry_cache
+import tcs.geometry.jobs as geometry_jobs
+from tcs import accel
 from tcs.check_cmd import TOOL_ROOT, env_paths, file_sha256, load_check_inputs
 from tcs.cli import main
 from tcs.geometry.cache import GeometryResult, GeometrySettings
-from tcs.geometry.shapes import Surface
+from tcs.geometry.jobs import GeometryJob, compute_jobs
+from tcs.geometry.trace import TRACE_VERSION
+from tcs.geometry.visibility import VisibilityPlan, VisibilityRow, visibility_row
 
 ROOT = Path(__file__).resolve().parents[1]
 GRAPH = ROOT / "graphs" / "baseline.json"
@@ -62,17 +70,16 @@ def shared_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[GeometrySettings]]:
-    """Record the settings of every computed geometry; a private cache folder."""
+    """Record the settings of every trace job; a private cache folder."""
     seen: list[GeometrySettings] = []
-    real = geometry_cache.compute_geometry
+    real = compute_jobs
 
-    def spy(surfaces: tuple[Surface, ...], settings: GeometrySettings) -> GeometryResult:
+    def spy(jobs: Sequence[GeometryJob], workers: int) -> list[GeometryResult]:
         """Record and compute."""
-        seen.append(settings)
-        return real(surfaces, settings)
+        seen.extend(job.settings for job in jobs)
+        return real(jobs, workers)
 
-    monkeypatch.setattr(geometry_cache, "compute_geometry", spy)
-    monkeypatch.setattr(check_cmd, "compute_geometry", spy)
+    monkeypatch.setattr(check_cmd, "compute_jobs", spy)
     monkeypatch.setattr(check_cmd, "CACHE_DIR", tmp_path / "cache")
     yield seen
 
@@ -302,3 +309,137 @@ def test_env_paths() -> None:
         TOOL_ROOT / "environments" / "transfer.json",
         Path("x/y.json"),
     ]
+
+
+def test_one_key_is_traced_once(
+    tmp_path: Path, reduced_dir: Path, calls: list[GeometrySettings],
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """transfer and worksite place one geometry: one trace job, two resolved pairs."""
+    out = tmp_path / "runs"
+    assert main(_check(["--env", "transfer,worksite"], out, reduced_dir)) == 0
+    assert _counts(capsys.readouterr().out) == (1, 0)
+    assert len(calls) == 1
+    assert _pairs(out / "baseline") == {("transfer", "stowed"), ("worksite", "stowed")}
+
+
+def test_workers_reach_the_pool(
+    tmp_path: Path, reduced_dir: Path, shared_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--workers, else TCS_WORKERS, else half the processors; bad TCS_WORKERS ignored."""
+    seen: list[int] = []
+    real = compute_jobs
+
+    def spy(jobs: Sequence[GeometryJob], workers: int) -> list[GeometryResult]:
+        """Record the thread count and compute."""
+        seen.append(workers)
+        return real(jobs, workers)
+
+    monkeypatch.setattr(check_cmd, "compute_jobs", spy)
+    monkeypatch.setattr(check_cmd, "CACHE_DIR", shared_cache)
+    monkeypatch.setattr(os, "cpu_count", lambda: 7)
+    monkeypatch.delenv("TCS_WORKERS", raising=False)
+    args = _check(["--env", "transfer"], tmp_path / "runs", reduced_dir)
+    assert main([*args, "--workers", "4"]) == 0
+    assert main(args) == 0
+    monkeypatch.setenv("TCS_WORKERS", "5")
+    assert main(args) == 0
+    assert main([*args, "--workers", "2"]) == 0
+    for bad in ("five", "0", "-3", ""):
+        monkeypatch.setenv("TCS_WORKERS", bad)
+        assert main(args) == 0
+    assert main([*args, "--workers", "0"]) == 0
+    assert seen == [4, 3, 5, 2, 3, 3, 3, 3, 1]
+
+
+def _resolved_bytes(run: Path) -> dict[str, bytes]:
+    """Bytes of every resolved file of a check folder."""
+    return {str(p.relative_to(run)): p.read_bytes() for p in sorted(run.glob("*/resolved/*"))}
+
+
+def test_check_without_numba(
+    tmp_path: Path, reduced_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The numpy kernels give the same files and stdout, and one stderr line."""
+    if not accel.numba_available():
+        pytest.skip(f"Numba is not available: {accel.fallback_reason()}")
+    out = tmp_path / "runs"
+    args = [*_check(["--no-cache"], out, reduced_dir), "--workers", "4"]
+    assert main(args) == 0
+    compiled = capsys.readouterr()
+    files = _resolved_bytes(out / "baseline")
+    assert compiled.err == ""
+    accel.set_disabled(True)
+    try:
+        assert main(args) == 0
+        assert main(args) == 0
+    finally:
+        accel.set_disabled(False)
+    fallback = capsys.readouterr()
+    lines = fallback.err.splitlines()
+    assert len(lines) == 1 and "Numba is not available (disabled)" in lines[0]
+    one_run = compiled.out.splitlines()[:-1]
+    assert fallback.out.splitlines()[: len(one_run)] == one_run
+    assert _resolved_bytes(out / "baseline") == files
+
+
+@pytest.mark.parametrize("workers", ["1", "4"])
+def test_a_row_that_raises_leaves_no_cache_file(
+    workers: str, tmp_path: Path, reduced_dir: Path, calls: list[GeometrySettings],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """The exception of a row ends check; no cache file and no resolved file is written."""
+    real = visibility_row
+
+    def failing(plan: VisibilityPlan, i: int) -> VisibilityRow:
+        """Fail on surface 5."""
+        if i == 5:
+            raise RuntimeError("row failed")
+        return real(plan, i)
+
+    monkeypatch.setattr(geometry_jobs, "visibility_row", failing)
+    out = tmp_path / "runs"
+    with pytest.raises(RuntimeError, match="row failed"):
+        main([*_check([], out, reduced_dir), "--workers", workers])
+    cache = tmp_path / "cache"
+    assert not cache.exists() or list(cache.iterdir()) == []
+    assert _pairs(out / "baseline") == set()
+
+
+def test_old_cache_files_are_removed_once(
+    tmp_path: Path, reduced_dir: Path, calls: list[GeometrySettings],
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """check deletes the cache files of an older trace version and says so once, after its
+    first line; --no-cache deletes nothing; the numba folder stays."""
+    cache = tmp_path / "cache"
+    (cache / "numba").mkdir(parents=True)
+    old = cache / f"geometry_{'1' * 64}.npz"
+    no_entry = cache / f"geometry_{'2' * 64}.npz"
+    np.savez(old, key=np.array("1" * 64), version=np.array(TRACE_VERSION - 1))
+    np.savez(no_entry, key=np.array("2" * 64))
+    (cache / "numba" / old.name).write_bytes(old.read_bytes())
+    args = _check(["--env", "transfer"], tmp_path / "runs", reduced_dir)
+    assert main([*args, "--no-cache"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert old.is_file() and no_entry.is_file()
+    assert not any("removed" in line for line in lines)
+    assert main(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("check baseline: ")
+    removed = [line for line in lines if "removed" in line]
+    assert removed == [f"  removed 2 cache files of an older trace version from {cache}"]
+    assert lines.index(removed[0]) == lines.index("  geometry: 1 traced, 0 from the cache") + 1
+    assert not old.exists() and not no_entry.exists()
+    assert (cache / "numba" / old.name).is_file()
+    assert main(args) == 0
+    assert not any("removed" in line for line in capsys.readouterr().out.splitlines())
+
+
+def test_removed_line() -> None:
+    """One line about the deleted files, none when nothing was deleted."""
+    run = check_cmd.GeometryRun()
+    assert check_cmd.removed_line(run) is None
+    run.removed = [TOOL_ROOT / ".cache" / f"geometry_{'1' * 64}.npz"]
+    line = check_cmd.removed_line(run)
+    assert line is not None and line.startswith("removed 1 cache file of an older trace version")

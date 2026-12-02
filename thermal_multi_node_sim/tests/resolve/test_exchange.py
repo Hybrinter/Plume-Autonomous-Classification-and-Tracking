@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tcs.geometry.cache import GeometrySettings, compute_geometry
+from tcs.geometry.cache import GeometrySettings
 from tcs.geometry.place import SurfaceKind, place
 from tcs.geometry.sky import make_patch, split_all
 from tcs.inputs.graph_schema import NO_PROVENANCE, Finish
@@ -24,6 +24,7 @@ from tcs.resolve.exchange import (
 from tcs.settings import Configs
 from tcs.solve import solve_steady
 from tcs.types import SIGMA_W_PER_M2_K4, Network, Node, RadLink
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 AGES = Finish("c", 0.2, 0.3, 0.85, None, NO_PROVENANCE)
@@ -178,7 +179,7 @@ def test_two_hemispheres_at_one_temperature(configs: Configs) -> None:
     placed = place(graph, env, "operating")
     payload = tuple(p.surface for p in placed.surfaces if p.kind is SurfaceKind.PAYLOAD)
     nodes = [p.node for p in placed.surfaces if p.kind is SurfaceKind.PAYLOAD]
-    geo = compute_geometry(payload, GeometrySettings(2000, 1, 300))
+    geo = geometry_of(payload, GeometrySettings(2000, 1, 300))
     regions = (
         make_patch((0.0, 2.0 * math.pi), (0.0, 0.5 * math.pi)),
         make_patch((0.0, 2.0 * math.pi), (-0.5 * math.pi, 0.0)),

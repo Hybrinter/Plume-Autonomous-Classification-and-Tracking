@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from tcs.geometry.cache import GeometrySettings, compute_geometry
+from tcs.geometry.cache import GeometrySettings
 from tcs.geometry.checks import shape_g1, static_checks, traced_checks
 from tcs.geometry.place import PlacedGeometry, PlacedSurface, SurfaceKind, place
 from tcs.geometry.shapes import Surface, make_axis_rect
@@ -18,6 +18,7 @@ from tcs.inputs.graph_schema import Graph
 from tcs.inputs.load import environment_from_text, graph_from_text
 from tcs.inputs.shape_schema import Direction, Disc
 from tcs.types import Finding, Severity
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW_GRAPH: dict[str, Any] = json.loads((ROOT / "graphs" / "baseline.json").read_text("utf-8"))
@@ -152,7 +153,7 @@ def test_k4_far_near_surface() -> None:
 
 def _traced(placed: PlacedGeometry, rays: int, dirs: int, tol: float = 1.0) -> list[Finding]:
     """Trace a placed geometry and run the traced rules."""
-    geo = compute_geometry(placed.kernel(), GeometrySettings(rays, 5, dirs))
+    geo = geometry_of(placed.kernel(), GeometrySettings(rays, 5, dirs))
     _, env = _load(RAW_GRAPH, RAW_ENV)
     return traced_checks(env, [(placed, geo)], 0.001, tol, tol)
 
@@ -191,7 +192,7 @@ def test_g7_coarse_map() -> None:
     a = Surface("a", make_axis_rect("+z", (0.0, 1.0), (0.0, 1.0), 0.0))
     b = Surface("b", make_axis_rect("+x", 0.0, (0.0, 1.0), (0.0, 1.0)))
     placed = PlacedGeometry("p", (_ps(a, SurfaceKind.PAYLOAD), _ps(b, SurfaceKind.PAYLOAD)))
-    geo = compute_geometry(placed.kernel(), GeometrySettings(20000, 5, 8))
+    geo = geometry_of(placed.kernel(), GeometrySettings(20000, 5, 8))
     _, env = _load(RAW_GRAPH, RAW_ENV)
     found = traced_checks(env, [(placed, geo)], 0.001, 1.0, 0.01)
     assert _rules(found) == {"G7"}
@@ -210,7 +211,7 @@ def test_example_traced_rules_clean_with_few_rays() -> None:
     """The example traced with few rays gives no traced finding at a 0.03 tolerance."""
     graph, env = _load(RAW_GRAPH, RAW_ENV)
     placed = place(graph, env, "operating")
-    geo = compute_geometry(placed.kernel(), GeometrySettings(5000, 3, 500))
+    geo = geometry_of(placed.kernel(), GeometrySettings(5000, 3, 500))
     found = traced_checks(env, [(placed, geo)], 0.001, 0.03, 0.03)
     assert found == []
     assert float(np.max(geo.trace.back_hit)) == 0.0

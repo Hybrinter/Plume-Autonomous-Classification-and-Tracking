@@ -11,6 +11,7 @@ import pytest
 import tcs.cases.heatflow_cmd as heatflow_cmd
 from tcs.cases.bounds import bound_fluxes
 from tcs.cases.heatflow_cmd import HeatflowRequest, execute_heatflow, request_of
+from tcs.cases.runner import SolveRun
 from tcs.cases.solve_case import CaseSolution, Failed
 from tcs.check_cmd import TOOL_ROOT
 from tcs.cli import build_parser
@@ -184,11 +185,13 @@ def test_failed_solve(
 
     def failed(
         setups: object, cases: Sequence[CaseDef], wanted: Collection[str], *rest: object
-    ) -> dict[str, CaseSolution]:
+    ) -> SolveRun:
         """Every wanted case fails."""
-        return {c.id: Failed(c, "no root", None) for c in cases if c.id in wanted}
+        lost = {c.id: Failed(c, "no root", None) for c in cases if c.id in wanted}
+        solutions: dict[str, CaseSolution] = dict(lost)
+        return SolveRun(solutions, 1, {})
 
-    monkeypatch.setattr(heatflow_cmd, "solve_cases", failed)
+    monkeypatch.setattr(heatflow_cmd, "solve_run", failed)
     out = tmp_path / "runs"
     assert _run(tray_run_bench, cases_file, out, "o") == 1
     assert "case 'o' failed: no root" in capsys.readouterr().out
@@ -213,11 +216,12 @@ def test_not_converged_is_written_with_exit_1(
     assert (tmp_path / "runs" / "chain" / NAME / "cases" / "o" / "heatflow.html").is_file()
 
 
-def test_request_of_the_command_line() -> None:
-    """Defaults: the tool folder, the installed configs, one worker, the cache on."""
+def test_request_of_the_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defaults: the tool folder, the installed configs, TCS_WORKERS workers, the cache on."""
+    monkeypatch.setenv("TCS_WORKERS", "6")
     args = build_parser().parse_args(["heatflow", "g.json", "c.json", "--case", "x"])
     req = request_of(args)
-    assert (req.case, req.flux, req.workers, req.use_cache) == ("x", None, 1, True)
+    assert (req.case, req.flux, req.workers, req.use_cache) == ("x", None, 6, True)
     assert req.out_root == TOOL_ROOT / "runs" and req.root == TOOL_ROOT
     args = build_parser().parse_args(
         ["heatflow", "g", "c", "--case", "x", "--flux", "f", "--workers", "3", "--no-cache"]

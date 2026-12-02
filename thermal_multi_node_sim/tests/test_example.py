@@ -246,7 +246,7 @@ def test_run_folder_tree(run_dir: Path) -> None:
 def test_run_record(run_dir: Path) -> None:
     """run.json: schema, phase seconds, config hashes, solved kinds, bound loads, findings."""
     record = _json(run_dir / "run.json")
-    assert record["schema"] == "tcs-run/2"
+    assert record["schema"] == "tcs-run/3"
     seconds = record["seconds"]
     assert set(seconds) == {"total", "trace", "solve", "report"}
     assert all(value >= 0.0 for value in seconds.values())

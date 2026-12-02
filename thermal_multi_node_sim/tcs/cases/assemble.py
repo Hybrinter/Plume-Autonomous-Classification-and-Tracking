@@ -3,10 +3,14 @@ R33).
 
 ``Assembler`` holds one environment (graph, environment, study, configuration and the
 traced geometry of every pose) and builds the solver input of any ``Point``. It reuses
-work: the geometry is traced once (``EnvSetup``), the load view once per pose and frame,
-the incident loads once per (pose, frame, beta, flux set) (an LRU of ``LRU_SIZE``
-entries), the absorption matrices once per (pose, orientation, life) and the infrared
-links once per (pose, orientation).
+work: the geometry is traced once (``EnvSetup``), the load view once per geometry and
+frame (in the ``envload.ViewStore`` given to the constructor, which the resolve and the
+heat-flow pages of the command share),
+the flux-set-free unit part of the incident loads (``envload.unit_loads``, the one
+(cap x time) albedo product) once per (pose, frame, beta) (an LRU of ``UNIT_LRU_SIZE``
+entries), the incident loads once per (pose, frame, beta, flux set) (an LRU of
+``LRU_SIZE`` entries, scaled from the unit part), the absorption matrices once per (pose,
+orientation, life) and the infrared links once per (pose, orientation).
 
 Network (node order): payload nodes in graph order (diffusion, heat capacity from the
 mass items), environment nodes in file order (boundary nodes at the temperature of the
@@ -30,7 +34,10 @@ schedule in that mode. A point without a schedule (a bound case) uses this path;
 
 LRU size. A hot bound takes 11 betas for 3 flux sets (33 incident entries); ``LRU_SIZE``
 64 covers that with room. One entry holds three (T, S) float64 arrays: at 1440 samples and
-38 surfaces about 1.3 MB, so a full cache holds about 84 MB.
+38 surfaces about 1.3 MB, so a full cache holds about 84 MB. The 3 flux sets of a hot bound
+share the 11 unit entries of its betas; ``UNIT_LRU_SIZE`` 12 covers them. One unit entry
+holds three (T, F) float64 arrays: at 1440 samples and 40 facets about 1.4 MB, so a full
+cache holds about 17 MB.
 
 Frames: a station environment uses ``station_frames(attitude)``; a free one
 ``free_frames(orientation)``. The exchange depends on the orientation only in a free
@@ -48,13 +55,16 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..cases.envload import (
+    FrameKey,
     Frames,
     LoadView,
     SurfaceLoads,
+    UnitLoads,
+    ViewStore,
     free_frames,
-    incident_loads,
-    prepare_view,
+    scale_loads,
     station_frames,
+    unit_loads,
 )
 from ..env import orbit_period_s
 from ..geometry.cache import GeometryResult
@@ -81,8 +91,7 @@ from .schedule import ModePlan, mode_plan, node_power, power_at, sample_times
 
 DEFAULT_START_K: float = 293.15
 LRU_SIZE: int = 64
-
-FrameKey = tuple[str, int | str]
+UNIT_LRU_SIZE: int = 12
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -190,22 +199,29 @@ def output_nodes(graph: Graph, env: Environment) -> tuple[str, ...]:
 class Assembler:
     """Builds the solver input of any point of one environment (see module notes).
 
-    Inputs (constructor): setup (EnvSetup).
-    Notes: mutable caches; use it in one process only.
+    Inputs (constructor): setup (EnvSetup); views (ViewStore): the load views of the
+        command, shared with the resolve and other assemblers.
+    Notes: mutable caches; use it in one process only (it is never pickled; a pool
+        worker builds its own).
     """
 
-    def __init__(self, setup: EnvSetup) -> None:
-        """Store the setup and empty caches. Inputs: setup (EnvSetup). Outputs: None."""
+    def __init__(self, setup: EnvSetup, views: ViewStore) -> None:
+        """Store the setup and empty caches.
+
+        Inputs: setup (EnvSetup); views (ViewStore): the view store to read and fill.
+        Outputs: None.
+        """
         self.setup = setup
+        self.views = views
         self.names = node_names(setup.graph, setup.env)
         self.index = {name: i for i, name in enumerate(self.names)}
         self.regions = kernel_regions(setup.env)
         self.finishes = finish_table(setup.graph, setup.env)
-        self._views: dict[tuple[str, FrameKey], LoadView] = {}
         self._exchanges: dict[tuple[str, int | None], Exchange] = {}
         self._absorb: dict[tuple[str, int | None, Life], tuple[Absorption, Absorption]] = {}
         self._links: dict[tuple[str, int | None], tuple[RadLink, ...]] = {}
         self._incident: OrderedDict[tuple[str, FrameKey, float, str], SurfaceLoads] = OrderedDict()
+        self._units: OrderedDict[tuple[str, FrameKey, float], UnitLoads] = OrderedDict()
         outs = output_nodes(setup.graph, setup.env)
         self.outputs = tuple(self.index[name] for name in outs)
 
@@ -248,35 +264,52 @@ class Assembler:
         return self._exchanges[key]
 
     def view(self, point: Point) -> LoadView:
-        """Load view of a point (cached per pose and frame).
+        """Load view of a point (from the view store: once per geometry and frame).
 
         Inputs: point (Point). Outputs: LoadView.
+        Notes: keyed by the geometry key of the pose, the frame key, the environment
+            name and the altitude (``ViewStore``), so two poses with one geometry share it.
         """
         fkey, frames = self.frames(point)
-        key = (point.pose, fkey)
-        if key not in self._views:
-            geo = self._geo(point.pose)[1]
-            altitude = self.setup.study.orbit.altitude_m
-            self._views[key] = prepare_view(geo.visibility, frames, self.regions, altitude)
-        return self._views[key]
+        geo = self._geo(point.pose)[1]
+        altitude = self.setup.study.orbit.altitude_m
+        env = self.setup.env.name
+        return self.views.view(geo.key, fkey, env, geo.visibility, frames, self.regions, altitude)
+
+    def unit(self, point: Point) -> UnitLoads:
+        """Flux-set-free unit part of the incident flux (LRU cache by pose, frame and beta).
+
+        Inputs: point (Point): its flux set, life, schedule and duty are not used.
+        Outputs: UnitLoads (without ``clear``).
+        """
+        key = (point.pose, self.frames(point)[0], float(point.beta_deg))
+        if key in self._units:
+            self._units.move_to_end(key)
+            return self._units[key]
+        steps = self.setup.configs.loads.flux_steps_per_orbit
+        unit = unit_loads(self.view(point), point.beta_deg, steps, False)
+        self._units[key] = unit
+        if len(self._units) > UNIT_LRU_SIZE:
+            self._units.popitem(last=False)
+        return unit
 
     def incident(self, point: Point) -> SurfaceLoads:
         """Incident flux of a point (LRU cache by pose, frame, beta and flux set).
 
         Inputs: point (Point). Outputs: SurfaceLoads.
+        Notes: a miss scales the cached unit part (``unit``) by the flux set; the result
+            is bit-for-bit that of ``envload.incident_loads``.
         """
         key = (point.pose, self.frames(point)[0], float(point.beta_deg), point.flux)
         if key in self._incident:
             self._incident.move_to_end(key)
             return self._incident[key]
         study = self.setup.study
-        loads = incident_loads(
+        loads = scale_loads(
             self.view(point),
-            point.beta_deg,
+            self.unit(point),
             flux_params(study, point.flux),
-            self.setup.configs.loads.flux_steps_per_orbit,
             study.orbit.albedo_sza_correction,
-            False,
         )
         self._incident[key] = loads
         if len(self._incident) > LRU_SIZE:

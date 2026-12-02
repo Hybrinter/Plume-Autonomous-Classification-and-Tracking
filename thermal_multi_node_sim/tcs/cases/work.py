@@ -15,7 +15,15 @@ Non-obvious behaviour:
       inside ``EnvSetup`` (never a module global), so ``--config-dir`` reaches the
       workers.
     - ``--workers 1`` (or a single task) solves in the main process without a pool; the
-      main process then holds ``_ASSEMBLERS`` itself.
+      main process then holds ``_ASSEMBLERS`` itself. The main process always builds its
+      ``_ASSEMBLERS`` (``Executor.__enter__``), with the view store the caller gives
+      (``envload.ViewStore``, shared with the resolve of the command); ``assemblers``
+      hands them on (the heat-flow pages reuse them).
+    - A pool worker builds its own view store: the store is never pickled (``initargs``
+      holds only the setups).
+    - Before a pool starts, the main process runs ``solve.warm_up``, so the time-step
+      kernel is compiled once and the workers load it from the Numba cache instead of
+      compiling it at the same time.
     - A task carries only the solutions its case refers to (``references``), not every
       solution of the run.
     - ``Executor.run`` gives the solutions in task order whatever the order in which the
@@ -38,7 +46,9 @@ from dataclasses import dataclass
 from types import TracebackType
 
 from ..inputs.case_schema import CaseDef
+from ..solve import warm_up
 from .assemble import Assembler, EnvSetup
+from .envload import ViewStore
 from .solve_case import CaseSolution, solve_case
 
 
@@ -70,15 +80,22 @@ THREAD_VARIABLES: tuple[str, ...] = (
 )
 
 
-def init_worker(setups: tuple[EnvSetup, ...]) -> None:
+def init_worker(setups: tuple[EnvSetup, ...], views: ViewStore | None = None) -> None:
     """Pool initializer: one ``Assembler`` per environment.
 
-    Inputs: setups (tuple[EnvSetup, ...]): every environment, by task ``env_index``.
+    Inputs: setups (tuple[EnvSetup, ...]): every environment, by task ``env_index``;
+        views (ViewStore | None): the view store of the assemblers; None for a new one of
+        this process.
     Outputs: None.
+    Notes: ``views`` stays optional because production relies on the default: the pool
+        calls this initializer with ``initargs=(setups,)`` only (the store is never
+        pickled), so every pool worker builds its own store. ``Executor.__enter__``
+        passes the store of the command for the main process.
     """
+    store = views if views is not None else ViewStore()
     _ASSEMBLERS.clear()
     for i, setup in enumerate(setups):
-        _ASSEMBLERS[i] = Assembler(setup)
+        _ASSEMBLERS[i] = Assembler(setup, store)
 
 
 def run_task(task: SolveTask) -> CaseSolution:
@@ -95,22 +112,35 @@ class Executor:
     """Runs tasks in this process or in a spawn process pool (context manager).
 
     Inputs (constructor): workers (int): 1 solves in this process; setups
-        (tuple[EnvSetup, ...]): the environments the tasks refer to by index.
+        (tuple[EnvSetup, ...]): the environments the tasks refer to by index; views
+        (ViewStore): the view store of the assemblers of this process.
     """
 
-    def __init__(self, workers: int, setups: tuple[EnvSetup, ...]) -> None:
-        """Remember the settings. Inputs: workers (int); setups. Outputs: None."""
+    def __init__(self, workers: int, setups: tuple[EnvSetup, ...], views: ViewStore) -> None:
+        """Remember the settings.
+
+        Inputs: workers (int); setups (tuple[EnvSetup, ...]); views (ViewStore).
+        Outputs: None.
+        """
         self.workers = max(1, workers)
         self.setups = setups
+        self.views = views
+        self.assemblers: dict[int, Assembler] = {}
         self._pool: ProcessPoolExecutor | None = None
 
     def __enter__(self) -> Executor:
         """Prepare the local assemblers; start the pool when more than one worker is asked.
 
         Outputs: Executor.
+        Notes: ``assemblers`` holds the assemblers of this process by setup index from
+            here on. Before the pool starts, ``solve.warm_up`` compiles the time-step
+            kernel here (it does nothing without Numba).
         """
-        init_worker(self.setups)
+        init_worker(self.setups, self.views)
+        self.assemblers = dict(_ASSEMBLERS)
         if self.workers > 1:
+            if self.setups:
+                warm_up(self.setups[0].configs.integrator)
             for name in THREAD_VARIABLES:
                 os.environ.setdefault(name, "1")
             ctx = multiprocessing.get_context("spawn")

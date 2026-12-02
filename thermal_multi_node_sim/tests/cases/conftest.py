@@ -43,12 +43,13 @@ from typing import Any
 import pytest
 from tcs.cases.assemble import EnvSetup
 from tcs.cases.point import Point, schedule_duty
-from tcs.geometry.cache import GeometrySettings, compute_geometry
+from tcs.geometry.cache import GeometrySettings
 from tcs.geometry.place import place
 from tcs.inputs.load import load_inputs
 from tcs.resolve.build import poses_used
 from tcs.settings import Configs
 from tcs.types import Attitude, Life, Severity
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 T = "ASSUMED"
@@ -176,7 +177,7 @@ def setup_of(bench: Bench, configs: Configs) -> EnvSetup:
     geometry = {}
     for pose in poses_used(graph, env):
         placed = place(graph, env, pose)
-        geometry[pose] = (placed, compute_geometry(placed.kernel(), settings))
+        geometry[pose] = (placed, geometry_of(placed.kernel(), settings))
     return EnvSetup(graph, env, study, configs, geometry)
 
 

@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.flows import (
     BAND_KINDS,
     CaseFlows,
@@ -45,7 +46,7 @@ def _cases(*cases: dict[str, Any]) -> dict[str, CaseDef]:
 
 def _solve(setup: EnvSetup, configs: Configs, *cases: dict[str, Any]) -> dict[str, CaseSolution]:
     """Solve the cases in file order."""
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     out: dict[str, CaseSolution] = {}
     for cid, case in _cases(*cases).items():
         out[cid] = solve_case(asm, case, configs, out, None)
@@ -75,7 +76,7 @@ def test_orbit_flows(corner_setup: EnvSetup, configs: Configs) -> None:
              "schedule": "win", "life": "eol", "heatflow": True}  # fmt: skip
     sol = _solve(corner_setup, configs, orbit)["o"]
     assert isinstance(sol, OrbitSolution)
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     (flows,) = case_flows(asm, sol, None)
     assert (flows.case, flows.flux, flows.bound, flows.life) == ("o", "high_combined", False,
                                                                  Life.EOL)  # fmt: skip
@@ -127,7 +128,7 @@ def test_hot_bound_flows(corner_setup: EnvSetup, configs: Configs) -> None:
            "beta_search_deg": [0, 60, 90], "heatflow": True}  # fmt: skip
     sol = _solve(corner_setup, configs, hot)["hot"]
     assert isinstance(sol, BoundSolution)
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     all_flows = case_flows(asm, sol, None)
     assert [f.flux for f in all_flows] == [s.flux for s in sol.solves]
     for flows, solve in zip(all_flows, sol.solves, strict=True):
@@ -161,7 +162,7 @@ def test_cold_bound_flows(corner_setup: EnvSetup, configs: Configs) -> None:
     cold = {**CORNER, "id": "cold", "kind": "bound_cold", "mode": "off", "heatflow": True}
     sol = _solve(corner_setup, configs, cold)["cold"]
     assert isinstance(sol, BoundSolution)
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     all_flows = case_flows(asm, sol, None)
     assert len(all_flows) == len(sol.solves) > 1
     for flows, solve in zip(all_flows, sol.solves, strict=True):
@@ -184,7 +185,7 @@ def test_tray_bound_conduction_only(tray_setup: EnvSetup, configs: Configs) -> N
     hot = {**TRAY, "id": "hot", "kind": "bound_hot", "mode": "on", "beta_deg": 0.0}
     sol = _solve(tray_setup, configs, hot)["hot"]
     assert isinstance(sol, BoundSolution)
-    flows = case_flows(Assembler(tray_setup), sol, None)[0]
+    flows = case_flows(Assembler(tray_setup, ViewStore()), sol, None)[0]
     assert set(flows.diffusion) == {"a", "b", "tray"}
     _closes(flows, 1e-9)
     by_id = {r.id: r.mean_w for r in flows.rows if r.kind is FlowKind.CONDUCTOR}
@@ -198,7 +199,7 @@ def test_transient_is_refused(tray_setup: EnvSetup, configs: Configs) -> None:
     tr = {"id": "t", "kind": "transient", "like": "o", "start": {"uniform_c": 20.0},
           "duration_orbits": 1}  # fmt: skip
     sols = _solve(tray_setup, configs, orbit, tr)
-    asm = Assembler(tray_setup)
+    asm = Assembler(tray_setup, ViewStore())
     with pytest.raises(ValueError, match="transient"):
         case_flows(asm, sols["t"], None)
     with pytest.raises(ValueError, match="transient"):

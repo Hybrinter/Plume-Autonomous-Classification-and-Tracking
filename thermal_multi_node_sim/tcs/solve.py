@@ -25,8 +25,9 @@ Non-obvious behavior:
       there is no history (the first step), right after a switch changed state, or when
       the step ratio ``h_n / h_(n-1)`` exceeds ``bdf2_max_step_ratio`` (2 in the installed
       files; variable-step BDF2 loses zero-stability above 1 + sqrt(2)). BDF2 was chosen
-      because it is second order at the 15 s orbit step, it is L-stable for the stiff
-      small nodes, and unlike Crank-Nicolson it does not ring after a load step.
+      because it is second order at the orbit steps (about 3.9 s apart at 1440 flux
+      samples per orbit), it is L-stable for the stiff small nodes, and unlike
+      Crank-Nicolson it does not ring after a load step.
     - The time grid lands on every schedule sample where the load has a kink or a step.
       Each interval between such points is split into equal steps no longer than
       ``dt_s``. A step that fails to converge is retried as two backward-Euler half steps,
@@ -42,15 +43,29 @@ Non-obvious behavior:
       discrete scheme. ``solve_cyclic`` stops on an estimate of the distance to the
       periodic solution (drift times ``rho / (1 - rho)`` with rho the observed per-orbit
       contraction), not on the drift.
+    - Compiled time steps. A network without switches is integrated by the compiled
+      kernel ``tcs.solve_kernel.integrate_steps`` when ``accel.kernel_name()`` is
+      ``"compiled"`` (chosen at call time; the kernel module is imported lazily, so
+      importing this module never imports Numba). The kernel makes the same decisions as
+      ``_try_step`` and ``_newton``; only its LU solve rounds differently from
+      ``numpy.linalg.solve``. A step that the kernel cannot finish (no convergence within
+      the iteration limit, a singular matrix, a non-finite update) is made by ``_advance``
+      in Python and the kernel continues after it, with the same BDF2 history as if
+      Python had made every step. A network with a switch, or a run without Numba, uses
+      the Python steps for the whole grid.
+    - ``warm_up`` integrates a tiny switch-free network through the compiled kernel, so the
+      kernel is compiled (or loaded from the Numba cache) once in the calling process.
+      The solve pool calls it before its workers start, so that they load the cached
+      kernel and do not all compile it at the same time.
 
 Classes:
     OrbitSegment: one orbit (or a last part orbit) of temperatures and switch states.
     OrbitStepper: integrates a periodic schedule one orbit at a time.
 
 Functions:
-    solve_steady, solve_steady_branches, solve_transient, solve_cyclic.
+    solve_steady, solve_steady_branches, solve_transient, solve_cyclic, warm_up.
 
-Satisfies: spec 4.4 and 8 (thermal simulation redesign).
+Satisfies: spec 4.4 and 8 (thermal simulation redesign); speed-up spec 8.1 items 1 to 5.
 """
 
 import itertools
@@ -60,6 +75,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import accel
 from .network import (
     CompiledNetwork,
     breakpoints,
@@ -72,7 +88,18 @@ from .network import (
     validate,
 )
 from .settings import IntegratorConfig, SteadyConfig
-from .types import BoolArray, FloatArray, LoadSchedule, Network, SteadyResult, TransientResult
+from .types import (
+    SIGMA_W_PER_M2_K4,
+    BoolArray,
+    Conductor,
+    FloatArray,
+    LoadSchedule,
+    Network,
+    Node,
+    RadLink,
+    SteadyResult,
+    TransientResult,
+)
 
 _ROUNDOFF_FACTOR = 8.0 * float(np.finfo(np.float64).eps)
 _CYCLE_FLOOR_K = 1.0e-12
@@ -457,7 +484,9 @@ def _integrate(
     (_History), updated in place; cfg (IntegratorConfig).
     Outputs: tuple (temps (FloatArray (S + 1, N)), states (BoolArray (S + 1, K))).
     Notes: switch states are updated after every accepted step; a change forces the next
-    step to be backward Euler.
+    step to be backward Euler. A network without switches goes to the compiled kernel
+    (``_integrate_compiled``) when ``accel.kernel_name()`` is ``"compiled"``; otherwise,
+    and for every network with a switch, each step is made by ``_advance`` here.
     """
     n_out = grid.size
     k = int(cn.sw_cond.size)
@@ -466,6 +495,9 @@ def _integrate(
     temps = start_k.copy()  # np.ndarray[float64, (N,)]
     temps_out[0] = temps
     states_out[0] = hist.states
+    if k == 0 and accel.kernel_name() == accel.KERNEL_COMPILED:
+        _integrate_compiled(cn, schedule, grid, loads, temps_out, hist, cfg)
+        return temps_out, states_out
     for i in range(1, n_out):
         t0, t1 = float(grid[i - 1]), float(grid[i])
         temps = _advance(cn, schedule, temps, hist, t0, t1, loads[i], 0, cfg)
@@ -476,6 +508,101 @@ def _integrate(
         temps_out[i] = temps
         states_out[i] = hist.states
     return temps_out, states_out
+
+
+def _kernel_steps(
+    cn: CompiledNetwork,
+    grid: FloatArray,
+    loads: FloatArray,
+    temps_out: FloatArray,
+    first: int,
+    hist: _History,
+    g: FloatArray,
+    q_max: FloatArray,
+    cfg: IntegratorConfig,
+) -> int:
+    """Run the compiled kernel from step ``first`` and write its history back into hist.
+
+    Inputs: cn (CompiledNetwork); grid (FloatArray (S + 1,)), s; loads (FloatArray
+    (S + 1, N)), W; temps_out (FloatArray (S + 1, N)), row ``first - 1`` holds the
+    current state, rows ``first`` onward are written; first (int), >= 1; hist (_History),
+    updated in place; g, q_max (FloatArray (L,)) from ``link_conductances``;
+    cfg (IntegratorConfig).
+    Outputs: int, ``S + 1`` when every step was made, else the index of the step the
+    kernel handed back (its row is not written).
+    Notes: needs Numba (imports ``tcs.solve_kernel`` lazily). The kernel takes the switch
+    states only through ``g`` and ``q_max``, so tests may call this with the conductances
+    of an ON switch; production calls it only for networks without switches. After the
+    call ``hist.temps_prev`` is a fresh array (never a view into ``temps_out``) or None.
+    """
+    from . import solve_kernel
+
+    prev = (
+        np.zeros(cn.n) if hist.temps_prev is None else np.array(hist.temps_prev, dtype=np.float64)
+    )  # np.ndarray[float64, (N,)]
+    stop, has_prev, h_prev = solve_kernel.integrate_steps(
+        np.ascontiguousarray(grid, dtype=np.float64),
+        np.ascontiguousarray(loads, dtype=np.float64),
+        temps_out,
+        first,
+        cn.free_idx,
+        np.ascontiguousarray(cn.cap_j_per_k[cn.free_idx]),
+        cn.cond_a,
+        cn.cond_b,
+        g,
+        q_max,
+        cn.rad_a,
+        cn.rad_b,
+        SIGMA_W_PER_M2_K4 * cn.rad_af,
+        hist.temps_prev is not None,
+        prev,
+        float(hist.h_prev),
+        float(cfg.residual_tol_w),
+        _ROUNDOFF_FACTOR,
+        float(cfg.step_tol_k),
+        float(cfg.max_step_k),
+        int(cfg.max_iterations_per_step),
+        float(cfg.bdf2_max_step_ratio),
+    )
+    hist.temps_prev = prev if has_prev else None
+    hist.h_prev = h_prev
+    return int(stop)
+
+
+def _integrate_compiled(
+    cn: CompiledNetwork,
+    schedule: LoadSchedule,
+    grid: FloatArray,
+    loads: FloatArray,
+    temps_out: FloatArray,
+    hist: _History,
+    cfg: IntegratorConfig,
+) -> None:
+    """Fill temps_out with the compiled kernel, handing failed steps to ``_advance``.
+
+    Inputs: cn (CompiledNetwork) without switches; schedule (LoadSchedule); grid
+    (FloatArray (S + 1,)), s; loads (FloatArray (S + 1, N)), W; temps_out (FloatArray
+    (S + 1, N)), row 0 holds the start, rows 1 onward are written; hist (_History),
+    updated in place; cfg (IntegratorConfig).
+    Outputs: None.
+    Notes: the kernel runs until a step does not converge, has a singular matrix or a
+    non-finite update. That step is made by ``_advance`` (splits and least squares, a
+    RuntimeError after ``max_split_depth``), from a copy of the previous row so that
+    ``hist.temps_prev`` never aliases the output. The kernel then continues after it with
+    the history ``_advance`` left. The result equals the Python path up to the round-off
+    of the linear solve.
+    """
+    g, q_max = link_conductances(cn, ())
+    n_out = grid.size
+    first = 1
+    while first < n_out:
+        stop = _kernel_steps(cn, grid, loads, temps_out, first, hist, g, q_max, cfg)
+        if stop >= n_out:
+            return
+        t0, t1 = float(grid[stop - 1]), float(grid[stop])
+        temps_n = temps_out[stop - 1].copy()  # np.ndarray[float64, (N,)]
+        temps_out[stop] = _advance(cn, schedule, temps_n, hist, t0, t1, loads[stop], 0, cfg)
+        first = stop + 1
 
 
 def _prepare(
@@ -536,6 +663,28 @@ def solve_transient(
         orbits_run=0,
         cycle_error_k=0.0,
     )
+
+
+def warm_up(cfg: IntegratorConfig) -> bool:
+    """Compile (or load from the cache) the time-step kernel in this process.
+
+    Inputs: cfg (IntegratorConfig): the settings the cases will use.
+    Outputs: bool: True when the compiled kernel ran; False without Numba (or with the
+        test hook set), in which case nothing is integrated.
+    Notes: a three-step transient of one node with a conductor and a radiation link to a
+        boundary node: the argument types of the kernel are those of every production
+        call, so no later call compiles again.
+    """
+    if accel.kernel_name() != accel.KERNEL_COMPILED:
+        return False
+    net = Network(
+        (Node("n", 1000.0, False, 300.0), Node("b", 0.0, True, 290.0)),
+        (Conductor("nb", "n", "b", 1.0, None),),
+        (RadLink("rad:n:b", "n", "b", 0.01),),
+    )
+    schedule = LoadSchedule(np.array([0.0]), np.array([[1.0, 0.0]]), None)
+    solve_transient(net, schedule, np.array([300.0, 290.0]), 30.0, 10.0, cfg)
+    return True
 
 
 @dataclass(slots=True, frozen=True)

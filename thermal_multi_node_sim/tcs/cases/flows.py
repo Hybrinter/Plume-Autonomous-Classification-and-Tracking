@@ -33,6 +33,10 @@ Non-obvious behaviour:
       flow (half the sum of the absolute terms). For a steady state it is rounding; for
       a repeating orbit it is the cycle tolerance and the time-step error (rule E1).
     - A transient has no heat-flow page (spec 4.1): ``case_flows`` raises ValueError.
+    - ``write_heatflow_files`` reuses the assemblers it is given (those of the solve, whose
+      views and loads are cached) and builds one, with the view store it is given, for
+      any other environment. The values do not depend on which: an assembler is
+      deterministic and its caches hold exact results.
 
 Classes: CaseFlows. Functions: orbit_flows, bound_flows, case_flows, node_balance,
 heatflow_solutions, write_heatflow_files.
@@ -59,6 +63,7 @@ from ..types import SIGMA_W_PER_M2_K4, ZERO_C_K, BoolArray, FloatArray, Life, Ne
 from .assemble import Assembler, EnvSetup
 from .bounds import BoundSolve, envelope_samples
 from .energy import link_flows, time_mean
+from .envload import ViewStore
 from .point import Point
 from .solve_case import (
     BoundSolution,
@@ -368,6 +373,8 @@ def write_heatflow_files(
     setups: Mapping[str, EnvSetup],
     source: PageSource,
     flux: str | None,
+    assemblers: Mapping[str, Assembler],
+    views: ViewStore,
 ) -> list[Path]:
     """Write the flow table and the page of every flux set of the given cases.
 
@@ -375,19 +382,21 @@ def write_heatflow_files(
         solutions (Sequence[CaseSolution]): the cases to write (``heatflow_solutions`` in
         a run); setups (Mapping[str, EnvSetup]): environment name -> setup; source
         (PageSource): the resolved data of the pages; flux (str | None): only this flux
-        set of a bound.
+        set of a bound; assemblers (Mapping[str, Assembler]): environment name -> an
+        assembler of this process to reuse (those of the solve); views (ViewStore): the
+        view store of an assembler built here.
     Outputs: list[Path] written, into ``case_dir(run_dir, id)``.
-    Notes: one ``Assembler`` and one page base per environment, built here in this
-        process; a failed case writes nothing; raises ValueError for a transient.
+    Notes: one ``Assembler`` (given or built here) and one page base per environment; a
+        failed case writes nothing; raises ValueError for a transient.
     """
-    assemblers: dict[str, Assembler] = {}
+    used: dict[str, Assembler] = dict(assemblers)
     bases: dict[str, JsonObj] = {}
     written: list[Path] = []
     for solution in solutions:
         env = solution.case.environment or ""
-        if env not in assemblers:
-            assemblers[env] = Assembler(setups[env])
-        for flows in case_flows(assemblers[env], solution, flux):
+        if env not in used:
+            used[env] = Assembler(setups[env], views)
+        for flows in case_flows(used[env], solution, flux):
             if env not in bases:
                 bases[env] = source.base(env)
             folder = case_dir(run_dir, solution.case.id)

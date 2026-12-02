@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup, periodic_interp, periodic_mean
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import Point
 from tcs.cases.schedule import node_power
 from tcs.types import Life
@@ -18,7 +19,7 @@ Bench = tuple[Path, Path, Path]
 
 def test_chain_network_and_loads(chain_setup: EnvSetup, chain_points: dict[str, Point]) -> None:
     """Nodes, conductors and the power schedule of the chain bench."""
-    asm = Assembler(chain_setup)
+    asm = Assembler(chain_setup, ViewStore())
     prob = asm.problem(chain_points["orb_0"], True)
     net = prob.network
     assert net.node_names() == ("a", "b", "sink", "space")
@@ -36,7 +37,7 @@ def test_boundary_temperature_follows_the_side(
     chain_setup: EnvSetup, chain_points: dict[str, Point]
 ) -> None:
     """The sink is at its high value for a high flux set and its low value for a low one."""
-    asm = Assembler(chain_setup)
+    asm = Assembler(chain_setup, ViewStore())
     high = chain_points["st_0"]
     low = dataclasses.replace(high, flux="bench_low")
     sink_high = asm.network(high).nodes[2]
@@ -52,7 +53,7 @@ def test_plate_absorbs_in_ratio_of_absorptances(
     plate_setup: EnvSetup, plate_points: dict[str, Point]
 ) -> None:
     """A sunlit plate at bol and eol absorbs in the ratio of the absorptances."""
-    asm = Assembler(plate_setup)
+    asm = Assembler(plate_setup, ViewStore())
     point = plate_points["st_90"]
     bol = asm.problem(point, False)
     eol = asm.problem(dataclasses.replace(point, life=Life.EOL), False)
@@ -70,13 +71,13 @@ def test_absorptions_by_life(
     corner_points: dict[str, Point],
 ) -> None:
     """A finish that ages absorbs differently at bol and eol; one that does not, equally."""
-    asm = Assembler(plate_setup)
+    asm = Assembler(plate_setup, ViewStore())
     point = plate_points["st_90"]
     sol_bol, ir_bol = asm.absorptions(point)
     sol_eol, ir_eol = asm.absorptions(dataclasses.replace(point, life=Life.EOL))
     assert not np.array_equal(sol_bol.to_nodes, sol_eol.to_nodes)
     assert np.array_equal(ir_bol.to_nodes, ir_eol.to_nodes)
-    grey = Assembler(corner_setup)
+    grey = Assembler(corner_setup, ViewStore())
     cpoint = corner_points["st_60"]
     a_bol = grey.absorptions(cpoint)[0]
     a_eol = grey.absorptions(dataclasses.replace(cpoint, life=Life.EOL))[0]
@@ -88,7 +89,7 @@ def test_flux_bands_need_no_schedule(
     corner_setup: EnvSetup, corner_points: dict[str, Point]
 ) -> None:
     """flux_bands works without a schedule and equals the bands of the scheduled point."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     point = corner_points["st_60"]
     bare = dataclasses.replace(point, schedule=None, duty=None)
     a = asm.flux_bands(point)
@@ -103,7 +104,7 @@ def test_steady_problem_adds_mode_power(
     corner_setup: EnvSetup, corner_points: dict[str, Point]
 ) -> None:
     """steady_problem: environment loads plus the constant power of the mode, no schedule."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     point = dataclasses.replace(corner_points["st_60"], schedule=None, duty=None)
     _, solar, albedo, earth_ir, e3 = asm.flux_bands(point)
     env_loads = np.max(solar + albedo + earth_ir, axis=0)
@@ -124,7 +125,7 @@ def test_incident_cache_holds_a_hot_bound(
     corner_setup: EnvSetup, corner_points: dict[str, Point]
 ) -> None:
     """11 betas for 3 flux sets stay in the incident cache."""
-    asm = Assembler(corner_setup)
+    asm = Assembler(corner_setup, ViewStore())
     base = corner_points["st_60"]
     first = asm.incident(base)
     for flux in ("high_albedo", "high_combined", "high_olr"):

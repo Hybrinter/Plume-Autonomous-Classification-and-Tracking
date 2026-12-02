@@ -4,7 +4,7 @@ Status: implemented; revision 3 records the points where the implementation diff
 (section 13). Revision 2 worked in the review comments of 2026-12-01.
 Date: 2026-12-01; revision 3: 2026-12-02.
 Scope: the folder `thermal_multi_node_sim/` (the tool `thermal.py`, package `tcs/`).
-Companion: `geometry_trace_speedup_spec.md` (the speed of the geometry trace; a separate
+Companion: `speedup_spec.md` (the speed of the trace, the solves and the run; a separate
 change).
 
 This document says what the owner wants to change and what the tool does today. A plan
@@ -643,13 +643,22 @@ Measured, README, 4-core machine: geometry trace about 550 s when not cached; al
 tables and charts 406 s with the trace cached. Measured, owner's laptop, 16 workers,
 nothing cached: 1349 s in total; the file does not split it.
 
-Estimates, not measured: one orbit of integration costs at most about 0.3 s on one core
-(from the 406 s and the solve counts). One repeating-orbit case is then a few seconds;
-a settling run of 50 orbits about 15 s; a bound case milliseconds. The solves of a case
-file of ten to twenty cases are well under a minute. After this change the geometry
-trace is the cost that remains for a design change that moves a surface. Changes of
-finishes, conductances, masses, power, schedules, boundary temperatures and flux sets
-reuse the cached trace.
+Estimates made before the implementation, not measured: one orbit of integration costs
+at most about 0.3 s on one core (from the 406 s and the solve counts). One
+repeating-orbit case is then a few seconds; a settling run of 50 orbits about 15 s; a
+bound case milliseconds. The solves of a case file of ten to twenty cases are well under
+a minute. The estimate of a bound case was wrong: a hot bound needs the incident
+loads at each beta of its search and for each flux set, and as first built it took
+seconds, not milliseconds (`speedup_spec.md` section 3).
+
+Measured with the tool as it is now, after the change of `speedup_spec.md` (desktop,
+12 cores, Linux, compiled kernels; `../README.md` "Run times" has the full table): the
+19 cases of `cases/baseline.json` take 4.56 s on one core; a hot bound 0.7 s to 0.8 s;
+the 7 `orbit` cases 0.65 s together; the 72 h transient 0.48 s. A `run --no-charts` of
+the baseline takes 9.3 s with the geometry not cached (trace phase 4.2 s, solve 4.1 s)
+and 6.8 s with the geometry cached. The trace is no longer the cost that dominates a
+design change that moves a surface. Changes of finishes, conductances, masses, power,
+schedules, boundary temperatures and flux sets reuse the cached trace.
 
 ## 11. Decisions made by the owner
 
@@ -669,7 +678,7 @@ reuse the cached trace.
 | Accuracy | Full accuracy only; no quick mode. |
 | Settle tolerance | 0.1 K. |
 | Numerical settings | One configuration file per part of the tool, in `configs/`. |
-| Geometry speed | A separate change; step 1 (a process pool over surfaces) now, later steps after a measurement. |
+| Geometry speed | A separate change; step 1 (a process pool over surfaces) now, later steps after a measurement. The later decisions are in `speedup_spec.md` section 2; the process pool over surfaces was not made (its section 11). |
 
 ## 12. Open points
 
@@ -724,7 +733,8 @@ and `README.md` describe the result.
    (name, file, SHA-256) and the list of case results is `case_results`. `seconds` holds
    `total`, `trace`, `solve` and `report`. `bound_loads` holds, for each hot bound and
    flux set, the two load totals of section 3.1 (`envelope_total_w`,
-   `instant_total_w`).
+   `instant_total_w`). The change of `speedup_spec.md` made `run.json` `tcs-run/3`: it
+   adds `solve_processes`, `kernels` (`solve`, `trace`) and `charts_drawn`.
 8. Rules O2 and O4 of `DESIGN.md` 5.14 are removed. A surface without a finish is a
    missing key (S2), not O2. O4 (the coating table) has no subject.
 9. `like`. Section 4.1 said that a transient takes every point field it does not write.
@@ -743,10 +753,15 @@ and `README.md` describe the result.
     S5.
 13. Heat-flow files. Of a bound case: one pair per flux set, `flows_<flux>.csv` and
     `heatflow_<flux>.html`. Of an `orbit` case: `flows.csv` and `heatflow.html`. Both in
-    `cases/<case id>/`. `heatflow` takes a bound or an `orbit` case only, and its
-    `--workers` defaults to 1.
-14. `check` accepts `--workers` for a uniform command line, but the trace runs in one
-    process until the change of `geometry_trace_speedup_spec.md` is made.
+    `cases/<case id>/`. `heatflow` takes a bound or an `orbit` case only. Its
+    `--workers` defaulted to 1; since the change of `speedup_spec.md` it has the default
+    of the other commands (item 14).
+14. `--workers`. `check` first accepted `--workers` for a uniform command line only; the
+    trace ran in one process. Since the change of `speedup_spec.md`, `--workers` is the
+    number of trace threads in `check`, `run`, `heatflow` and `diff`; `run` and
+    `heatflow` also use it as the size of the solve pool, which they start only when
+    they solve 20 cases or more and `--workers` is above 1. The default is the
+    environment variable `TCS_WORKERS`, else half the logical processors, at least 1.
 15. Orientation. The orientation of a free environment in the installed case file
     `cases/baseline.json` is `{"x": "ram", "z": "nadir"}`, index 0, the identity, as a
     placeholder (open point 2). The LVLH convention of the tool is +x ram, +y starboard,

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup
 from tcs.cases.bounds import bound_fluxes
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import schedule_duty
 from tcs.cases.settle import Stopped
 from tcs.cases.solve_case import (
@@ -50,7 +51,7 @@ def _solve_all(
     state: dict[str, float] | None = None,
 ) -> dict[str, CaseSolution]:  # fmt: skip
     """Solve the cases in file order (they are written in a valid order)."""
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     out: dict[str, CaseSolution] = {}
     for cid, case in cases.items():
         out[cid] = solve_case(asm, case, configs, out, state)
@@ -119,7 +120,7 @@ def test_orbit_and_transient_starts(chain_setup: EnvSetup, configs: Configs) -> 
 def test_reference_failure_blocks_the_transient(chain_setup: EnvSetup, configs: Configs) -> None:
     """A Failed or unconverged reference gives Failed with blocked_by, without a solve."""
     cases = _cases(ORBIT, _tr("t", {"end_of": "o"}, {"until_settled": {"reference": "o"}}))
-    asm = Assembler(chain_setup)
+    asm = Assembler(chain_setup, ViewStore())
     deps: dict[str, CaseSolution] = {"o": Failed(cases["o"], "boom", None)}
     res = solve_case(asm, cases["t"], configs, deps, None)
     assert isinstance(res, Failed) and res.blocked_by == "o" and "'o'" in res.error
@@ -143,7 +144,7 @@ def test_solver_errors_become_failed(chain_setup: EnvSetup, configs: Configs) ->
         configs.integrator, max_iterations_per_step=1, max_split_depth=0, max_step_k=1e-3
     )
     stiff = dataclasses.replace(configs, integrator=tight)
-    asm = Assembler(chain_setup)
+    asm = Assembler(chain_setup, ViewStore())
     res = solve_case(asm, cases["hot"], stiff, {}, None)
     assert isinstance(res, Failed) and res.blocked_by is None
     assert "did not converge" in res.error

@@ -5,7 +5,8 @@ import dataclasses
 import time
 from pathlib import Path
 
-from tcs.geometry.cache import GeometrySettings, compute_geometry
+from tcs.cases.envload import ViewStore
+from tcs.geometry.cache import GeometrySettings
 from tcs.geometry.place import place
 from tcs.inputs.load import load_inputs
 from tcs.inputs.load_json import Json, parse_json
@@ -14,6 +15,7 @@ from tcs.resolve.diff import NOT_LISTED, ChangeKind, Group
 from tcs.resolve.diff_resolved import compare_resolved, numerics_note
 from tcs.resolve.resolved import resolved_json
 from tcs.settings import Configs
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -233,9 +235,11 @@ def _resolve(graph_path: Path, configs: Configs) -> Json:
     env = inputs.environments[0]
     placed = place(graph, env, "operating")
     settings = GeometrySettings(4000, geometry.ray_seed, 200)
-    geo = compute_geometry(placed.kernel(), settings)
+    geo = geometry_of(placed.kernel(), settings)
     hashes = ("a" * 64, "b" * 64)
-    result = build_resolved(graph, env, study, placed, geo, hashes, geometry, configs.loads)
+    result = build_resolved(
+        graph, env, study, placed, geo, hashes, geometry, configs.loads, ViewStore()
+    )
     value, error = parse_json(resolved_json(result.resolved))
     assert error is None
     return value

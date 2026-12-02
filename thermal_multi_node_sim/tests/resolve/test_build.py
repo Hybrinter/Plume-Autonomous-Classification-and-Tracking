@@ -16,18 +16,21 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tcs.geometry.cache import GeometryResult, GeometrySettings, compute_geometry
+from tcs.cases import envload
+from tcs.geometry.cache import GeometryResult, GeometrySettings
 from tcs.geometry.place import PlacedGeometry, place
 from tcs.inputs.env_schema import Environment
 from tcs.inputs.graph_schema import Graph
 from tcs.inputs.load import load_environment, load_graph, load_study
 from tcs.inputs.load_config import DEFAULT_CONFIG_DIR, load_configs
 from tcs.inputs.study_schema import Study
+from tcs.resolve import build
 from tcs.resolve.build import BuildResult, build_resolved, poses_used, reference_points
 from tcs.resolve.refloads import flux_params, g8_findings
 from tcs.resolve.resolved import resolved_json
 from tcs.settings import Configs
 from tcs.types import Severity
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 TOL = 0.01
@@ -75,9 +78,9 @@ def _build(
 ) -> BuildResult:
     """build_resolved with fixed hashes and the installed configuration."""
     cfg = _configs()
-    return build_resolved(
-        graph, env, study, placed, geo, ("g" * 64, "e" * 64), cfg.geometry, cfg.loads
-    )
+    hashes = ("g" * 64, "e" * 64)
+    store = envload.ViewStore()
+    return build_resolved(graph, env, study, placed, geo, hashes, cfg.geometry, cfg.loads, store)
 
 
 @functools.cache
@@ -88,7 +91,7 @@ def _traced(
     graph, on, tr, _ = _inputs()
     env = on if env_name == "on_facility" else tr
     placed = place(graph, env, pose)
-    return placed, compute_geometry(placed.kernel(), GeometrySettings(rays, 20261125, dirs))
+    return placed, geometry_of(placed.kernel(), GeometrySettings(rays, 20261125, dirs))
 
 
 @functools.cache
@@ -229,3 +232,35 @@ def test_same_inputs_same_bytes() -> None:
     a = resolved_json(_build(graph, tr, study, placed, geo).resolved)
     b = resolved_json(_build(graph, tr, study, placed, geo).resolved)
     assert a == b
+
+
+@pytest.mark.parametrize("orientation", [0, 5])
+def test_one_view_and_exchange_per_reference_frame(
+    orientation: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """prepare_view and exchange_for run once per distinct reference frame."""
+    graph, _, tr, study = _inputs()
+    assert tr.reference_loads is not None
+    ref = dataclasses.replace(tr.reference_loads, orientation=orientation)
+    env = dataclasses.replace(tr, reference_loads=ref)
+    placed, geo = _traced("transfer", "stowed", 4000, 300)
+    calls: list[str] = []
+    view, exchange = envload.prepare_view, build.exchange_for
+
+    def counted_view(*args: object) -> object:
+        """Count and build."""
+        calls.append("view")
+        return view(*args)  # type: ignore[arg-type]
+
+    def counted_exchange(*args: object) -> object:
+        """Count and build."""
+        calls.append("exchange")
+        return exchange(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(envload, "prepare_view", counted_view)
+    monkeypatch.setattr(build, "exchange_for", counted_exchange)
+    rows = _build(graph, env, study, placed, geo).resolved.reference_loads
+    frames = len(reference_points(env))
+    assert frames == (2 if orientation else 1)
+    assert sorted(calls) == ["exchange"] * frames + ["view"] * frames
+    assert {row.orientation for row in rows} == ({0, orientation} if orientation else {0})

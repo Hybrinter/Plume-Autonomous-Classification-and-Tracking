@@ -13,14 +13,44 @@ TraceSettings
     before casting, and chunks only split the casting.
 TraceResult
     Ids, areas, raw and final matrices, back hits, closure diagnostics.
+TracePlan, TraceRow
+    Everything the rows need (validated inputs, scene, packed scene, candidate lists),
+    and the integer tallies of one emitting surface.
 
 Functions
 ---------
-trace
-    Casts ``rays_per_surface`` diffuse rays from area-uniform starts (starts inside holes
-    rejected) of every emitting surface and tallies the first hit: front side -> that
-    surface, nothing -> escaped, back side -> a back hit for the (source, struck) pair,
-    credited to nothing. Then calls ``close_view_factors``.
+The trace of a placed geometry is ``prepare_trace``, then ``trace_row`` for every
+surface (in any order, on any thread), then ``assemble_trace`` with the rows in index
+order (``geometry.jobs.compute_jobs`` does this). It casts ``rays_per_surface`` diffuse
+rays from area-uniform starts (starts inside holes rejected) of every emitting surface
+and tallies the first hit: front side -> that surface, nothing -> escaped, back side ->
+a back hit for the (source, struck) pair, credited to nothing. Then
+``close_view_factors``. A flat surface cannot strike itself; a cylinder of side IN can.
+The result is deterministic for a seed and independent of ``chunk_rays``.
+
+prepare_trace
+    The validation of the inputs (its ValueErrors), areas, ``receive_only``, the scene,
+    the packed scene and the candidate lists.
+trace_row, trace_row_numpy, trace_row_compiled
+    The tallies of one emitting surface. ``trace_row`` chooses the implementation with
+    ``accel.kernel_name()`` at each call. The numpy one is the loop body of the trace
+    before the compiled kernels, unchanged (``chunk_rays`` acts on it only). The
+    compiled one draws the same numbers with numpy in the same order, but in blocks of
+    ``_BLOCK`` rays (``kept_start_uniforms`` replays the rounds of ``sample_starts``
+    and keeps only the numbers of the kept starts; the direction numbers follow block
+    by block), and passes each block to ``kernels.trace_rays``, which builds the
+    directions (and a rectangle's starts) and finds the first hits among the
+    candidates; a row holds 16 bytes per ray plus one block. It imports the kernel
+    module at its first call, so importing this module never imports Numba. A
+    receive-only row is all zero. Rows share no mutable state: they can run in threads.
+TRACE_VERSION
+    Part of every geometry cache key; 3 since the compiled row kernels.
+kept_start_uniforms
+    The uniform pairs of the starts that ``sample_starts`` keeps, drawn in blocks.
+trace_candidates
+    Number of candidate surfaces of a row (0 for a receive-only surface), a cost measure.
+assemble_trace
+    The rows to a TraceResult: counts over rays, back-hit pairs, closure.
 close_view_factors
     Reciprocity and closure of the raw matrix: (a) make ``G = A_i F_ij`` symmetric over
     the emitting block with the variance-weighted mean
@@ -37,25 +67,35 @@ close_view_factors
     ``F_np = A_p F_pn / A_n`` with the near-near block zero and the rest escaped; a
     negative escaped share is clipped to zero and the row renormalised, the value before
     clipping is kept for rule G6.
+
+Satisfies: speed-up spec 4.1, 4.2 items 1 and 4.
 """
 
 import hashlib
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
 
+from .. import accel
 from ..types import BoolArray, FloatArray
-from .raycast import build_scene, cast
-from .sampling import cosine_directions, sample_starts
-from .shapes import Surface, surface_area
+from .holes import in_any_hole
+from .packed import PackedScene, candidate_lists, pack_scene
+from .raycast import Scene, build_scene, cast
+from .sampling import _MAX_REJECTION_ROUNDS, cosine_directions, sample_starts, sample_uniform
+from .shapes import ShapeKind, Surface, surface_area
 
 IntArray = npt.NDArray[np.int64]
 
-TRACE_VERSION: int = 2
+TRACE_VERSION: int = 3
+"""Version of the trace in the geometry cache key. 3: the rows of the compiled kernels
+(their counts can differ from those of version 2 by a few rays per geometry); a new
+version gives every geometry a new key, so files of an older version are never read."""
 _RECIP_TOL: float = 1e-12
 _MAX_ITER: int = 10000
+_BLOCK: int = 65536  # rays per kernel call of a compiled row
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +103,8 @@ class TraceSettings:
     """Settings of one trace.
 
     Fields: rays_per_surface (int), >= 1; seed (int), >= 0; chunk_rays (int), rays cast
-    per array operation (memory about 1 kB per ray and surface column), >= 1.
+    per array operation of the numpy kernel (memory about 1 kB per ray and surface
+    column), >= 1; the compiled kernel makes no such arrays and ignores it.
     """
 
     rays_per_surface: int
@@ -221,15 +262,45 @@ def close_view_factors(raw: FloatArray, areas: FloatArray, receive_only: BoolArr
     )
 
 
-def trace(surfaces: tuple[Surface, ...], settings: TraceSettings) -> TraceResult:
-    """Compute the view factors of a placed geometry by Monte Carlo ray casting.
+@dataclass(frozen=True, slots=True, eq=False)
+class TracePlan:
+    """Everything the rows of one trace need; read-only, shared by the row calls.
+
+    Fields: surfaces (tuple[Surface, ...]); settings (TraceSettings); ids (tuple[str,
+    ...]); areas (FloatArray, (S,)), m^2; receive_only (BoolArray, (S,)); scene (Scene);
+    packed (PackedScene); candidates (tuple[IntArray, ...]), per surface, ascending.
+    """
+
+    surfaces: tuple[Surface, ...]
+    settings: TraceSettings
+    ids: tuple[str, ...]
+    areas: FloatArray  # np.ndarray[float64, (S,)]
+    receive_only: BoolArray  # np.ndarray[bool, (S,)]
+    scene: Scene
+    packed: PackedScene
+    candidates: tuple[IntArray, ...]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class TraceRow:
+    """Integer tallies of the rays of one emitting surface.
+
+    Fields: counts (IntArray, (S + 1,)), rays whose first hit is the front of surface j,
+    last entry escaped; backs (IntArray, (S,)), rays whose first hit is the back of j.
+    """
+
+    counts: IntArray  # np.ndarray[int64, (S + 1,)]
+    backs: IntArray  # np.ndarray[int64, (S,)]
+
+
+def prepare_trace(surfaces: tuple[Surface, ...], settings: TraceSettings) -> TracePlan:
+    """Validate the inputs of a trace and build what its rows share.
 
     Inputs: surfaces (tuple[Surface, ...]), unique ids, positive areas; settings
     (TraceSettings).
-    Outputs: TraceResult.
-    Notes: raises ValueError for duplicate ids, a non-positive area, no emitting
-    surface, or bad settings. A flat surface cannot strike itself; a cylinder of side IN
-    can. Deterministic for a seed and independent of ``chunk_rays``.
+    Outputs: TracePlan.
+    Notes: raises ValueError, checked in this order: duplicate ids, bad settings, a
+    non-positive area, no emitting surface, then those of ``build_scene``.
     """
     ids = tuple(s.id for s in surfaces)
     if len(set(ids)) != len(ids):
@@ -244,31 +315,187 @@ def trace(surfaces: tuple[Surface, ...], settings: TraceSettings) -> TraceResult
     if bool(np.all(receive_only)):
         raise ValueError("geometry has no emitting surface")
     scene = build_scene(surfaces)
-    n_s = len(surfaces)
+    return TracePlan(
+        surfaces=surfaces,
+        settings=settings,
+        ids=ids,
+        areas=areas,
+        receive_only=receive_only,
+        scene=scene,
+        packed=pack_scene(scene),
+        candidates=candidate_lists(surfaces),
+    )
+
+
+def trace_row_numpy(plan: TracePlan, i: int) -> TraceRow:
+    """Tallies of emitting surface i with the numpy kernel (``cast`` per chunk).
+
+    Inputs: plan (TracePlan); i (int), surface index.
+    Outputs: TraceRow (all zero for a receive-only surface).
+    Notes: the loop body of the trace before the compiled kernels, unchanged.
+    """
+    settings, scene, surf = plan.settings, plan.scene, plan.surfaces[i]
+    n_s = scene.n_surfaces
     n = settings.rays_per_surface
-    counts = np.zeros((n_s, n_s + 1), dtype=np.float64)  # np.ndarray[float64, (S, S + 1)]
-    backs = np.zeros((n_s, n_s), dtype=np.float64)  # np.ndarray[float64, (S, S)]
-    for i, surf in enumerate(surfaces):
-        if surf.receive_only:
-            continue
-        rng = np.random.default_rng([settings.seed, surface_seed_word(surf.id)])
-        points, normals = sample_starts(surf, n, rng)
-        dirs = cosine_directions(normals, rng.random((n, 2)))  # np.ndarray[float64, (n, 3)]
-        for start in range(0, n, settings.chunk_rays):
-            stop = min(n, start + settings.chunk_rays)
-            hit, front = cast(scene, points[start:stop], dirs[start:stop], i)
-            target = np.where(front, hit, n_s)[(hit < 0) | front]  # escaped or front
-            counts[i] += np.bincount(target, minlength=n_s + 1)
-            backs[i] += np.bincount(hit[(hit >= 0) & ~front], minlength=n_s)
+    counts = np.zeros(n_s + 1, dtype=np.int64)  # np.ndarray[int64, (S + 1,)]
+    backs = np.zeros(n_s, dtype=np.int64)  # np.ndarray[int64, (S,)]
+    if surf.receive_only:
+        return TraceRow(counts=counts, backs=backs)
+    rng = np.random.default_rng([settings.seed, surface_seed_word(surf.id)])
+    points, normals = sample_starts(surf, n, rng)
+    dirs = cosine_directions(normals, rng.random((n, 2)))  # np.ndarray[float64, (n, 3)]
+    for start in range(0, n, settings.chunk_rays):
+        stop = min(n, start + settings.chunk_rays)
+        hit, front = cast(scene, points[start:stop], dirs[start:stop], i)
+        target = np.where(front, hit, n_s)[(hit < 0) | front]  # escaped or front
+        counts += np.bincount(target, minlength=n_s + 1)
+        backs += np.bincount(hit[(hit >= 0) & ~front], minlength=n_s)
+    return TraceRow(counts=counts, backs=backs)
+
+
+def trace_row_compiled(plan: TracePlan, i: int) -> TraceRow:
+    """Tallies of emitting surface i with the compiled kernel.
+
+    Inputs: plan (TracePlan); i (int), surface index.
+    Outputs: TraceRow (all zero for a receive-only surface).
+    Notes: the random numbers are those of ``trace_row_numpy``, drawn in blocks
+    (``kept_start_uniforms``, then the direction numbers per block of ``_BLOCK`` rays);
+    the starts are ``sample_uniform`` of the kept numbers, built in the kernel for a
+    rectangle and in numpy per block otherwise. The kernel builds the directions and
+    tests the candidates of surface i only. Peak memory of a row: the kept numbers
+    (16 bytes per ray) and one block. Imports ``kernels`` (and so Numba) at the first
+    call.
+    """
+    from . import kernels  # lazy: only the compiled path imports Numba
+
+    settings, surf = plan.settings, plan.surfaces[i]
+    n_s = plan.scene.n_surfaces
+    n = settings.rays_per_surface
+    counts = np.zeros(n_s + 1, dtype=np.int64)  # np.ndarray[int64, (S + 1,)]
+    backs = np.zeros(n_s, dtype=np.int64)  # np.ndarray[int64, (S,)]
+    if surf.receive_only:
+        return TraceRow(counts=counts, backs=backs)
+    rng = np.random.default_rng([settings.seed, surface_seed_word(surf.id)])
+    kept = kept_start_uniforms(surf, n, rng)  # np.ndarray[float64, (n, 2)]
+    shape = surf.shape
+    frame = np.zeros((0, 3), dtype=np.float64)  # np.ndarray[float64, (4, 3) or (0, 3)]
+    if shape.kind is ShapeKind.RECT:
+        _, normal = sample_uniform(shape, kept[:1])
+        frame = np.array([shape.corner, shape.edge_u, shape.edge_v, normal[0]])
+    for lo, hi in _blocks(n):
+        uniforms = rng.random((hi - lo, 2))  # np.ndarray[float64, (B, 2)]
+        if frame.shape[0]:
+            kernels.run_trace_rect(
+                plan.packed, frame, kept[lo:hi], uniforms, plan.candidates[i], i, counts, backs
+            )
+        else:
+            points, normals = sample_uniform(shape, kept[lo:hi])
+            kernels.run_trace_rays(
+                plan.packed,
+                np.ascontiguousarray(points),
+                np.ascontiguousarray(normals),
+                uniforms,
+                plan.candidates[i],
+                i,
+                counts,
+                backs,
+            )
+    return TraceRow(counts=counts, backs=backs)
+
+
+def _blocks(total: int) -> list[tuple[int, int]]:
+    """Split ``0:total`` into consecutive blocks of at most ``_BLOCK`` rows.
+
+    Inputs: total (int), >= 0.
+    Outputs: list[tuple[int, int]], half-open ranges in order.
+    Notes: no block has a single row when ``total >= 2`` (the last one is merged into
+    the one before), because numpy's matrix-vector product of one row uses another
+    summation order than that of two or more rows (hole tests).
+    """
+    edges = list(range(0, total, _BLOCK)) + [total]
+    if len(edges) > 2 and edges[-1] - edges[-2] == 1:
+        del edges[-2]
+    return list(zip(edges[:-1], edges[1:], strict=True))
+
+
+def kept_start_uniforms(surface: Surface, n: int, rng: np.random.Generator) -> FloatArray:
+    """The uniform pairs of the starts that ``sample_starts`` keeps, drawn in blocks.
+
+    Inputs: surface (Surface); n (int), >= 0; rng (numpy Generator), consumed in place
+    exactly as ``sample_starts(surface, n, rng)`` consumes it.
+    Outputs: FloatArray, (n, 2): ``sample_uniform(surface.shape, out)`` gives the starts
+    of ``sample_starts`` in their order.
+    Notes: the batches (``max(n - have, 64)`` pairs per round) are those of
+    ``sample_starts``; each batch is drawn in blocks, and successive ``rng.random``
+    calls give the numbers of one call. Hole tests run per block (at least two rows,
+    see ``_blocks``) on the ``sample_uniform`` points, which are computed row by row.
+    A batch is drawn to its end even once ``n`` starts are kept. Raises the ValueError
+    of ``sample_starts`` when the holes leave (almost) nothing.
+    """
+    out = np.zeros((n, 2), dtype=np.float64)  # np.ndarray[float64, (n, 2)]
+    have = 0
+    for _ in range(_MAX_REJECTION_ROUNDS):
+        if have >= n:
+            break
+        for lo, hi in _blocks(max(n - have, 64)):
+            r = rng.random((hi - lo, 2))  # np.ndarray[float64, (B, 2)]
+            if have >= n:
+                continue
+            if surface.holes:
+                pts, _ = sample_uniform(surface.shape, r)
+                r = r[~in_any_hole(surface, pts)]
+            take = min(n - have, r.shape[0])
+            out[have : have + take] = r[:take]
+            have += take
+    if have < n:
+        raise ValueError(f"surface {surface.id}: holes cover the surface; remove or shrink them")
+    return out
+
+
+def trace_row(plan: TracePlan, i: int) -> TraceRow:
+    """Tallies of emitting surface i with the kernel set of ``accel.kernel_name()``.
+
+    Inputs: plan (TracePlan); i (int), surface index.
+    Outputs: TraceRow.
+    Notes: the choice is made at each call, so the test hook ``accel.set_disabled``
+    takes effect at once.
+    """
+    if accel.kernel_name() == accel.KERNEL_COMPILED:
+        return trace_row_compiled(plan, i)
+    return trace_row_numpy(plan, i)
+
+
+def trace_candidates(plan: TracePlan, i: int) -> int:
+    """Number of candidate surfaces that the compiled row of surface i tests.
+
+    Inputs: plan (TracePlan); i (int), surface index.
+    Outputs: int, 0 for a receive-only surface (nothing is cast).
+    """
+    if bool(plan.receive_only[i]):
+        return 0
+    return int(plan.candidates[i].shape[0])
+
+
+def assemble_trace(plan: TracePlan, rows: Sequence[TraceRow]) -> TraceResult:
+    """Build the TraceResult from the rows of every surface.
+
+    Inputs: plan (TracePlan); rows (Sequence[TraceRow]), one per surface in index order.
+    Outputs: TraceResult.
+    Notes: what follows the surface loop of the trace before the row split, unchanged;
+    the integer counts become float64 exactly.
+    """
+    n = plan.settings.rays_per_surface
+    counts = np.stack([r.counts for r in rows]).astype(np.float64)  # (S, S + 1)
+    backs = np.stack([r.backs for r in rows]).astype(np.float64)  # (S, S)
     raw = counts / float(n)  # np.ndarray[float64, (S, S + 1)]
     back_pairs = backs / float(n)  # np.ndarray[float64, (S, S)]
     back_total = np.sum(back_pairs, axis=1)  # np.ndarray[float64, (S,)]
     worst = np.where(back_total > 0.0, np.argmax(back_pairs, axis=1), -1).astype(np.int64)
-    closure = close_view_factors(raw, areas, receive_only)
+    closure = close_view_factors(raw, plan.areas, plan.receive_only)
     return TraceResult(
-        ids=ids,
-        areas_m2=areas,
-        receive_only=receive_only,
+        ids=plan.ids,
+        areas_m2=plan.areas,
+        receive_only=plan.receive_only,
         raw=closure.raw,
         final=closure.final,
         back_hit_pairs=back_pairs,
@@ -279,5 +506,5 @@ def trace(surfaces: tuple[Surface, ...], settings: TraceSettings) -> TraceResult
         row_sum_error=closure.row_sum_error,
         reciprocity_error=closure.reciprocity_error,
         rays_per_surface=n,
-        seed=settings.seed,
+        seed=plan.settings.seed,
     )

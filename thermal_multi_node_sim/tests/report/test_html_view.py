@@ -17,8 +17,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tcs.cases.envload import ViewStore
 from tcs.check_cmd import geometry_settings
-from tcs.geometry.cache import load_or_compute
+from tcs.geometry.cache import geometry_key, load_geometry, save_geometry
 from tcs.geometry.checks import static_checks, traced_checks
 from tcs.geometry.place import place
 from tcs.inputs.graph_schema import Provenance
@@ -53,6 +54,7 @@ from tcs.resolve.resolved import (
 )
 from tcs.settings import Configs
 from tcs.types import Finding, Severity
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -381,7 +383,12 @@ def build_example(out_dir: Path, configs: Configs) -> tuple[Path, Path]:
         traced = []
         for pose in poses:
             placed = place(graph, env, pose)
-            geo, _ = load_or_compute(placed.kernel(), settings, ROOT / ".cache")
+            surfaces = placed.kernel()
+            key = geometry_key(surfaces, settings)
+            geo = load_geometry(key, tuple(s.id for s in surfaces), ROOT / ".cache")
+            if geo is None:
+                geo = geometry_of(surfaces, settings)
+                save_geometry(geo, ROOT / ".cache")
             traced.append((placed, geo))
         findings += traced_checks(env, traced, configs.checks.max_back_hit, tol, tol)
         for placed, geo in traced:
@@ -394,6 +401,7 @@ def build_example(out_dir: Path, configs: Configs) -> tuple[Path, Path]:
                 ("0" * 64, "1" * 64),
                 configs.geometry,
                 configs.loads,
+                ViewStore(),
             )
             findings += result.findings
             results.append((env.name, result))

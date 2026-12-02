@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import types
 from pathlib import Path
 
 import pytest
-from tcs.cli import build_parser, main
+from tcs.cli import build_parser, default_workers, main, workers_of
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLED = (
@@ -67,6 +68,17 @@ def test_run_rejects_removed_options(extra: list[str]) -> None:
     """The options of the old run are gone."""
     with pytest.raises(SystemExit):
         build_parser().parse_args(["run", "g.json", "c.json", *extra])
+
+
+def test_no_charts_is_an_option_of_run_only() -> None:
+    """run takes --no-charts (default off); every other command rejects it."""
+    assert build_parser().parse_args(["run", "g.json", "c.json", "--no-charts"]).no_charts
+    assert not build_parser().parse_args(["run", "g.json", "c.json"]).no_charts
+    others = (["check", "g.json"], ["plot", "runs/g/c"], ["heatflow", "g", "c", "--case", "x"],
+              ["diff", "a.json", "b.json"], ["fmt", "f.json"])  # fmt: skip
+    for args in others:
+        with pytest.raises(SystemExit):
+            build_parser().parse_args([*args, "--no-charts"])
 
 
 def test_run_needs_the_case_file() -> None:
@@ -165,3 +177,36 @@ def test_fmt_rewrites(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert main(["fmt", str(path)]) == 0
     assert main(["fmt", "--check", str(path)]) == 0
     assert "rewritten" in capsys.readouterr().out
+
+
+def test_default_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TCS_WORKERS when it is a positive integer, else half the processors, at least 1."""
+    monkeypatch.setattr(os, "cpu_count", lambda: 24)
+    monkeypatch.delenv("TCS_WORKERS", raising=False)
+    assert default_workers() == 12
+    monkeypatch.setenv("TCS_WORKERS", " 3 ")
+    assert default_workers() == 3
+    for bad in ("x", "2.5", "0", "-1", ""):
+        monkeypatch.setenv("TCS_WORKERS", bad)
+        assert default_workers() == 12, bad
+    monkeypatch.setattr(os, "cpu_count", lambda: 1)
+    assert default_workers() == 1
+    monkeypatch.setattr(os, "cpu_count", lambda: None)
+    assert default_workers() == 1
+
+
+def test_workers_of(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A given value wins and is clamped to 1; None takes the default."""
+    monkeypatch.setenv("TCS_WORKERS", "7")
+    assert (workers_of(None), workers_of(3), workers_of(0), workers_of(-2)) == (7, 3, 1, 1)
+
+
+@pytest.mark.parametrize("command", ["check", "run", "heatflow", "diff"])
+def test_workers_help_names_the_trace(command: str) -> None:
+    """Every --workers help text names the trace threads and TCS_WORKERS."""
+    parser = build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices[
+        command
+    ]
+    text = next(a.help for a in sub._actions if "--workers" in a.option_strings)
+    assert text is not None and "trace threads" in text and "TCS_WORKERS" in text

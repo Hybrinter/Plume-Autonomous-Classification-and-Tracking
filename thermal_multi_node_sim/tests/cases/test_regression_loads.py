@@ -14,8 +14,9 @@ from typing import Any
 import numpy as np
 import pytest
 from tcs.cases.assemble import Assembler, EnvSetup
+from tcs.cases.envload import ViewStore
 from tcs.cases.point import Point
-from tcs.geometry.cache import GeometryResult, GeometrySettings, compute_geometry
+from tcs.geometry.cache import GeometryResult, GeometrySettings
 from tcs.geometry.place import PlacedGeometry, place
 from tcs.inputs.env_schema import Environment
 from tcs.inputs.graph_schema import Graph
@@ -23,6 +24,7 @@ from tcs.inputs.load import load_environment, load_graph, load_study
 from tcs.inputs.study_schema import FluxSet, Study
 from tcs.settings import Configs
 from tcs.types import Attitude, Life, Side
+from tests.geometry.serial import geometry_of
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA: dict[str, Any] = json.loads(
@@ -64,7 +66,7 @@ def traced() -> dict[tuple[str, str], Traced]:
         env = load_environment(ROOT / "environments" / f"{p['environment']}.json").value
         assert env is not None
         placed = place(graph, env, p["pose"])
-        out[key] = (graph, env, study, (placed, compute_geometry(placed.kernel(), _settings())))
+        out[key] = (graph, env, study, (placed, geometry_of(placed.kernel(), _settings())))
     return out
 
 
@@ -117,7 +119,7 @@ def test_loads_equal_stored_loads(
     assert study.orbit.albedo_sza_correction == DATA["albedo_sza_correction"]
     assert study.orbit.altitude_m == DATA["altitude_m"]
     setup = EnvSetup(graph, env, _study(study, p), configs, {p["pose"]: geometry})
-    asm = Assembler(setup)
+    asm = Assembler(setup, ViewStore())
     order = [asm.index[name] for name in p["node_names"]]
     assert list(asm.names) == p["node_names"]
     point = _point(p)

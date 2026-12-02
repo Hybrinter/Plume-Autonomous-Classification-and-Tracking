@@ -35,14 +35,14 @@ Non-obvious behaviour:
     - A transient has no heat-flow page (spec 4.1): ``case_flows`` raises ValueError.
 
 Classes: CaseFlows. Functions: orbit_flows, bound_flows, case_flows, node_balance,
-balance_residuals, heatflow_solutions, write_heatflow_files.
+heatflow_solutions, write_heatflow_files.
 
 Satisfies: spec 3.1, 4.1 (``heatflow``), 5.4, 6 (``flows.csv``, ``heatflow*.html``), 9
 (Energy: the balance of a bound case uses the loads of the bound).
 """
 
 import dataclasses
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -393,11 +393,3 @@ def write_heatflow_files(
             folder = case_dir(run_dir, solution.case.id)
             written += write_flow_files(folder, bases[env], flows.page())
     return written
-
-
-def balance_residuals(flows: Collection[CaseFlows]) -> float:
-    """The largest node balance residual of several flow sets.
-
-    Inputs: flows (Collection[CaseFlows]). Outputs: float (0.0 when empty).
-    """
-    return max((max(node_balance(f).values(), default=0.0) for f in flows), default=0.0)

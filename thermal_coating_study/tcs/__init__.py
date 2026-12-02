@@ -1,2 +1,2 @@
-"""Standalone lumped-parameter thermal model for the coating study. Imports nothing
-from the rest of the repository."""
+"""Standalone lumped-parameter thermal simulation of the payload. Imports nothing from
+the rest of the repository."""

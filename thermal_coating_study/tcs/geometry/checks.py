@@ -26,7 +26,8 @@ Traced rules (``traced_checks``, per environment over the poses used):
       naming the surface whose back is struck most.
     - G6 (ERROR): a row sum or reciprocity error above 1e-9, or a near-surface row that
       needs an escaped share below -1e-6; (WARN) the closure moved a factor by more than
-      ``move_tol`` (0.01, 0.03 under ``--quick``), naming the row and column.
+      ``move_tol`` (``geometry_check_tol`` of ``configs/checks.json``), naming the row
+      and column.
     - G7 (WARN): emitting surfaces only (R29): escaped fraction from the map and from the
       trace differ by more than ``g7_tol``.
     - K5 (INFO): a near surface that no payload surface sees with 0.001 or more in any pose.
@@ -359,8 +360,8 @@ def traced_checks(
     """Rules G5, G6, G7 per pose and K5 over all poses of one environment.
 
     Inputs: env (Environment); traced (Sequence[(PlacedGeometry, GeometryResult)]);
-    max_back_hit (float): numerics.max_back_hit; move_tol, g7_tol (float): 0.01, or 0.03
-    under ``--quick``. Outputs: list[Finding].
+    max_back_hit (float): ``max_back_hit`` of ``configs/checks.json``; move_tol, g7_tol
+    (float): ``geometry_check_tol`` of ``configs/checks.json``. Outputs: list[Finding].
     """
     out: list[Finding] = []
     env_obj = f"{env.source}:(geometry)"

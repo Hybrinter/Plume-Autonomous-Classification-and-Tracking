@@ -207,7 +207,7 @@ def test_k5_unseen_near_surface() -> None:
 
 
 def test_example_traced_rules_clean_with_few_rays() -> None:
-    """The example traced with few rays gives no traced finding at the quick thresholds."""
+    """The example traced with few rays gives no traced finding at a 0.03 tolerance."""
     graph, env = _load(RAW_GRAPH, RAW_ENV)
     placed = place(graph, env, "operating")
     geo = compute_geometry(placed.kernel(), GeometrySettings(5000, 3, 500))

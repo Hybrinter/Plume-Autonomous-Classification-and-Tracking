@@ -1,4 +1,4 @@
-"""Shared data types and the interface contract for the thermal coating study.
+"""Shared data types and the interface contract for the thermal simulation of the payload.
 
 This module is the only coupling between the work packages. It holds data only: no
 physics, no I/O. Every other module in ``tcs`` imports from here and from numpy/scipy.

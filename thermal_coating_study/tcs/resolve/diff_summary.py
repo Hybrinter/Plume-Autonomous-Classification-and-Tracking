@@ -1,28 +1,28 @@
-"""``diff`` step 3: the ``summary.csv`` of two runs (spec 5.12 "Separate and comparable",
-5.13).
+"""``diff`` step 3: the ``summary.csv`` of two runs of one case file (spec 5.6, 6).
 
-Rows are matched by (environment, life, case, coating, node). One group per environment,
-life and case (titled ``<environment> / <life> / <case>``), in the order of run ``a``
-then the groups only in run ``b``; inside a group one item per ``<coating> / <node>``.
+Rows are matched by (environment, case, flux set, node). A bound case has one row per flux
+set and node, so its three flux sets are three rows. One group per environment, case and
+flux set (titled ``<environment> / <case> / <flux set>``), in the order of run ``a`` then
+the groups only in run ``b``; inside a group one item per node.
 
-Compared fields: ``t_max_c`` (highest maximum) with its point ``at_max``, ``t_min_c``
-(lowest minimum) with ``at_min``, ``t_steady_max_c``, ``t_steady_min_c``,
-``margin_cold_k``, ``margin_hot_k``.
+Compared fields: ``t_max_c``, ``t_min_c``, ``t_mean_c``, ``t_orbit_mean_c``,
+``margin_cold_k``, ``margin_hot_k`` (``TEMPERATURE_FIELDS``), ``settle_orbit`` and
+``settle_time_h``.
 
 Non-obvious behaviour:
     - Temperatures and margins are compared on an absolute floor only: a change is
       reported when ``|b - a| >= SUMMARY_FLOOR_K`` (0.1 K). A percentage of a temperature
       in deg C has no meaning. Values are written in deg C (temperatures) and K (margins
       and differences).
-    - A point name (``at_max``, ``at_min``) is reported only together with a reported
-      change of its temperature; alone it can switch between two points of nearly the
-      same value.
-    - A value present on one side only (an empty steady value, a margin where only one
-      graph has a limit) is always reported.
+    - ``settle_orbit`` and ``settle_time_h`` are reported whenever they differ: the orbit
+      is a count, and the time follows from it.
+    - A value present on one side only (a margin where only one graph has a limit, a
+      settle orbit where only one run settled) is always reported.
+    - A row on one side only is ADDED or REMOVED with its peaks on one line.
 
 Functions: compare_summaries.
 
-Satisfies: spec 5.12, 5.13 (``diff``: summaries).
+Satisfies: spec 5.6 (``diff``: results), 6 (``summary.csv``).
 """
 
 from collections.abc import Sequence
@@ -31,8 +31,16 @@ from ..report.tables import SummaryRow
 from .diff import ABSENT, ChangeKind, FieldChange, Group, ItemChange
 
 SUMMARY_FLOOR_K: float = 0.1
+TEMPERATURE_FIELDS: tuple[str, ...] = (
+    "t_max_c",
+    "t_min_c",
+    "t_mean_c",
+    "t_orbit_mean_c",
+    "margin_cold_k",
+    "margin_hot_k",
+)
 
-type RowKey = tuple[str, str, str, str, str]
+type RowKey = tuple[str, str, str, str]
 
 
 def _value(value: float | None, unit: str) -> str:
@@ -40,53 +48,73 @@ def _value(value: float | None, unit: str) -> str:
     return ABSENT if value is None else f"{value:.3f} {unit}"
 
 
-def _temp(
-    name: str, a: float | None, b: float | None, unit: str, points: tuple[str, str] | None
-) -> FieldChange | None:
+def _temp(name: str, a: float | None, b: float | None, unit: str) -> FieldChange | None:
     """One temperature or margin change.
 
-    Inputs: name (str); a, b (float | None); unit (str): ``C`` or ``K``; points
-        (tuple[str, str] | None): the point names of ``a`` and ``b``, written next to the
-        values when given. Outputs: FieldChange | None.
+    Inputs: name (str); a, b (float | None); unit (str): ``C`` or ``K``.
+    Outputs: FieldChange | None: None when both are absent or the move is below the floor.
     """
     if a is None and b is None:
         return None
     if a is not None and b is not None and abs(b - a) < SUMMARY_FLOOR_K:
         return None
-    sa, sb = _value(a, unit), _value(b, unit)
-    if points is not None:
-        sa, sb = f"{sa} at {points[0]}", f"{sb} at {points[1]}"
     delta = f"{b - a:+.3f} K" if a is not None and b is not None else ""
-    return FieldChange(name, sa, sb, delta)
+    return FieldChange(name, _value(a, unit), _value(b, unit), delta)
+
+
+def _settle_orbit(a: int | None, b: int | None) -> FieldChange | None:
+    """Change of the settle orbit, whenever it differs. Outputs: FieldChange | None."""
+    if a == b:
+        return None
+    sa = ABSENT if a is None else str(a)
+    sb = ABSENT if b is None else str(b)
+    delta = f"{b - a:+d}" if a is not None and b is not None else ""
+    return FieldChange("settle_orbit", sa, sb, delta)
+
+
+def _settle_time(a: float | None, b: float | None) -> FieldChange | None:
+    """Change of the settle time (h), whenever it differs. Outputs: FieldChange | None."""
+    if a == b:
+        return None
+    sa = ABSENT if a is None else f"{a:.3f} h"
+    sb = ABSENT if b is None else f"{b:.3f} h"
+    delta = f"{b - a:+.3f} h" if a is not None and b is not None else ""
+    return FieldChange("settle_time_h", sa, sb, delta)
+
+
+def _temperatures(row: SummaryRow) -> tuple[float | None, ...]:
+    """Values of ``TEMPERATURE_FIELDS`` of a row, in that order. Outputs: tuple."""
+    return (
+        row.t_max_c,
+        row.t_min_c,
+        row.t_mean_c,
+        row.t_orbit_mean_c,
+        row.margin_cold_k,
+        row.margin_hot_k,
+    )
 
 
 def _changes(a: SummaryRow, b: SummaryRow) -> tuple[FieldChange, ...]:
     """Field changes of two matched summary rows. Outputs: tuple[FieldChange, ...]."""
-    found = [
-        _temp("t_max_c", a.t_max_c, b.t_max_c, "C", (a.at_max, b.at_max)),
-        _temp("t_min_c", a.t_min_c, b.t_min_c, "C", (a.at_min, b.at_min)),
-        _temp("t_steady_max_c", a.t_steady_max_c, b.t_steady_max_c, "C", None),
-        _temp("t_steady_min_c", a.t_steady_min_c, b.t_steady_min_c, "C", None),
-        _temp("margin_cold_k", a.margin_cold_k, b.margin_cold_k, "K", None),
-        _temp("margin_hot_k", a.margin_hot_k, b.margin_hot_k, "K", None),
-    ]
+    values = zip(TEMPERATURE_FIELDS, _temperatures(a), _temperatures(b), strict=True)
+    found = [_temp(name, va, vb, "K" if name.endswith("_k") else "C") for name, va, vb in values]
+    found += [_settle_orbit(a.settle_orbit, b.settle_orbit)]
+    found += [_settle_time(a.settle_time_h, b.settle_time_h)]
     return tuple(f for f in found if f is not None)
 
 
 def _detail(row: SummaryRow) -> str:
     """One-line values of an added or removed row. Outputs: str."""
-    return (
-        f"t_max_c {row.t_max_c:.3f} C at {row.at_max}, t_min_c {row.t_min_c:.3f} C at {row.at_min}"
-    )
+    return f"t_max_c {row.t_max_c:.3f} C, t_min_c {row.t_min_c:.3f} C"
 
 
 def _key(row: SummaryRow) -> RowKey:
-    """Matching key of a row. Outputs: RowKey."""
-    return (row.environment, row.life, row.case, row.coating, row.node)
+    """Matching key of a row: (environment, case, flux set, node). Outputs: RowKey."""
+    return (row.environment, row.case, row.flux, row.node)
 
 
 def _group_name(key: RowKey) -> str:
-    """Group title of a key: ``<environment> / <life> / <case>``. Outputs: str."""
+    """Group title of a key: ``<environment> / <case> / <flux set>``. Outputs: str."""
     return f"{key[0]} / {key[1]} / {key[2]}"
 
 
@@ -96,7 +124,7 @@ def compare_summaries(
     """Compare the summaries of two runs.
 
     Inputs: rows_a, rows_b (Sequence[SummaryRow]): ``read_summary`` of each run.
-    Outputs: tuple[Group, ...]: one group per environment, life and case (module
+    Outputs: tuple[Group, ...]: one group per environment, case and flux set (module
         docstring), every group present (empty when nothing moved).
     """
     by_a = {_key(r): r for r in rows_a}
@@ -105,7 +133,7 @@ def compare_summaries(
     groups: dict[str, list[ItemChange]] = {}
     for key in keys:
         items = groups.setdefault(_group_name(key), [])
-        name = f"{key[3]} / {key[4]}"
+        name = key[3]
         if key not in by_b:
             items.append(ItemChange(ChangeKind.REMOVED, name, (), _detail(by_a[key])))
         elif key not in by_a:

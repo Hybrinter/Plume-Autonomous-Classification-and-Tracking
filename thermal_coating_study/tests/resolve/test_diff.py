@@ -77,3 +77,14 @@ def test_tolerance_lines_list_floors() -> None:
     """The header states the rule and every floor."""
     text = "\n".join(tolerance_lines([TOL, Tolerance("share", "", 0.002)]))
     assert "2 % of |a|" in text and "area 1e-06 m2" in text and "share 0.002" in text
+
+
+def test_absolute_tolerance_has_no_percent() -> None:
+    """A tolerance without the relative rule compares on the floor and writes no percent."""
+    temp = Tolerance("temperature", "C", 0.01, relative=False)
+    assert number_change("temp_c.high", 0.0, 0.005, temp, False) is None
+    change = number_change("temp_c.high", 60.0, 60.5, temp, False)
+    assert change == FieldChange("temp_c.high", "60 C", "60.5 C", "+0.5 C")
+    assert number_change("temp_c.high", 100.0, 101.0, temp, False) is not None
+    text = "\n".join(tolerance_lines([TOL, temp]))
+    assert "Compared on the absolute floor only: temperature." in text

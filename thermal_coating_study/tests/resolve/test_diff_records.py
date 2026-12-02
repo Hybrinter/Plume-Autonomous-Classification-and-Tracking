@@ -17,7 +17,9 @@ def _graph() -> dict[str, Json]:
         "schema": "tcs-graph/1",
         "name": "small",
         "materials": {"al": {"cp_j_per_kg_k": 896.0, "tag": "GIVEN"}},
-        "finishes": {},
+        "finishes": {
+            "white": {"absorptance": {"bol": 0.2, "eol": 0.3}, "emittance": 0.85, "tag": "GIVEN"}
+        },
         "poses": {"operating": {}},
         "power": [{"node": "box", "w": {"imaging": 5.0}, "tag": "GIVEN"}],
         "mount": {"node": "box", "footprint": {"id": "mount_footprint", "z_m": 0.0}},
@@ -31,7 +33,15 @@ def _graph() -> dict[str, Json]:
                     {"material": "al", "mass_kg": 0.5},
                 ],
                 "limits": {"hot_survival_c": 70.0},
-                "surfaces": [{"id": "top", "normal": "+z", "x_m": [0.0, 0.1], "tag": "GIVEN"}],
+                "surfaces": [
+                    {
+                        "id": "top",
+                        "normal": "+z",
+                        "x_m": [0.0, 0.1],
+                        "finish": "white",
+                        "tag": "GIVEN",
+                    }
+                ],
             },
             {"id": "lid", "label": "Lid", "mass": [], "surfaces": []},
         ],
@@ -134,3 +144,32 @@ def test_baseline_edited_copy_reports_exactly_the_edits(edited_graph: Path) -> N
         ("surfaces", "vis_cam_xp", "z_m", "[0.057, 0.087]", "[0.06, 0.087]"),
     }
     assert all(i.kind is ChangeKind.CHANGED for g in groups.values() for i in g.items)
+
+
+def test_finish_absorptance_per_life_and_min_temp() -> None:
+    """A finish reports its life absorptance and a new minimum temperature; a surface its
+    new finish."""
+    a = _graph()
+    b = copy.deepcopy(a)
+    b["finishes"] = {
+        "white": {
+            "absorptance": {"bol": 0.2, "eol": 0.35},
+            "emittance": 0.85,
+            "min_temp_c": -60.0,
+            "tag": "GIVEN",
+        },
+        "black": {"absorptance": 0.95, "emittance": 0.88, "tag": "GIVEN"},
+    }
+    nodes = b["nodes"]
+    assert isinstance(nodes, list) and isinstance(nodes[0], dict)
+    surfaces = nodes[0]["surfaces"]
+    assert isinstance(surfaces, list) and isinstance(surfaces[0], dict)
+    surfaces[0]["finish"] = "black"
+    groups = _groups(a, b)
+    white, black = groups["finishes"].items
+    assert white.item == "white" and white.kind is ChangeKind.CHANGED
+    found = {(f.name, f.a, f.b) for f in white.fields}
+    assert found == {("absorptance.eol", "0.3", "0.35"), ("min_temp_c", "(absent)", "-60.0")}
+    assert black.kind is ChangeKind.ADDED and black.item == "black"
+    surface = groups["surfaces"].items[0]
+    assert [(f.name, f.a, f.b) for f in surface.fields] == [("finish", '"white"', '"black"')]

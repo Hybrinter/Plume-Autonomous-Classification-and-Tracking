@@ -1,4 +1,4 @@
-"""Shared parts of ``diff`` (spec 5.13): the change records, the comparison rule for numbers,
+"""Shared parts of ``diff`` (spec 5.6): the change records, the comparison rule for numbers,
 the JSON access helpers and the Markdown report.
 
 A report is a tuple of ``Section`` (records; resolved graphs; summaries), each a tuple of
@@ -12,6 +12,9 @@ Non-obvious behaviour:
       absolute floor of each quantity (``Tolerance``) decides near zero: a value that goes
       from 0 to below its floor is not reported; a value that goes from 0 to above its floor
       is. The floors are listed in the report header (``tolerance_lines``).
+    - A quantity whose ``Tolerance`` is not ``relative`` (a temperature in deg C, where a
+      percentage has no meaning) is compared on its absolute floor only, and its
+      difference is written without a percentage.
     - In ``sees`` and radiation links a target or link that a resolved graph does not list
       counts as 0 (the resolved graph leaves out view factors below 0.001 and links that
       carry nothing); its side is written "(not listed)".
@@ -24,9 +27,9 @@ Non-obvious behaviour:
 
 Classes: ChangeKind, FieldChange, ItemChange, Group, Section, Tolerance.
 Functions: as_obj, as_list, as_num, as_str, show_json, ordered_union, moved, fmt_value,
-number_change, item_changes_count, render_report, tolerance_lines.
+tol_moved, number_change, item_changes_count, render_report, tolerance_lines.
 
-Satisfies: spec 5.13 (``diff``), 5.16 step 5.
+Satisfies: spec 5.6 (``diff``).
 """
 
 import json
@@ -105,12 +108,15 @@ class Tolerance:
     """Unit and absolute floor of one quantity of the resolved graph.
 
     Inputs: label (str): name in the report header; unit (str): appended to values
-        (empty for a dimensionless share); floor (float): absolute floor in that unit.
+        (empty for a dimensionless share); floor (float): absolute floor in that unit;
+        relative (bool): the 2 percent rule applies as well (default); False compares on
+        the floor only.
     """
 
     label: str
     unit: str
     floor: float
+    relative: bool = True
 
 
 def as_obj(value: Json) -> dict[str, Json]:
@@ -164,6 +170,17 @@ def moved(a: float, b: float, floor: float) -> bool:
     return change > REL_TOL * abs(a) and change > floor
 
 
+def tol_moved(a: float, b: float, tol: Tolerance) -> bool:
+    """Whether a number moved under its tolerance.
+
+    Inputs: a, b (float); tol (Tolerance). Outputs: bool: ``moved`` for a relative
+    tolerance, ``|b - a| > floor`` otherwise.
+    """
+    if tol.relative:
+        return moved(a, b, tol.floor)
+    return abs(b - a) > tol.floor
+
+
 def fmt_value(value: float, unit: str) -> str:
     """A number with 6 significant digits and its unit. Inputs: value; unit (str).
     Outputs: str.
@@ -172,11 +189,14 @@ def fmt_value(value: float, unit: str) -> str:
     return f"{text} {unit}" if unit else text
 
 
-def _delta(a: float, b: float, unit: str) -> str:
-    """``b - a`` with unit, and in percent of ``a`` when ``a`` is not 0. Outputs: str."""
+def _delta(a: float, b: float, unit: str, percent: bool) -> str:
+    """``b - a`` with unit, and in percent of ``a`` when ``percent`` and ``a`` is not 0.
+
+    Inputs: a, b (float); unit (str); percent (bool). Outputs: str.
+    """
     change = b - a
     text = f"{change:+.6g}" + (f" {unit}" if unit else "")
-    if a != 0.0:
+    if percent and a != 0.0:
         text += f", {100.0 * change / abs(a):+.1f} %"
     return text
 
@@ -195,18 +215,19 @@ def number_change(
         return None
     if absent_is_zero:
         va, vb = a if a is not None else 0.0, b if b is not None else 0.0
-        if not moved(va, vb, tol.floor):
+        if not tol_moved(va, vb, tol):
             return None
         sa = fmt_value(va, tol.unit) if a is not None else NOT_LISTED
         sb = fmt_value(vb, tol.unit) if b is not None else NOT_LISTED
-        return FieldChange(name, sa, sb, _delta(va, vb, tol.unit))
+        return FieldChange(name, sa, sb, _delta(va, vb, tol.unit, tol.relative))
     if a is None or b is None:
         sa = fmt_value(a, tol.unit) if a is not None else ABSENT
         sb = fmt_value(b, tol.unit) if b is not None else ABSENT
         return FieldChange(name, sa, sb, "")
-    if not moved(a, b, tol.floor):
+    if not tol_moved(a, b, tol):
         return None
-    return FieldChange(name, fmt_value(a, tol.unit), fmt_value(b, tol.unit), _delta(a, b, tol.unit))
+    sa, sb = fmt_value(a, tol.unit), fmt_value(b, tol.unit)
+    return FieldChange(name, sa, sb, _delta(a, b, tol.unit, tol.relative))
 
 
 def item_changes_count(items: Sequence[ItemChange]) -> str:
@@ -223,10 +244,15 @@ def tolerance_lines(tols: Sequence[Tolerance]) -> list[str]:
     Inputs: tols (Sequence[Tolerance]). Outputs: list[str].
     """
     floors = ", ".join(f"{t.label} {fmt_value(t.floor, t.unit)}" for t in tols)
-    return [
+    absolute = [t.label for t in tols if not t.relative]
+    lines = [
         "Rule: a number is reported when |b - a| > 2 % of |a| and |b - a| > its absolute "
         "floor; the percentage is of the value of graph a.",
         f"Absolute floors: {floors}.",
+    ]
+    if absolute:
+        lines.append(f"Compared on the absolute floor only: {', '.join(absolute)}.")
+    return lines + [
         f"A view factor or link that a resolved graph does not list counts as 0 and is "
         f"written {NOT_LISTED}.",
     ]

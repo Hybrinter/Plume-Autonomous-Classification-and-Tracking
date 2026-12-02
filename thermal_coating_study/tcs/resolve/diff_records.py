@@ -1,8 +1,8 @@
-"""``diff`` step 1: the records of two graph files (spec 5.13).
+"""``diff`` step 1: the records of two graph files (spec 5.6).
 
 The files are compared as written (parsed JSON), not as loaded, so a change shows with
-the key and value of the file (the unit is in the key, spec 5.2) and nothing the loader
-derives hides it.
+the key and value of the file (the unit is in the key) and nothing the loader derives
+hides it.
 
 Groups, in this order: ``graph`` (every top-level key that is not one of the sections
 below, ``totals`` included), ``materials``, ``finishes``, ``poses``, ``power`` (by
@@ -16,8 +16,13 @@ Non-obvious behaviour:
       gets ``#2``, ``#3`` for its later occurrences, and an item without ``what`` is
       ``#<position from 1>``. Renaming ``what`` therefore shows as one item removed and one
       added.
-    - Surfaces are keyed by their id over the whole graph (ids are unique, spec 5.2); the
-      owning node is the field ``node``, so a surface moved to another node is one change.
+    - Surfaces are keyed by their id over the whole graph (ids are unique); the owning
+      node is the field ``node``, so a surface moved to another node is one change. Every
+      surface names a finish, so a new finish on a surface is a change of ``finish``.
+    - A finish has an absorptance per life (``absorptance.bol``, ``absorptance.eol``) or
+      one for both (``absorptance``), an emittance and an optional ``min_temp_c``. A
+      finish whose absorptance turns from one number into a map shows ``absorptance`` as
+      removed and the two life keys as added (each field with ``(absent)`` on one side).
     - Nested objects are flattened to dotted paths (``w.imaging``, ``footprint.x_m``);
       arrays of numbers or strings compare whole; arrays of objects by position
       (``[0].x``).
@@ -26,7 +31,7 @@ Non-obvious behaviour:
 
 Functions: compare_records, flatten, list_keys.
 
-Satisfies: spec 5.13 (``diff``: records), 5.16 step 5.
+Satisfies: spec 5.6 (``diff``: records), 4.3 (finishes).
 """
 
 from collections.abc import Sequence

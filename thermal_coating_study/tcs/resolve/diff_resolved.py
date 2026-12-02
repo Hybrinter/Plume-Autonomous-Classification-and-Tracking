@@ -1,19 +1,24 @@
-"""``diff`` step 2: two resolved graphs of the same environment and pose (spec 5.9, 5.13).
+"""``diff`` step 2: two resolved graphs of the same environment and pose (spec 5.2, 5.6).
+
+The resolved graphs are schema ``tcs-resolved/2``: one set of finishes, so a radiation
+link and an absorbed load are single numbers (the absorbed load per life).
 
 Groups, in this order, with the quantities compared and their tolerance (``diff.moved``:
 2 percent of the value of graph ``a`` and an absolute floor):
-    ``totals``      mass_kg (kg), c_j_per_k (J/K), area_swept_m2 / area_fixed_m2 (m2),
-                    power_w.<mode> (W)
-    ``nodes``       mass_kg, c_j_per_k, area_m2; kind (text)
+    ``totals``      mass_kg (kg), c_j_per_k (J/K), area_m2 (m2), power_w.<mode> (W)
+    ``nodes``       mass_kg, c_j_per_k, area_m2, temp_c.high / temp_c.low (boundary
+                    nodes, deg C); kind (text)
     ``conductors``  g_w_per_k (W/K); a, b (text)
     ``surfaces``    area_m2, holes_m2 (m2), earth_view and sees.<target> (share); node,
-                    finish (text)
+                    finish (text, a finish id)
     ``sky``         share_of_sphere (share)
-    ``radiation``   g300_w_per_k.<coating> (W/K)
-    ``reference loads``  incident.<band>, absorbed.<life>.<coating> (W)
+    ``radiation``   ea_m2 (m2), g300_w_per_k (W/K); a, b (text)
+    ``reference loads``  incident.<band>, absorbed.bol, absorbed.eol (W)
 
 Floors (``TOLERANCES``): mass 1e-4 kg, heat capacity 0.01 J/K, area 1e-6 m2 (1 mm2),
-conductance and radiation link 1e-4 W/K, view factor and share 0.002, power and load 0.01 W.
+conductance and radiation link 1e-4 W/K, view factor and share 0.002, power and load
+0.01 W, temperature 0.01 K. A temperature is compared on its floor only (no percentage
+of a value in deg C).
 
 Non-obvious behaviour:
     - Nodes, conductors, surfaces, sky regions and reference-load points present in one
@@ -22,16 +27,19 @@ Non-obvious behaviour:
       and links that carry nothing), so it shows as a CHANGED value, filtered by the floor.
     - The view-factor floor (0.002) is above the listing threshold of ``sees`` (0.001), so
       a target that crosses the listing threshold by Monte Carlo noise is not reported.
-    - A reference-load point is named by every scalar key of its record other than
-      ``surface`` (``flux``, ``attitude``, ``beta_deg``, ``orientation`` when present),
-      then the surface: ``hot/XVV_POS/beta_deg=0/vis_front``.
+    - A reference-load point is named by its scalar keys other than ``surface``
+      (``flux``, ``attitude`` or ``orientation``, ``beta_deg``), then the surface:
+      ``high_combined/XVV_POS/beta_deg=0.0/vis_front``.
     - Text fields are reported whenever they differ.
-    - ``numerics`` of the two graphs are compared by ``numerics_note``: different ray or
-      direction counts mean the view factors differ by Monte Carlo noise as well.
+    - ``numerics`` of the two graphs are compared by ``numerics_note``: different trace
+      settings (rays, seed, directions, visibility points) mean the view factors differ
+      by Monte Carlo noise as well. The geometry key is not compared: it differs whenever
+      the geometry differs.
 
-Functions: compare_resolved, numerics_note.
+Classes: Part. Functions: compare_resolved, numerics_note.
 
-Satisfies: spec 5.9, 5.13 (``diff``: resolved graphs).
+Satisfies: spec 5.2 (resolved files of one set of finishes), 5.6 (``diff``: resolved
+graphs).
 """
 
 from enum import Enum
@@ -59,7 +67,22 @@ AREA = Tolerance("area", "m2", 1e-6)
 CONDUCTANCE = Tolerance("conductance and radiation link", "W/K", 1e-4)
 SHARE = Tolerance("view factor and share", "", 0.002)
 POWER = Tolerance("power and load", "W", 0.01)
-TOLERANCES: tuple[Tolerance, ...] = (MASS, HEAT_CAPACITY, AREA, CONDUCTANCE, SHARE, POWER)
+TEMPERATURE = Tolerance("temperature", "C", 0.01, relative=False)
+TOLERANCES: tuple[Tolerance, ...] = (
+    MASS,
+    HEAT_CAPACITY,
+    AREA,
+    CONDUCTANCE,
+    SHARE,
+    POWER,
+    TEMPERATURE,
+)
+NUMERICS_KEYS: tuple[str, ...] = (
+    "rays_per_surface",
+    "ray_seed",
+    "visibility_directions",
+    "visibility_points_per_surface",
+)
 
 type Rec = dict[str, Json]
 
@@ -82,6 +105,7 @@ class Part(Enum):
 
 
 _LOAD_VALUES: tuple[str, ...] = ("surface", "incident", "incident_clear", "absorbed")
+_LOAD_TEXTS: tuple[str, ...] = ("flux", "attitude", "orientation")
 
 
 def _nums(rec: Rec, key: str) -> dict[str, float]:
@@ -119,9 +143,7 @@ def _load_name(rec: Rec) -> str:
         if k in _LOAD_VALUES or isinstance(v, dict | list):
             continue
         text = as_str(v)
-        parts.append(
-            text if text is not None and k in ("flux", "attitude") else f"{k}={show_json(v)}"
-        )
+        parts.append(text if text is not None and k in _LOAD_TEXTS else f"{k}={show_json(v)}")
     parts.append(as_str(rec.get("surface")) or "?")
     return "/".join(parts)
 
@@ -164,11 +186,12 @@ def _fields(group: Part, rec_a: Rec, rec_b: Rec) -> list[FieldChange]:
     """
     keys: tuple[tuple[str, Tolerance], ...]
     if group is Part.TOTALS:
-        keys = (("mass_kg", MASS), ("c_j_per_k", HEAT_CAPACITY), ("area_swept_m2", AREA))
-        keys += (("area_fixed_m2", AREA), ("power_w", POWER))
+        keys = (("mass_kg", MASS), ("c_j_per_k", HEAT_CAPACITY), ("area_m2", AREA))
+        keys += (("power_w", POWER),)
         return _numbers(rec_a, rec_b, keys, False)
     elif group is Part.NODES:
         keys = (("mass_kg", MASS), ("c_j_per_k", HEAT_CAPACITY), ("area_m2", AREA))
+        keys += (("temp_c", TEMPERATURE),)
         return _texts(rec_a, rec_b, ("kind",)) + _numbers(rec_a, rec_b, keys, False)
     elif group is Part.CONDUCTORS:
         g = _numbers(rec_a, rec_b, (("g_w_per_k", CONDUCTANCE),), False)
@@ -181,7 +204,9 @@ def _fields(group: Part, rec_a: Rec, rec_b: Rec) -> list[FieldChange]:
     elif group is Part.SKY:
         return _numbers(rec_a, rec_b, (("share_of_sphere", SHARE),), False)
     elif group is Part.RADIATION:
-        return _numbers(rec_a, rec_b, (("g300_w_per_k", CONDUCTANCE),), True)
+        keys = (("ea_m2", AREA), ("g300_w_per_k", CONDUCTANCE))
+        texts = _texts(rec_a, rec_b, ("a", "b")) if rec_a and rec_b else []
+        return texts + _numbers(rec_a, rec_b, keys, True)
     keys = (("incident", POWER), ("absorbed", POWER))
     return _numbers(rec_a, rec_b, keys, False)
 
@@ -217,7 +242,7 @@ def _detail(group: Part, rec: Rec) -> str:
         keep = ("node", "shape", "area_m2", "finish")
         return show_json({k: rec[k] for k in keep if k in rec})
     elif group is Part.REFERENCE_LOADS:
-        return show_json({k: rec[k] for k in ("incident",) if k in rec})
+        return show_json({k: rec[k] for k in ("incident", "absorbed") if k in rec})
     return show_json({k: v for k, v in rec.items() if k != "id"})
 
 
@@ -250,12 +275,13 @@ def compare_resolved(res_a: Json, res_b: Json) -> tuple[Group, ...]:
 def numerics_note(res_a: Json, res_b: Json) -> str | None:
     """A note when the two resolved graphs were traced with different numerics.
 
-    Inputs: res_a, res_b (Json). Outputs: str | None: None when ray count, seed and
-        direction count agree.
-    Notes: the geometry key is left out (it differs whenever the geometry differs).
+    Inputs: res_a, res_b (Json). Outputs: str | None: None when the four trace settings
+        agree.
+    Notes: compares ``NUMERICS_KEYS``; the geometry key is left out (it differs whenever
+    the geometry differs).
     """
     na, nb = as_obj(as_obj(res_a).get("numerics")), as_obj(as_obj(res_b).get("numerics"))
-    keys = ("rays_per_surface", "seed", "visibility_directions")
+    keys = NUMERICS_KEYS
     if all(na.get(k) == nb.get(k) for k in keys):
         return None
     sa = ", ".join(f"{k} {show_json(na.get(k))}" for k in keys)

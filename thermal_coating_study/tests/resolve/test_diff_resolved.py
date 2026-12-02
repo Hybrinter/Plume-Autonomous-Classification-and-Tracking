@@ -13,18 +13,36 @@ from tcs.resolve.build import build_resolved
 from tcs.resolve.diff import NOT_LISTED, ChangeKind, Group
 from tcs.resolve.diff_resolved import compare_resolved, numerics_note
 from tcs.resolve.resolved import resolved_json
+from tcs.settings import Configs
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def _resolved() -> dict[str, Json]:
-    """A small resolved graph as parsed JSON."""
+    """A small resolved graph (schema tcs-resolved/2) as parsed JSON."""
     return {
-        "numerics": {"rays_per_surface": 1000, "seed": 1, "visibility_directions": 100},
-        "totals": {"mass_kg": 1.0, "c_j_per_k": 900.0, "power_w": {"imaging": 5.0}},
+        "numerics": {
+            "rays_per_surface": 1000,
+            "ray_seed": 1,
+            "visibility_directions": 100,
+            "visibility_points_per_surface": 36,
+            "geometry_key": "k1",
+        },
+        "totals": {
+            "mass_kg": 1.0,
+            "c_j_per_k": 900.0,
+            "area_m2": 0.01,
+            "power_w": {"imaging": 5.0},
+        },
         "nodes": [
             {"id": "box", "kind": "diffusion", "mass_kg": 1.0, "c_j_per_k": 900.0, "area_m2": 0.01},
             {"id": "lid", "kind": "diffusion", "mass_kg": 0.0, "c_j_per_k": 0.0, "area_m2": 0.0},
+            {
+                "id": "deck",
+                "kind": "boundary",
+                "area_m2": 0.0,
+                "temp_c": {"high": 60.0, "low": -40.0},
+            },
         ],
         "conductors": [{"id": "c1", "a": "box", "b": "lid", "g_w_per_k": 1.0}],
         "surfaces": [
@@ -33,21 +51,23 @@ def _resolved() -> dict[str, Json]:
                 "node": "box",
                 "area_m2": 0.01,
                 "holes_m2": 0.0,
-                "finish": "swept",
+                "finish": "silver_teflon_10mil",
                 "sees": {"space": 0.9, "lid_in": 0.0015},
                 "earth_view": 0.5,
             }
         ],
         "sky": [{"id": "deck", "node": "station", "share_of_sphere": 0.2}],
-        "radiation": [{"id": "rad:box:space", "g300_w_per_k": {"az93": 0.05}}],
+        "radiation": [
+            {"id": "rad:box:space", "a": "box", "b": "space", "ea_m2": 0.008, "g300_w_per_k": 0.05}
+        ],
         "reference_loads_w": [
             {
-                "flux": "hot",
+                "flux": "high_combined",
                 "attitude": "XVV_POS",
                 "beta_deg": 0.0,
                 "surface": "top",
                 "incident": {"solar": 10.0, "albedo": 1.0, "earth_ir": 2.0},
-                "absorbed": {"bol": {"az93": 2.0}},
+                "absorbed": {"bol": 2.0, "eol": 2.4},
             }
         ],
     }
@@ -125,12 +145,51 @@ def test_radiation_link_one_sided_is_a_change() -> None:
     """A link missing on one side counts as 0 and shows as CHANGED."""
     b = _resolved()
     b["radiation"] = [
-        {"id": "rad:box:space", "g300_w_per_k": {"az93": 0.05}},
-        {"id": "rad:box:lid", "g300_w_per_k": {"az93": 0.01}},
+        {"id": "rad:box:space", "a": "box", "b": "space", "ea_m2": 0.008, "g300_w_per_k": 0.05},
+        {"id": "rad:box:lid", "a": "box", "b": "lid", "ea_m2": 0.002, "g300_w_per_k": 0.01},
     ]
     groups = compare_resolved(_resolved(), b)
     item = groups[5].items[0]
     assert item.kind is ChangeKind.CHANGED and item.item == "rad:box:lid"
+    assert [f.name for f in item.fields] == ["ea_m2", "g300_w_per_k"]
+    assert item.fields[1].a == NOT_LISTED and item.fields[1].b == "0.01 W/K"
+
+
+def test_radiation_numbers_compared() -> None:
+    """ea_m2 and g300_w_per_k are single numbers; a 1 % move is silent, 10 % is reported."""
+    b = _resolved()
+    _set(b, ["radiation", 0, "ea_m2"], 0.00808)
+    _set(b, ["radiation", 0, "g300_w_per_k"], 0.055)
+    groups = compare_resolved(_resolved(), b)
+    assert _items(groups) == {"radiation": {"rad:box:space": ["g300_w_per_k"]}}
+    field = groups[5].items[0].fields[0]
+    assert (field.a, field.b) == ("0.05 W/K", "0.055 W/K")
+
+
+def test_absorbed_per_life_and_total_area() -> None:
+    """absorbed.bol and absorbed.eol are compared apart; totals compare area_m2."""
+    b = _resolved()
+    _set(b, ["reference_loads_w", 0, "absorbed", "eol"], 2.9)
+    _set(b, ["totals", "area_m2"], 0.012)
+    assert _items(compare_resolved(_resolved(), b)) == {
+        "totals": {"totals": ["area_m2"]},
+        "reference loads": {"high_combined/XVV_POS/beta_deg=0.0/top": ["absorbed.eol"]},
+    }
+
+
+def test_boundary_temperature_on_floor_only() -> None:
+    """A boundary temp_c.high move is reported above 0.01 K, with no percentage."""
+    b = _resolved()
+    _set(b, ["nodes", 2, "temp_c", "high"], 60.005)
+    assert _items(compare_resolved(_resolved(), b)) == {}
+    _set(b, ["nodes", 2, "temp_c", "high"], 60.5)
+    groups = compare_resolved(_resolved(), b)
+    assert _items(groups) == {"nodes": {"deck": ["temp_c.high"]}}
+    field = groups[1].items[0].fields[0]
+    assert (field.a, field.b, field.delta) == ("60 C", "60.5 C", "+0.5 C")
+    c = _resolved()
+    _set(c, ["nodes", 2, "temp_c", "low"], -40.2)
+    assert _items(compare_resolved(_resolved(), c)) == {"nodes": {"deck": ["temp_c.low"]}}
 
 
 def test_added_node_and_reference_load_names() -> None:
@@ -139,11 +198,11 @@ def test_added_node_and_reference_load_names() -> None:
     nodes = b["nodes"]
     assert isinstance(nodes, list)
     nodes.append({"id": "new", "kind": "diffusion", "mass_kg": 0.1})
-    _set(b, ["reference_loads_w", 0, "absorbed", "bol", "az93"], 2.5)
+    _set(b, ["reference_loads_w", 0, "absorbed", "bol"], 2.5)
     groups = compare_resolved(_resolved(), b)
     assert groups[1].items[0].kind is ChangeKind.ADDED
     assert _items(groups)["reference loads"] == {
-        "hot/XVV_POS/beta_deg=0.0/top": ["absorbed.bol.az93"]
+        "high_combined/XVV_POS/beta_deg=0.0/top": ["absorbed.bol"]
     }
 
 
@@ -151,35 +210,44 @@ def test_numerics_note() -> None:
     """Different ray counts give a note; the same give none."""
     b = copy.deepcopy(_resolved())
     assert numerics_note(_resolved(), b) is None
+    _set(b, ["numerics", "geometry_key"], "k2")
+    assert numerics_note(_resolved(), b) is None
     _set(b, ["numerics", "rays_per_surface"], 2000)
     note = numerics_note(_resolved(), b)
-    assert note is not None and "rays_per_surface 1000" in note
+    assert note is not None and "rays_per_surface 1000" in note and "ray_seed 1" in note
+    c = _resolved()
+    _set(c, ["numerics", "visibility_points_per_surface"], 144)
+    assert numerics_note(_resolved(), c) is not None
 
 
-def _resolve(graph_path: Path) -> Json:
+def _resolve(graph_path: Path, configs: Configs) -> Json:
     """Resolve on_facility / operating with few rays; return the parsed resolved graph."""
     inputs = load_inputs(
         graph_path, [ROOT / "environments" / "on_facility.json"], ROOT / "study.json"
     )
     graph, study = inputs.graph, inputs.study
     assert graph is not None and study is not None
-    numerics = dataclasses.replace(study.numerics, rays_per_surface=4000, visibility_directions=200)
-    study = dataclasses.replace(study, numerics=numerics)
+    geometry = dataclasses.replace(
+        configs.geometry, rays_per_surface=4000, visibility_directions=200
+    )
     env = inputs.environments[0]
     placed = place(graph, env, "operating")
-    settings = GeometrySettings(4000, numerics.ray_seed, 200)
+    settings = GeometrySettings(4000, geometry.ray_seed, 200)
     geo = compute_geometry(placed.kernel(), settings)
-    result = build_resolved(graph, env, study, placed, geo, ("a" * 64, "b" * 64))
+    hashes = ("a" * 64, "b" * 64)
+    result = build_resolved(graph, env, study, placed, geo, hashes, geometry, configs.loads)
     value, error = parse_json(resolved_json(result.resolved))
     assert error is None
     return value
 
 
-def test_baseline_edited_copy_resolved(edited_graph: Path) -> None:
+def test_baseline_edited_copy_resolved(edited_graph: Path, configs: Configs) -> None:
     """End to end with few rays: the edited mass, part and surface show, no other node or
     conductor."""
     start = time.perf_counter()
-    groups = compare_resolved(_resolve(ROOT / "graphs" / "baseline.json"), _resolve(edited_graph))
+    groups = compare_resolved(
+        _resolve(ROOT / "graphs" / "baseline.json", configs), _resolve(edited_graph, configs)
+    )
     found = _items(groups)
     assert found["nodes"] == {"vis_camera": ["mass_kg", "c_j_per_k", "area_m2"]}
     assert found["conductors"] == {"eps_plate": ["g_w_per_k"]}

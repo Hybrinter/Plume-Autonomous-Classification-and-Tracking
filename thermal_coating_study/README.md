@@ -1,24 +1,52 @@
-# Thermal Coating Study
+# Thermal Simulation of the Payload
 
-`thermal.py` is a lumped-parameter thermal tool for the payload. It reads a graph file
-(the payload: nodes, masses, power, limits, surfaces, conductors), environment files (where
-the payload is: near surfaces, blocked sky regions, boundary temperatures, the mount, the
-cases) and `study.json` (coatings, orbit, flux sets, schedules, numerical settings). It
-traces view factors and visibility, builds the radiation network for each coating, solves
-steady states, repeating orbits and transients, and writes tables, charts and HTML pages.
-It does not score or rank designs.
+`thermal.py` is a lumped-parameter thermal simulation of the payload for design work. An
+agent or the owner calls it many times while the design changes. It reads a graph file
+(the payload: nodes, masses, power, limits, surfaces, finishes, conductors), environment
+files (where the payload is: near surfaces, blocked sky regions, boundary temperatures,
+the mount), `study.json` (orbit, solar constant, mission window, flux sets, schedules), a
+case file (the points to solve) and the configuration files of `configs/` (every
+numerical setting). It traces view factors and visibility, builds the radiation network,
+solves the cases and writes tables, charts and HTML pages.
+
+The goal of a design change is that the largest and the smallest temperature of every
+node stay inside the limits of that node. The tool does not score, rank or choose designs.
 
 The folder is standalone. It imports nothing from the rest of the repository and is not
-part of the repository gates.
+part of the repository gates. The folder name `thermal_coating_study` is from its first
+use, a coating trade study (closed on 2026-12-01).
 
 ## Read first
 
-- `INPUTS.md`: the record of every input that was stated or researched. Section 12 says
-  which file and key now holds each value.
+- `cases/README.md`: the case file format.
 - `graphs/README.md`: the graph file format and the rules for an agent that edits a graph.
 - `environments/README.md`: the environment file format.
-- `design/DESIGN.md`: the specification of this tool.
+- `INPUTS.md`: the record of every input that was stated or researched. Section 12 says
+  which file and key now holds each value.
+- `design/thermal_sim_redesign_spec.md`: the specification of the tool as it is now;
+  section 13 lists where the implementation differs from it.
+- `design/DESIGN.md`: the specification of the coating trade study. The redesign
+  specification replaces the parts it changes (a notice at its top lists them).
 - `research/`: research notes; `research/reviews/` holds independent checks of them.
+
+## The three solves
+
+1. Bound cases (`bound_hot`, `bound_cold`). A steady state with constant loads that are at
+   least (hot) or at most (cold) the loads of every instant of the orbit. The network has
+   conduction and radiation links only, so a hot bound is at or above, and a cold bound at
+   or below, every repeating orbit of the same configuration. The bounds are checks of the
+   analysis (rule B1), not design criteria. The payload never reaches them in orbit.
+2. Repeating orbit (`orbit`). The temperature history over one orbit that repeats exactly
+   on the next orbit. Its peaks are the design numbers.
+3. Transient (`transient`). A run from a start state, orbit by orbit. It stops after a set
+   duration or when it has settled on the peaks of an `orbit` case. It gives the time to
+   reach the repeating orbit, a second check of its peaks, and end states for chained
+   runs.
+
+The designer reads `margins.csv` of a run: per environment, regime and node, the hot and
+the cold bound, the highest and the lowest repeating-orbit peak with the case that sets
+each, the two limits and the two margins. The pass or fail criterion is the
+repeating-orbit peaks.
 
 ## Commands
 
@@ -27,49 +55,54 @@ one line.
 
 | Command | Does | Writes |
 |---|---|---|
-| `check` | load, validate, trace (cached), resolve | `validation.md`, `view.html`, `<environment>/resolved/`; exit code 1 on an ERROR |
-| `run` | `check`, then the cases, tables, state files, charts, heat-flow pages | the run folder |
-| `plot` | redraw the charts from the tables of a run; it does not solve | `charts/` |
-| `heatflow` | solve one point and write its heat-flow page | one page, one flow table, one state file |
-| `diff` | compare two graphs: records, resolved graphs, then `summary.csv` if both have run | terminal and `runs/<b>/diff_against_<a>.md` |
-| `fmt` | rewrite graph, environment or study files in the canonical layout; `--check` only reports | the files |
+| `check GRAPH` | load, validate, trace (cached), resolve | `runs/<graph>/validation.md`, `view.html`, `<environment>/resolved/`; exit code 1 on an ERROR |
+| `run GRAPH CASES` | `check` for the environments and poses of the cases, then solve the cases, write tables, state files and charts | `runs/<graph>/<cases>/` |
+| `plot RUN_DIR` | redraw the charts from the tables of a run; it does not solve | `charts/` of the run and of each case |
+| `heatflow GRAPH CASES --case ID` | solve one case and the cases it refers to, and write its heat-flow page | the folder of the case |
+| `diff GRAPH_A GRAPH_B [CASES]` | compare two graphs: records, resolved graphs, then `summary.csv` when both have run with `CASES` | terminal and `runs/<b>/diff_against_<a>.md` |
+| `fmt FILE...` | rewrite graph, environment, study, case or configuration files in the canonical layout; `--check` only reports | the files |
 
 One example each:
 
 ```
 uv run python thermal_coating_study/thermal.py check thermal_coating_study/graphs/baseline.json
-uv run python thermal_coating_study/thermal.py run thermal_coating_study/graphs/baseline.json
-uv run python thermal_coating_study/thermal.py plot thermal_coating_study/runs/baseline
-uv run python thermal_coating_study/thermal.py heatflow thermal_coating_study/graphs/baseline.json --env on_facility --life eol --case hot --beta 30 --coating az93
-uv run python thermal_coating_study/thermal.py diff thermal_coating_study/graphs/baseline.json thermal_coating_study/graphs/other.json
-uv run python thermal_coating_study/thermal.py fmt thermal_coating_study/graphs/other.json --check
+uv run python thermal_coating_study/thermal.py run thermal_coating_study/graphs/baseline.json thermal_coating_study/cases/baseline.json
+uv run python thermal_coating_study/thermal.py plot thermal_coating_study/runs/baseline/baseline
+uv run python thermal_coating_study/thermal.py heatflow thermal_coating_study/graphs/baseline.json thermal_coating_study/cases/baseline.json --case of_hot_bound --flux high_combined
+uv run python thermal_coating_study/thermal.py diff thermal_coating_study/graphs/baseline.json thermal_coating_study/graphs/<new name>.json thermal_coating_study/cases/baseline.json
+uv run python thermal_coating_study/thermal.py fmt thermal_coating_study/cases/baseline.json --check
 ```
 
-Options of `check`, `run`, `heatflow` and `diff`: `--study FILE` (default `study.json` of
-this folder), `--out DIR` (default `runs/` of this folder), `--workers N` (default: the
-number of CPUs), `--no-cache` (do not read or write the geometry cache). `check` and `run`
-also take `--env`. `plot` takes `--all-nodes` (one chart panel for every node).
+The `diff` line needs a second graph (step 1 of "How to make a design change").
 
-Options of `run` and where each writes (`<name>` is the `name` of the graph):
+Options:
 
-| Option | Effect | Writes to |
+| Option | Commands | Effect |
 |---|---|---|
-| (none) | every environment in `environments/`, both coating lives, every case | `runs/<name>/` |
-| `--env a,b` | only these environments | replaces only `runs/<name>/<environment>/` of each |
-| `--life bol` or `eol` | only this coating life (default both) | replaces only `runs/<name>/<environment>/<life>/` |
-| `--quick` | 20,000 rays per surface, 500 visibility directions, 36 visibility points per surface, the first, middle and last value of each `beta_deg` and `duty` list | `runs/<name>__quick/` |
-| `--steady` | steady states only | `runs/<name>__steady/` |
-| `--only a,b` | these cases and every case they depend on through `at` | `runs/<name>__partial/` |
+| `--config-dir DIR` | `check`, `run`, `heatflow`, `diff` | the configuration folder (default `configs/` of this folder). A different set of values is a copy of the folder |
+| `--study FILE` | `check`, `run`, `heatflow`, `diff` | the study file (default `study.json` of this folder) |
+| `--out DIR` | `check`, `run`, `heatflow`, `diff` | the output folder (default `runs/` of this folder) |
+| `--workers N` | `check`, `run`, `heatflow`, `diff` | worker processes (default: the number of CPUs). `run` solves the cases in parallel. The trace runs in one process; `check` accepts the option for a uniform command line |
+| `--no-cache` | `check`, `run`, `heatflow`, `diff` | do not read or write the geometry cache |
+| `--cases FILE` | `check` | load only the environments the cases name and trace only the (environment, pose) pairs they use |
+| `--env a,b` | `check` | only these environments (with `--cases`: only these of the traced pairs) |
+| `--flux SET` | `heatflow` | one flux set of a bound case (default: each of the three) |
+| `--all-nodes` | `plot` | a chart panel for every node, not only the nodes with a limit |
+| `--check` | `fmt` | report only; exit code 1 when a file is not canonical |
 
-`--quick`, `--steady` and `--only` never replace a full run. When more than one is given,
-`--only` sets the folder name, then `--steady`, then `--quick`.
+Without `--cases`, `check` traces, per environment of `environments/` (or of `--env`),
+the poses the environment declares (`poses`), else every pose of the graph. `run` traces
+only the (environment, pose) pairs of its cases; it has no `--env`.
 
-`heatflow` options: `--env` (one environment), `--life` (`bol` or `eol`), `--case` (a
-`steady_sweep` or `cyclic_sweep` case), `--beta`, `--coating` (default: every coating),
-`--duty` (needed when the case sweeps duty), `--attitude` (an orientation 0 to 23, free
-environments only). It writes into `runs/<name>/<environment>/<life>/`:
-`heatflow/<case>__<point>.html`, `tables/flows_<case>__<point>.csv` and
-`states/<case>__<point>.json`.
+`run` exit codes: 1 when any ERROR finding exists (the results of a solved run are still
+written), 2 when the new run folder cannot be swapped in or the case file has the name of
+an environment of the run, else 0.
+
+`heatflow` (to be confirmed: the command is being converted at the time of writing). It
+solves the case and the cases it refers to and writes into `runs/<graph>/<cases>/cases/<id>/`:
+for an `orbit` case `flows.csv` and `heatflow.html`; for a bound case one pair
+`flows_<flux>.csv`, `heatflow_<flux>.html` for each flux set of its side, or only for
+`--flux`. A case with `"heatflow": true` gets the same files from `run`.
 
 Gates of this folder:
 
@@ -80,44 +113,301 @@ uv run mypy thermal_coating_study/tcs thermal_coating_study/thermal.py
 uv run pytest -c thermal_coating_study/pytest.ini thermal_coating_study/tests -q
 ```
 
-## Run times
+## Inputs
 
-Measured on an idle 4-core machine with the example (`graphs/baseline.json`, three
-environments, four coatings, both coating lives) and the settings of `study.json`
-(800,000 rays per surface, 8000 visibility directions, 576 visibility points per surface,
-1440 flux samples per orbit, orbit time step 5 s, repeat tolerance 0.001 K). These times
-and the accuracy figures of the next section were measured with the on-facility geometry
-of 2026-11-30; the cases and their grids are the same now.
+### Graph and environments
 
-| Command | Geometry cached |
-|---|---|
-| `check` | 3 s |
-| `run` | 406 s |
-| `run --steady` | 40 s |
-| `run --quick` | 192 s |
+A graph file is one configuration of the payload (`graphs/README.md`). Every surface
+names a finish. A finish has a solar absorptance (one number, or `{"bol": x, "eol": y}`
+for a finish that ages), an infrared emittance and an optional `min_temp_c`. In
+`graphs/baseline.json` Silver Teflon tape 10 mil (`silver_teflon_10mil`) is the finish of
+the radiating surfaces.
 
-The trace of the three environments takes about 550 s when the geometry is not cached
-(measured with `check`: 549 s); it is needed once after every change of a surface, a pose
-or a geometry setting. With 144 visibility points per surface it takes about 270 s.
-`--quick` has its own geometry (20,000 rays, 500 directions, 36 points, traced in about
-10 s) and solves fewer points with the same solver settings. The run folder of a full run
-is about 310 MB; most of it is the history tables.
+An environment file is one place: `on_facility` (station attitudes), `transfer` and
+`worksite` (free orientation, pose `stowed` only). See `environments/README.md`.
+
+### Study
+
+`study.json` holds what is the same for every payload and environment:
+
+- `orbit`: altitude and the albedo correction.
+- `solar_constant_w_per_m2` (1361 W/m2) and `mission_window` (2028-01-01 to 2028-07-31,
+  both days included). The tool computes the solar flux S at 12:00 UTC of each day of
+  the window from the Earth-Sun distance:
+
+  ```
+  n = days from 2000-01-01 12:00
+  g = 357.529 deg + 0.98560028 deg * n
+  r = 1.00014 - 0.01671 cos(g) - 0.00014 cos(2 g)      (astronomical units)
+  S = S0 / r^2
+  ```
+
+  The `high` side takes the largest and the `low` side the smallest value of the window:
+  1407.7 and 1316.6 W/m2 for S0 = 1361 W/m2.
+- `flux_sets`: six sets, each with a `side`, an `albedo` and an `olr_w_per_m2`:
+  `high_albedo` (0.31, 204), `high_combined` (0.26, 257), `high_olr` (0.22, 274),
+  `low_albedo` (0.16, 239), `low_combined` (0.19, 218), `low_olr` (0.30, 200). These are
+  the physical pairs of the 90 min rows of NASA/TM-2001-211221 Table 4.2.3-2. A set can
+  hold an explicit `solar_w_per_m2`, which replaces the computed value (0 for a bench
+  case). The side also selects the boundary temperatures (`temp_c.high`, `temp_c.low`).
+- `space_temp_k`, `guideline_c` (drawn on the charts) and the power `schedules`
+  (`constant`, or `noon_window`: one imaging window per orbit centred on orbit noon,
+  `duty` times the period long, clipped to the sunlit arc).
+
+### Cases
+
+A case file `cases/<name>.json` (schema `tcs-cases/1`) lists the cases; each case is one
+point. `cases/README.md` gives every field. In short:
+
+- Kinds: `bound_hot`, `bound_cold`, `orbit`, `transient`.
+- Every case: `id`, `title`, `kind`, `environment`, `pose`, and `attitude` (station
+  environments: `XVV_POS`, `XVV_NEG`, `YVV_POS`, `YVV_NEG`) or `orientation` (free
+  environments).
+- Bounds: `mode` (a power mode or `off`); a hot bound also `beta_search_deg` (a list) or
+  `beta_deg`. A bound is solved for each of the three flux sets of its side.
+- `orbit`: `beta_deg`, `flux`, `schedule`, `duty` (optional), `life` (`bol` or `eol`).
+- `transient`: the point fields of an `orbit` case, or `like` (an `orbit` case whose
+  point it takes); a `start` (`uniform_c`, `state_file` with `default_c`, or `end_of` a
+  case); a stop (`duration_h`, `duration_orbits`, or `until_settled` with a `reference`
+  `orbit` case and an optional `max_orbits`); `history` (`true` writes the full history).
+- `heatflow: true` (bounds and `orbit`) asks for a heat-flow page.
+- Orientation: `{"x": "ram", "z": "nadir"}` names the directions in the local orbital
+  frame to which the +x and the +z axis of the site frame point: `ram`, `wake`,
+  `starboard`, `port`, `nadir`, `zenith`. The LVLH frame of the tool is +x ram, +y
+  starboard, +z nadir.
+
+Order of the solves: the bound and `orbit` cases first, then the transients in the order
+of their references (`end_of`, `until_settled.reference`).
+
+### Configuration files
+
+`configs/` holds seven files, one per part of the tool. Every key is required; the code
+holds no defaults. A run copies the files to `input/configs/` and records the SHA-256 of
+each in `run.json`. A value outside its range is rule S5.
+
+| File | Key | Default | Allowed | What it does |
+|---|---|---|---|---|
+| `geometry.json` | `rays_per_surface` | 800000 | whole number >= 1 | rays of the view-factor trace per emitting surface |
+| | `ray_seed` | 20261125 | whole number >= 0 | seed of the ray generator |
+| | `visibility_directions` | 8000 | whole number >= 1 | directions of the sky visibility map |
+| | `visibility_points_per_surface` | 576 | 36 k^2, k >= 1 (36, 144, 324, 576, ...) | sample points per surface of the visibility map |
+| | `chunk_rays` | 8192 | whole number >= 1 | rays per batch; does not change the result |
+| `loads.json` | `flux_steps_per_orbit` | 1440 | whole number >= 1 | flux samples per orbit (reference loads, bounds, `orbit`, `transient`) |
+| `steady.json` | `residual_tol_w` | 1e-6 | above 0 | largest node residual of a converged steady state, W (bounds, orbit-mean state) |
+| | `max_step_k` | 30 | above 0 | largest change of a node temperature per Newton iteration, K |
+| | `max_iterations` | 400 | whole number >= 1 | Newton iteration limit |
+| `integrator.json` | `residual_tol_w` | 1e-6 | above 0 | largest node residual of a converged time step, W |
+| | `step_tol_k` | 1e-10 | above 0 | a Newton update below this ends a time step as converged, K |
+| | `max_step_k` | 30 | above 0 | largest change of a node temperature per Newton iteration, K |
+| | `max_iterations_per_step` | 40 | whole number >= 1 | Newton iteration limit of one time step |
+| | `max_split_depth` | 8 | whole number >= 1 | how often a failed time step is halved before an error |
+| | `bdf2_max_step_ratio` | 2.0 | >= 1 and < 1 + sqrt(2) | largest ratio of two time steps that still uses BDF2 (else backward Euler); 1 + sqrt(2) is the stability limit of variable-step BDF2 |
+| `orbit.json` | `dt_s` | 5 | above 0 | largest time step of the repeating orbit and of an `until_settled` transient, s |
+| | `tol_k` | 0.001 | above 0 | the repeating orbit stops when its estimated distance from the repeating state is below this, K |
+| | `max_orbits` | 2000 | whole number >= 1 | orbit limit of the repeating orbit |
+| `transient.json` | `dt_s` | 15 | above 0 | largest time step of a set-duration transient, s |
+| | `settle_tol_k` | 0.1 | above 0 | settle tolerance on the peaks of each node, K |
+| | `settle_confirm_orbits` | 2 | whole number >= 1 | consecutive orbits inside the tolerance before an `until_settled` run stops |
+| | `default_max_orbits` | 200 | whole number >= 1 | `max_orbits` of an `until_settled` case that gives none |
+| `checks.json` | `max_back_hit` | 0.001 | above 0, at most 1 | largest fraction of the rays of a surface that hit a back face (G5) |
+| | `geometry_check_tol` | 0.01 | above 0, at most 1 | largest view-factor correction (G6) and escaped-fraction difference (G7) |
+| | `energy_imbalance_max` | 0.001 | above 0, at most 1 | largest relative energy imbalance (E1) |
+| | `mean_vs_steady_warn_k` | 3 | above 0 | largest difference of the orbit time mean from the orbit-mean state (E6), K |
+| | `bound_tol_k` | 0.01 | above 0 | tolerance of the bound bracket (B1), K |
+
+Notes:
+
+- The integrator places a time step on every flux sample where the load changes (about
+  3.9 s apart at 1440 samples). `orbit.dt_s` and `transient.dt_s` therefore limit the
+  step mostly in eclipse.
+- The geometry cache key takes the first four keys of `geometry.json` only. `chunk_rays`
+  and the keys of the other six files are not in the key.
+
+## Outputs
+
+```
+runs/<graph>/
+  validation.md  view.html               written by check (and by run)
+  <environment>/resolved/<pose>.json     resolved graph; <pose>.view_factors.csv
+  <cases>/                               written by run
+    run.json
+    findings.md
+    input/graph.json  study.json  cases.json  environments/<name>.json  configs/
+    summary.csv  margins.csv
+    charts/margins_<environment>.png
+    cases/<case id>/
+      history.csv       orbit: the last orbit; transient: only with "history": true
+      peaks.csv         transient: per orbit and node
+      state.json        orbit and transient: the end state
+      flows*.csv  heatflow*.html          when the case asks for a page
+      charts/history.png  charts/peaks.png
+```
+
+A bound case writes no file of its own in `cases/<case id>/` except the heat-flow
+files; its rows are in `summary.csv`.
+
+`summary.csv`: one row per case, flux set and node (a bound case has one row per flux
+set of its side). Columns: `environment, case, kind, regime, flux, life, pose, attitude,
+orientation, orientation_index, beta_deg, schedule, duty, mode, node, t_max_c, t_min_c,
+t_mean_c, t_orbit_mean_c, max_rate_c_per_min, limit_cold_c, limit_hot_c, margin_cold_k,
+margin_hot_k, converged, orbits, settle_orbit, settle_time_h, energy_imbalance,
+q_mount_mean_w, q_mount_max_w, envelope_load_w, envelope_beta_deg, envelope_angle_deg`.
+A cell that does not apply to a kind is empty. A bound row gives its temperature as
+`t_max_c` and `t_min_c` and leaves the margins empty; a hot bound row gives the envelope
+load of the node and the beta and orbit angle where it occurs. The regime is `survival`
+when the schedule (or the mode of a bound) is `off`, else `operating`.
+
+`margins.csv`: one row per environment, regime and node. Columns: `environment, regime,
+node, bound_hot_c, bound_cold_c, peak_max_c, peak_max_case, peak_min_c, peak_min_case,
+limit_cold_c, limit_hot_c, margin_cold_k, margin_hot_k`. The bound columns are the
+highest hot and the lowest cold bound over the bound cases and their flux sets. The peaks
+come from the `orbit` cases only. The limits are those of the regime: survival limits in
+the `survival` regime; operating limits in the `operating` regime, with the survival
+limit where a node has no operating limit. `margin_hot_k = limit_hot_c - peak_max_c`,
+`margin_cold_k = peak_min_c - limit_cold_c`.
+
+`peaks.csv` (transient): `orbit, node, t_max_c, t_min_c, d_max_k, d_min_k, settled`. One
+row per orbit and node; a last part orbit is a row. The distances to the reference peaks
+and `settled` are written for `until_settled` only.
+
+`history.csv`: `t_s, sunlit, mode`, then one column per node in deg C (payload nodes,
+then environment diffusion nodes). For an orbit `t_s` runs from orbit noon over one
+period.
+
+`run.json` (`tcs-run/2`): the name, file and SHA-256 of the graph, the case file
+(`cases`), the study, each environment and each configuration file; the SHA-256 of the
+tool sources; the workers; start and end time; the seconds of each phase (`total`,
+`trace`, `solve`, `report`); whether the geometry was traced or read from the cache; the
+number of solved cases per kind; the finding counts; `case_results` (per case: status,
+orbits, how a transient stopped, its settling orbit and time); `bound_loads` (per hot
+bound and flux set: the sum of the envelope loads and the largest total load of a single
+instant).
+
+Charts: `charts/margins_<environment>.png` (per node the bounds and the repeating-orbit
+range against the limits, one panel per regime); in each case folder with a
+`history.csv`, `charts/history.png` (temperature against time; for an `orbit` case over
+the repeating orbit); in each case folder with a `peaks.csv`, `charts/peaks.png` (peaks
+against orbit number, with the reference peaks and the tolerance band of an
+`until_settled` run).
+
+`findings.md`: the findings of the cases (rules I1, E1 to E8, B1), ERROR first. The
+input and geometry findings are in `validation.md` of `runs/<graph>/`. An I1 ERROR stops
+the run before the solve and is listed in `validation.md`.
+
+State files (`state.json`, schema `tcs-state/2`): `schema, graph, graph_sha256,
+environment, case, life, temps_c`; `temps_c` maps every diffusion node to deg C. To chain
+runs, start a transient of another case file with
+`{"state_file": "../runs/baseline/baseline/cases/tr_off_cold/state.json", "default_c": 20.0}`.
+A relative path is relative to the folder of the case file. Nodes are matched by name; a
+node the file does not hold takes `default_c`. A `tcs-state/1` file of the coating trade
+version is refused.
+
+A run writes a temporary folder and then swaps it in. If a file of the old run is locked
+(for example a CSV open in a spreadsheet), the swap stops and the old run stays as it was.
+
+## Check rules
+
+Each finding has a rule id, a severity (ERROR, WARN, INFO), the object and a sentence that
+says what to do. `run` does not solve with an input, geometry or I1 ERROR.
+
+Inputs (every command that loads files):
+
+| Id | Rule | Severity |
+|---|---|---|
+| S1 | The file reads and is valid JSON; no key twice in one object | ERROR |
+| S2 | No unknown key; required keys present (every surface has a `finish`); types right | ERROR |
+| S3 | Ids well formed and unique; reserved names not used | ERROR |
+| S4 | Every reference resolves: nodes, materials, finishes, `masked_by`, poses, modes, schedules, flux sets, `temp_c` keys `high` and `low`, the cases named by `like`, `end_of` and `until_settled` (same point, same environment, no cycle) | ERROR |
+| S5 | Ranges: positive masses, conductances and lengths; absorptance and emittance in [0, 1]; both lives of an absorptance map; limit order; beta, duty, durations; `max_orbits` not below `settle_confirm_orbits`; the configuration values | ERROR |
+| S6 | Tags present and valid where required | ERROR |
+| S7 | Conductance above 100 W/K; two conductors between the same pair | WARN |
+| S8 | File not in canonical layout (run `fmt`) | WARN |
+| S9 | `name` differs from the file stem | ERROR |
+| T1 | Node with no conductor and no surface | ERROR |
+| T2 | Diffusion node with no mass | ERROR |
+| T3 | A diffusion node does not reach space or a boundary node through links that carry heat | ERROR |
+| T4 | Node with no surface; node tied to the rest by radiation only | INFO |
+| M1 | Sum of masses more than 1 percent off `totals.mass_kg` | WARN |
+| M2 | Sum of power per mode more than 1 percent off `totals.power_w` | WARN |
+| M3 | A `size_m` mass item whose two largest dimensions match no surface of its node | WARN |
+| K1 | Sky region not well formed | ERROR |
+| K2 | The node of a sky region is not a boundary node | ERROR |
+| K3 | Sky regions overlap by more than 1 percent of the sphere | INFO |
+| O1 | Table of every payload surface with its finish, absorptances, emittance and area share | INFO |
+| O3 | A finish that no surface uses | INFO |
+| P1 | Count of values by tag; every ASSUMED and OPEN value; those that wait for Aegis | INFO |
+| P2 | `src` names an `INPUTS.md` section that does not exist | WARN |
+
+Geometry (`check`, and `run` before the solve):
+
+| Id | Rule | Severity |
+|---|---|---|
+| G1 | A shape does not build (plane, spans, edges, radius, unit normal) | ERROR |
+| G2 | A hole is not in the plane of its surface and inside it, in every pose used; holes of one surface overlap | ERROR |
+| G3 | Two surfaces in one plane, facing the same way, overlap after holes | ERROR |
+| G4 | Payload coordinate beyond +/- 5 m; area below 1e-6 m^2 (ERROR at 0 or less) | WARN |
+| K4 | A near surface farther than 5 m from the payload | WARN |
+| G5 | Back-hit fraction of a surface above `max_back_hit` | ERROR |
+| G6 | View-factor rows do not sum to 1 or are not reciprocal (ERROR); the correction moved a factor by more than `geometry_check_tol` (WARN) | ERROR / WARN |
+| G7 | Escaped fraction from the visibility map and from the trace differ by more than `geometry_check_tol` | WARN |
+| G8 | A reference load `incident` above its `incident_clear` | ERROR |
+| K5 | A near surface that no payload surface sees in any pose used | INFO |
+| E3 | Load bookkeeping: absorbed plus lost is not equal to incident, per band | ERROR |
+
+Cases (`run`):
+
+| Id | Rule | Severity |
+|---|---|---|
+| I1 | A `state_file` start: the file is missing, not JSON or not `tcs-state/2` (ERROR); written for another graph, and its nodes the network lacks (WARN) | ERROR / WARN |
+| E1 | Relative energy imbalance above `energy_imbalance_max` (a bound with its bound loads, the last orbit of an `orbit`, the whole run of a transient) | ERROR |
+| E2 | A case failed, was blocked by a case it refers to, or did not converge | ERROR |
+| E3 | Relative load bookkeeping error of a case above 1e-9 | ERROR |
+| E4 | A diffusion-node temperature outside 3 K to 1000 K | ERROR |
+| E5 | The smallest temperature of a node is below `min_temp_c` of a finish on its surfaces (`orbit`, `transient`) | INFO |
+| E6 | The time mean of a repeating orbit differs from the orbit-mean state by more than `mean_vs_steady_warn_k` | WARN |
+| E7 | The largest rate of change of a node is above its `max_rate_c_per_min` | INFO |
+| E8 | An `until_settled` transient stopped at `max_orbits`; the message gives the distance of each node that is not settled | WARN |
+| B1 | A peak of an `orbit` or `transient` case is above the hot bound or below the cold bound by more than `bound_tol_k` | ERROR |
+
+Rule B1 compares a case with a bound case only when the bound dominates the case. The
+two must have the same environment and pose (else nothing is reported). Then each of
+these conditions must hold, else an INFO finding names the first that fails and no
+comparison is made:
+
+1. The same attitude or orientation.
+2. Hot bound: the beta of the case is one of the betas of the bound.
+3. At least one flux set of the bound is at least (hot) or at most (cold) the flux set of
+   the case in each quantity the bound uses (solar, albedo and OLR for hot; OLR for
+   cold). The same set always qualifies.
+4. The boundary temperatures of the bound's side are at least (hot) or at most (cold)
+   those of the case, on every boundary node.
+5. The power of the bound's mode is, on every node, at least (hot) or at most (cold) the
+   power of every mode of the case's schedule.
+
+Each flux set of the bound that dominates is compared on its own. For a transient the
+peaks are the largest and the smallest temperature of the run, and a flux set is
+compared only when the start state is inside that bound; an INFO names the flux sets
+where it is not. B1 shows that the solver and the model agree for the assumed boundary
+temperatures. It does not show that those assumptions are right.
 
 ## Numerical accuracy
 
-`numerics` in `study.json` sets the accuracy. Each line is the largest and the root mean
-square change of a steady node temperature of the example (39,296 values) when one setting
-is refined, and the last two lines the same for the repeating orbits of `on_facility`.
+These figures were measured with the coating trade version of the tool (2026-11-30, the
+on-facility geometry of that date). The trace, the solver algorithms and the settings
+are the same now; the settings are now in `configs/`. Each line is the largest and the
+root mean square change of a steady node temperature of the example (39,296 values) when
+one setting is refined, and the last two lines the same for the repeating orbits of
+`on_facility`.
 
 | Setting | Value | Compared with | Largest | RMS |
 |---|---|---|---|---|
-| `visibility_points_per_surface` | 576 | 1296 | 0.37 K | 0.09 K |
-| `visibility_directions` | 8000 | 16,000 (at 144 points) | 0.20 K | 0.04 K |
-| `flux_steps_per_orbit` | 1440 | 5760 | 0.06 K | 0.01 K |
-| `rays_per_surface` | 200,000 | 800,000 | 0.13 K | 0.03 K |
-| `ray_seed` | another seed at 200,000 rays | | 0.07 K | 0.01 K |
-| `cyclic_dt_s` | 5 s | 1 s | 0.008 K | |
-| `cyclic_tol_k` | 0.02 K | 0.0001 K | 0.03 K | |
+| `geometry.visibility_points_per_surface` | 576 | 1296 | 0.37 K | 0.09 K |
+| `geometry.visibility_directions` | 8000 | 16,000 (at 144 points) | 0.20 K | 0.04 K |
+| `loads.flux_steps_per_orbit` | 1440 | 5760 | 0.06 K | 0.01 K |
+| `geometry.rays_per_surface` | 200,000 | 800,000 | 0.13 K | 0.03 K |
+| `geometry.ray_seed` | another seed at 200,000 rays | | 0.07 K | 0.01 K |
+| `orbit.dt_s` | 5 s | 1 s | 0.008 K | |
+| `orbit.tol_k` | 0.02 K | 0.0001 K | 0.03 K | |
 
 The visibility points per surface are the largest of these errors. Against 1296 points
 the largest and the RMS change are 3.3 K and 0.73 K with 36 points, 0.50 K and 0.12 K with
@@ -128,60 +418,55 @@ only. The assumed inputs (station temperatures, attachment conductances, sky reg
 the temperatures by far more.
 
 The steady solve is a Newton iteration on the node energy balance; it stops at a residual
-of 1e-6 W. The `energy_imbalance` column of the tables is at most 3e-7 for a steady state.
-For a repeating orbit and a transient it measures the time-step error of the integration:
-at most 7e-5 with the settings above (3e-4 at a 15 s step). A value near 1e-6 needs a
-step of 1 s and a run about four times as long. Rule E1 gives an ERROR above 1e-3.
+of `steady.residual_tol_w` (1e-6 W). The `energy_imbalance` column was at most 3e-7 for a
+steady state. For a repeating orbit and a transient it measures the time-step error of
+the integration: at most 7e-5 with the settings above (3e-4 at a 15 s step). A value near
+1e-6 needs a step of 1 s and a run about four times as long. Rule E1 gives an ERROR above
+`checks.energy_imbalance_max` (1e-3).
 
-The geometry cache is `.cache/geometry_<key>.npz`. Its key is the placed geometry, the ray
-count, the seed, the visibility settings and the version of the trace code. Masses,
-conductors, power, limits, coatings, finishes, boundary temperatures and sky regions are
-not in the key, so an edit of these reuses the cache.
+The geometry cache is `.cache/geometry_<key>.npz`. Its key is the placed geometry, the
+first four keys of `geometry.json`, the facets per cylinder and the version of the trace
+code. Masses, conductors, power, limits, finishes, boundary temperatures, sky regions,
+flux sets, schedules and cases are not in the key, so an edit of these reuses the cache.
+
+## Run times
+
+The trace of the three environments takes about 550 s when the geometry is not cached
+(measured with `check`: 549 s, on an idle 4-core machine, with the settings of
+`configs/geometry.json`, in the coating trade version; the trace code has not changed).
+It is needed once after every change of a surface, a pose or a geometry setting. With
+144 visibility points per surface it took about 270 s. A change of the geometry speed is
+specified in `design/geometry_trace_speedup_spec.md` and is not made yet.
+
+The solve times of this version are not yet measured on the reference machine.
+`run.json` records the seconds of each phase (`trace`, `solve`, `report`, `total`) of
+every run.
 
 ## Layout
 
 ```
 thermal_coating_study/
   thermal.py          entry script
-  study.json          coatings, orbit, flux sets, schedules, numerics
+  study.json          orbit, solar constant, mission window, flux sets, schedules
   graphs/             payload graph files (baseline.json is the example)
   environments/       on_facility.json, transfer.json, worksite.json
+  cases/              case files (baseline.json is the installed set)
+  configs/            the seven configuration files
   tcs/                the code
-    types.py orbit.py env.py radiation.py network.py solve.py   physics core
-    inputs/           file schemas, loader, fmt, validation of the inputs
+    types.py settings.py solar.py orbit.py env.py radiation.py network.py solve.py
+                      core: types, settings, solar flux, orbit, loads, network, solver
+    inputs/           file schemas, loaders, fmt, validation of the inputs and cases
     geometry/         shapes, placement, ray trace, visibility map, sky regions, rules G
     resolve/          resolved graph, radiation exchange, diff
-    cases/            loads, network assembly, the three case kinds, run and heatflow
-    report/           tables, charts, view.html, heat-flow pages, validation.md
+    cases/            assembly, bounds, repeating orbit, transient, checks, run, heatflow
+    report/           tables, limits, charts, view.html, heat-flow pages, validation.md
+    check_cmd.py      the check command
     cli.py            the six commands
-  tests/              one test file per module, test_example.py runs the example
-  design/             the specification
+  tests/              tests of the modules, test_example.py runs the example
+  design/             the specifications
   research/           research notes
   runs/  .cache/      generated, not in git
 ```
-
-Output of `run`:
-
-```
-runs/<name>/
-  run.json                    hashes of every input, tool version, times, findings, cases
-  input/                      exact copies of the graph, study and environment files
-  validation.md               every finding, the coating table, the provenance tables
-  view.html                   geometry, graph and validation views (one file, no network)
-  summary.csv                 per environment, life, case, coating and node
-  <environment>/
-    resolved/<pose>.json      resolved graph; <pose>.view_factors.csv
-    <life>/                   bol or eol
-      tables/<case>.csv
-      tables/<case>__<point>_history.csv
-      tables/flows_<case>__<point>.csv
-      states/<case>__<point>.json
-      charts/*.png
-      heatflow/*.html
-```
-
-A run writes a temporary folder and then swaps it in. If a file of the old run is locked
-(for example a CSV open in a spreadsheet), the swap stops and the old run stays as it was.
 
 ## How to make a design change
 
@@ -190,35 +475,46 @@ A run writes a temporary folder and then swaps it in. If a file of the old run i
 2. Edit the copy. Do not edit `study.json` or an environment file for a design change.
    Give every new or changed value a `tag` and a `src` or `note`.
 3. `fmt` the file, then `check` it. Fix every ERROR. Look at `runs/<new name>/view.html`.
-4. `run` it (or `run --steady` for a first look).
-5. `diff` the parent and the copy:
-   `thermal.py diff graphs/baseline.json graphs/<new name>.json`.
+4. `run` it with a case file (for example `cases/baseline.json`).
+5. Read `runs/<new name>/<cases>/margins.csv`. Read `findings.md`: an E or B1 ERROR
+   means that a result is not usable.
+6. `diff` the parent and the copy with the same case file:
+   `thermal.py diff graphs/baseline.json graphs/<new name>.json cases/baseline.json`.
 
-`graphs/README.md` has the full rules and a table of common edits. A graph needs at least
-one surface; for a conduction-only bench, give one node a surface with a finish of
-absorptance 0 and emittance 0.
+To change what is solved, edit or add a case file, not the graph. To change a numerical
+setting, copy `configs/` and pass `--config-dir`. `graphs/README.md` has the full rules
+and a table of common edits. A graph needs at least one surface; for a conduction-only
+bench, give one node a surface with a finish of absorptance 0 and emittance 0.
 
 ## Known limits
 
 Physics:
 
-- Sun and Earth loads are sampled at 1440 steps per orbit. The direct solar of a sample at
-  the eclipse edge is weighted by the sunlit fraction of its interval, so the orbit-mean
-  direct solar load does not depend on where the edge falls between two samples.
+- Sun and Earth loads are sampled at `flux_steps_per_orbit` steps per orbit. The direct
+  solar of a sample at the eclipse edge is weighted by the sunlit fraction of its
+  interval, so the orbit-mean direct solar load does not depend on where the edge falls
+  between two samples. The hot envelope uses the full weight where the sample itself is
+  sunlit.
 - Shaded Sun loads agree with an exact per-ray reference within 0.1 W per surface at the
-  settings of the example (worst case 0.09 W on a face with a clear load of 5.7 W). The
-  sum over the flat payload surfaces is within 1.0 percent at beta 0 and 0.2 percent at
+  installed settings (worst case 0.09 W on a face with a clear load of 5.7 W). The sum
+  over the flat payload surfaces is within 1.0 percent at beta 0 and 0.2 percent at
   beta 75. With 36 visibility points the worst case was 0.45 W.
-- Surfaces are diffuse and gray in two bands (solar and infrared). Silver Teflon is about
-  90 percent specular; the tool treats it as diffuse. There is no specular reflection.
+- Surfaces are diffuse and gray in two bands (solar and infrared). There is no specular
+  reflection. Silver Teflon is about 90 percent specular, and the tool treats it as
+  diffuse. Silver Teflon 10 mil is the finish of the radiating surfaces, so this is a
+  limit of the main result. The film is also over the ISS limit of 10 percent specular
+  reflectivity (it needs agreement from NASA through Aegis), and its adhesive is rated to
+  -40 C (rule E5 reports nodes below that).
+- The network has no switches (thermostats) in the example. The bracket of the bound
+  cases holds only for a network without switches; a graph with a `switch` needs the
+  bounds to be examined again.
 - Each node has one temperature.
 - The Earth is a diffuse sphere. The Earth model of the kept core uses a radius of
   6378.14 km; Earth infrared and albedo come from a sphere 30 km higher. The umbra is a
   cylinder of the Earth radius; there is no penumbra.
 - Shadow edges are resolved to about 2 deg (the spacing of the 8000 visibility
-  directions) and to the `visibility_points_per_surface` sample points per surface (576;
-  the value must be 36, 144, 324, 576, ...). The Sun and Earth directions use the nearest
-  map direction.
+  directions) and to the `visibility_points_per_surface` sample points per surface (576).
+  The Sun and Earth directions use the nearest map direction.
 - Objects farther than about 1 m are treated as directions (view error 0.05 at 1 m,
   0.013 at 4 m). A near surface farther than 5 m gives a warning (rule K4).
 - Near surfaces of an environment only receive. They do not exchange heat with each
@@ -229,8 +525,8 @@ Physics:
   of the exact value. With more than 36 visibility points, the points of a facet lie on
   the true circle; a ray from a point near the edge of a facet can pass through the
   inside of the cylinder, so the visibility of a cylinder near its horizon depends on
-  what is inside it (at most about 0.6 percent of its Sun load). Close an open barrel with disc surfaces, or the trace reports back
-  hits (rule G5).
+  what is inside it (at most about 0.6 percent of its Sun load). Close an open barrel with
+  disc surfaces, or the trace reports back hits (rule G5).
 - Shapes are rectangles, discs and cylinders. Holes are written in the file (`masked_by`);
   there is no automatic contact detection. Rules G3 and G5 find most mistakes.
 
@@ -261,19 +557,26 @@ Inputs of the example:
   temperature. The -46 to +50 C in the Aegis reply is a range for the design of the
   experiment, not a carrier temperature; the model does not use it. The schema allows a
   floating carrier (a `diffusion` node and a conductor) if the values become known.
+- The orientations that govern `transfer` and `worksite` are not chosen. The installed
+  cases use `{"x": "ram", "z": "nadir"}` (index 0) as a placeholder.
+- The albedo 0.30 of the flux set `low_olr` is a doubtful digit of a scanned table
+  (effect about 1 K). It is to be checked against a clean copy of NASA/TM-2001-211221.
+- The cases of `cases/baseline.json` are a first choice. The cases that govern the design
+  are known only after the tool has run.
 
 Left out on purpose:
 
-- Coating states other than beginning and end of life (`bol`, `eol`); uncertainty bands
+- Finish states other than beginning and end of life (`bol`, `eol`); uncertainty bands
   and corners.
-- Design search, sensitivity studies, lever sweeps, decision matrices, scores and
-  verdicts.
-- Regression against the numbers of the first study.
+- Design search, sensitivity studies, sweeps over beta, duty or orientation, decision
+  matrices, scores and verdicts. A case is one point.
+- A computed beta history; beta is an input of each case.
 - A station geometry model, a transfer path, waypoints and an automatic mission timeline.
   Cases are chained through state files.
 - A viewer for sky regions or polar plots.
 - Random orientations; more than one imaging window per orbit.
-- Steady states with the loads frozen at one orbit position. A steady state uses the
-  orbit-mean loads and the orbit-mean power of the schedule.
+- Steady states with the loads frozen at one orbit position. The orbit-mean state uses
+  the orbit-mean loads and power; the bound cases use the envelope or the Earth infrared
+  loads.
 - A web server, JavaScript libraries and time-stamped run folders.
-- Changes to the solver (`tcs/network.py`, `tcs/solve.py`).
+- A faster geometry trace (`design/geometry_trace_speedup_spec.md`, a later change).

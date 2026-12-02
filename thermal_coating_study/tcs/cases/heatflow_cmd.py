@@ -1,255 +1,227 @@
-"""The ``heatflow`` command: solve one point and write its heat-flow map (spec 5.10, 5.11 (d),
-5.13).
+"""The ``heatflow`` command: solve one bound or ``orbit`` case and write its heat-flow
+tables and pages into its case folder (spec 5.4, 6).
 
-``thermal.py heatflow GRAPH --env E --life bol|eol --case C --beta B [--coating K]
-[--duty D] [--attitude N]`` loads the graph, the one environment and the study, checks
-the request, then runs the check path (``check_cmd.check_geometry``: geometry from the
-cache, traced rules, resolve) and solves the point in this process
-(``onepoint.solve_point_flows``: steady state of a ``steady_sweep`` case, repeating orbit
-of a ``cyclic_sweep`` case). It writes into ``runs/<graph>/<environment>/<life>/``:
+``heatflow GRAPH CASES --case ID [--flux SET] [--config-dir DIR] [--workers N]
+[--no-cache] [--study FILE] [--out DIR]``
 
-    - ``heatflow/<case>__<point>.html`` (``report.heatflow_page``);
-    - ``tables/flows_<case>__<point>.csv``;
-    - ``states/<case>__<point>.json``.
+Order (``execute_heatflow``):
+    1. Load and validate the configs, the graph, the study, the environments the cases
+       name and the case file (``check_cmd.load_check_inputs``). An ERROR stops it.
+    2. Check the request (``request_case``): ``--case`` is a case of the file and a bound
+       or an ``orbit`` case; ``--flux`` of a bound is one of the flux sets of its side;
+       ``--flux`` of an ``orbit`` case equals the case's flux set.
+    3. Read the state files of the ``state_file`` starts of the cases solved (rule I1).
+    4. Trace only the (environment, pose) pairs of the case and of the cases it refers to
+       (``runner.needed_cases``) with ``check_cmd.trace_and_resolve``.
+    5. Solve them (``runner.solve_cases`` with ``wanted`` the case).
+    6. Write ``flows*.csv`` and ``heatflow*.html`` of the case
+       (``flows.write_heatflow_files``) into ``<out>/<graph>/<cases>/cases/<ID>/``.
 
-The folders are created when the graph has not run. No other file of a run is touched:
-the resolved graphs of the check go to a temporary folder that is deleted afterwards. The
-three files of the point are replaced as a whole (a same-named file of an earlier ``run``
-is overwritten).
+Non-obvious behaviour:
+    - The resolved files of the traced pairs go where ``check`` writes them,
+      ``<out>/<graph>/<environment>/resolved/<pose>.json`` (same inputs, same bytes).
+      ``validation.md`` and ``view.html`` are not written: a page of one pair would
+      replace the page of the whole check.
+    - Other files of the run folder are left as they are; files of the same name in the
+      case folder are replaced. The folders are created when the case file has not run.
+    - The result rules of the solved cases (E1 to E8, B1, ``checks.case_findings``) are
+      printed. A case that did not converge is written; its E2 ERROR gives exit code 1.
+    - Exit code 0, or 1 when the request is wrong, an input, state-file or geometry ERROR
+      stops it, the solve fails (nothing is written) or a result rule gives an ERROR.
+    - Paths of ``study.json``, ``environments/``, ``runs/`` and ``.cache/`` default to the
+      tool folder. ``--workers`` defaults to 1 (one case is solved).
 
-Request rules (exit code 2, one plain line each): ``--env`` names one environment file
-that exists; ``--life`` is ``bol`` or ``eol``; the case exists and is not a transient;
-``--coating``, when given, is a coating of the study (left out: every coating, as ``run``
-writes the page); ``--duty`` is in 0..1, is refused for a case whose schedule is
-``constant`` and is required when the case (or the case its ``at`` names) sweeps duty;
-``--attitude`` is an orientation 0..23 of a ``free`` environment and is refused in a
-``station`` environment (there the attitude is the case's). Without ``--attitude`` a free
-environment takes the first orientation the case chain lists, else 0. Input findings with
-an ERROR (any rule of ``check``) give exit code 1 and nothing is written; a failed solve
-gives exit code 1.
+Classes: HeatflowRequest. Functions: request_of, request_case, execute_heatflow,
+cmd_heatflow.
 
-Classes: Request. Functions: request_problem, cmd_heatflow.
-
-Satisfies: spec 5.13 ``heatflow``, 5.11 (d), 5.10, 5.7 (state files on demand).
+Satisfies: spec 4.1 (``heatflow``: bounds and ``orbit`` only), 5.4 (``heatflow``), 6
+(``flows.csv``, ``heatflow*.html`` in the case folder).
 """
 
 import argparse
-import tempfile
 import time
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..check_cmd import (
-    CHECK_TOL,
+    CACHE_DIR,
     TOOL_ROOT,
-    CheckRun,
-    check_geometry,
-    check_inputs,
-    env_paths,
+    CheckInputs,
     file_sha256,
+    load_check_inputs,
     show_path,
+    trace_and_resolve,
+    wanted_pairs,
 )
-from ..inputs.env_schema import CaseKind, Environment
+from ..inputs.case_schema import CaseDef, CaseKind
+from ..inputs.load_config import DEFAULT_CONFIG_DIR
 from ..inputs.study_schema import Study
 from ..inputs.validate import has_error
-from ..report.heatflow_page import FlowPoint, page_base, write_heatflow_page
-from ..report.tables import FlowRow, flows_path, life_dir, write_flows
+from ..report.heatflow_page import PageSource
 from ..report.validation_md import unique_findings
-from ..resolve.exchange import Life
-from ..types import Severity
-from .assemble import EnvSetup
-from .onepoint import PointFlows, chain_of, duty_choices, solve_point_flows
-from .points import ORIENTATIONS, is_free
-from .results import end_label
-from .runner import life_word
-from .state import StateFile, state_path, write_state
+from ..types import Finding, Severity, Side
+from .assemble import output_nodes
+from .bounds import bound_fluxes
+from .checks import case_findings
+from .flows import write_heatflow_files
+from .folders import run_folder
+from .runner import env_setups, needed_cases, solve_cases
+from .solve_case import Failed
+from .state import check_state_starts
 
 
 @dataclass(frozen=True, slots=True)
-class Request:
-    """A checked ``heatflow`` request.
+class HeatflowRequest:
+    """Everything the command needs from the command line.
 
-    Inputs: case (str); coatings (tuple[str, ...]): study order; orientation (int | None):
-        free environments only; duty (float | None): explicit or the single choice.
+    Inputs (fields): graph, cases, study (Path): input files; case (str): ``--case``;
+        flux (str | None): ``--flux``; config_dir (Path); out_root (Path): ``runs/`` or
+        ``--out``; workers (int): at least 1; use_cache (bool); cache_dir (Path); root
+        (Path): tool folder, where ``environments/`` lives.
     """
 
+    graph: Path
+    cases: Path
+    study: Path
     case: str
-    coatings: tuple[str, ...]
-    orientation: int | None
-    duty: float | None
+    flux: str | None
+    config_dir: Path
+    out_root: Path
+    workers: int
+    use_cache: bool
+    cache_dir: Path
+    root: Path
 
 
-def _parse_life(text: str) -> Life | None:
-    """``bol`` / ``eol`` to Life. Inputs: text. Outputs: Life | None for anything else."""
-    word = text.strip().lower()
-    if word == "bol":
-        return Life.BOL
-    elif word == "eol":
-        return Life.EOL
-    return None
+def request_of(args: argparse.Namespace) -> HeatflowRequest:
+    """The request of parsed ``heatflow`` arguments (defaults in the module notes).
 
-
-def request_problem(
-    env: Environment, study: Study, args: argparse.Namespace
-) -> tuple[Request | None, str | None]:
-    """Check case, coating, duty and attitude of the request (module notes).
-
-    Inputs: env (Environment); study (Study); args (argparse.Namespace): ``case``,
-        ``coating``, ``duty``, ``attitude``.
-    Outputs: (Request, None) or (None, message naming the problem and what to do).
+    Inputs: args (argparse.Namespace). Outputs: HeatflowRequest.
     """
-    case = next((c for c in env.cases if c.id == args.case), None)
+    return HeatflowRequest(
+        graph=Path(args.graph),
+        cases=Path(args.cases),
+        study=Path(args.study) if args.study else TOOL_ROOT / "study.json",
+        case=args.case,
+        flux=args.flux,
+        config_dir=Path(args.config_dir) if args.config_dir else DEFAULT_CONFIG_DIR,
+        out_root=Path(args.out) if args.out else TOOL_ROOT / "runs",
+        workers=max(1, args.workers if args.workers is not None else 1),
+        use_cache=not args.no_cache,
+        cache_dir=CACHE_DIR,
+        root=TOOL_ROOT,
+    )
+
+
+def request_case(
+    cases: Sequence[CaseDef], study: Study, case_id: str, flux: str | None
+) -> CaseDef | str:
+    """The case of the request, or a message that names the problem.
+
+    Inputs: cases (Sequence[CaseDef]): resolved cases; study (Study); case_id (str):
+        ``--case``; flux (str | None): ``--flux``.
+    Outputs: CaseDef, or str: the message (the case is unknown, a transient, or the flux
+        set is not one of the case).
+    """
+    case = next((c for c in cases if c.id == case_id), None)
     if case is None:
-        known = ", ".join(c.id for c in env.cases if c.kind is not CaseKind.TRANSIENT)
-        return None, f"case '{args.case}' is not in {env.source}; choose one of: {known}"
+        known = ", ".join(c.id for c in cases if c.kind is not CaseKind.TRANSIENT)
+        return f"case '{case_id}' is not in the case file; bound and orbit cases: {known}"
     if case.kind is CaseKind.TRANSIENT:
-        return None, f"case '{case.id}' is a transient; choose a steady_sweep or cyclic_sweep"
-    ids = tuple(c.id for c in study.coatings)
-    if args.coating is not None and args.coating not in ids:
         return (
-            None,
-            f"coating '{args.coating}' is not in the study; choose one of: {', '.join(ids)}",
+            f"case '{case_id}' is a transient; a heat-flow page is written for a bound or "
+            "an orbit case only"
         )
-    coatings = ids if args.coating is None else (args.coating,)
-    choices = duty_choices(env, study, case)
-    duty: float | None = args.duty
-    if duty is not None and not 0.0 <= duty <= 1.0:
-        return None, f"--duty {duty}: give a value from 0 to 1"
-    if duty is not None and choices is None:
-        return None, f"case '{case.id}' runs a constant schedule; leave out --duty"
-    if duty is None and choices is not None and len(choices) > 1:
-        values = ", ".join(f"{v:g}" for v in choices)
-        return None, f"case '{case.id}' sweeps duty ({values}); give one with --duty"
-    if duty is None and choices is not None:
-        duty = choices[0]
-    orientation: int | None = None
-    if is_free(env):
-        listed = next((c.orientations for c in chain_of(env, case) if c.orientations), ())
-        orientation = args.attitude if args.attitude is not None else (listed[0] if listed else 0)
-        if not 0 <= orientation < ORIENTATIONS:
-            return None, f"--attitude {orientation}: {env.name} has orientations 0 to 23"
-    elif args.attitude is not None:
-        return None, (
-            f"--attitude: {env.name} is a station environment (the attitude is the case's); "
-            "leave it out"
-        )
-    return Request(case.id, coatings, orientation, duty), None
+    if flux is None:
+        return case
+    if case.kind is CaseKind.ORBIT:
+        if flux != case.flux:
+            return f"--flux {flux}: orbit case '{case_id}' has flux set '{case.flux}' only"
+        return case
+    side = Side.HIGH if case.kind is CaseKind.BOUND_HOT else Side.LOW
+    sets = bound_fluxes(study, side)
+    if flux not in sets:
+        return f"--flux {flux}: bound case '{case_id}' has the flux sets {', '.join(sets)}"
+    return case
 
 
-def _print_errors(title: str, cr: CheckRun) -> None:
-    """Print every ERROR finding. Inputs: title; cr. Outputs: None."""
-    for f in unique_findings(cr.state.findings):
-        if f.severity is Severity.ERROR:
-            print(f"  {f.severity.value} {f.rule} {f.obj}: {f.message}")
-    print(f"heatflow {title}: not solved; fix the ERROR findings first (see 'check')")
+def _print_findings(title: str, findings: Sequence[Finding]) -> None:
+    """Print every ERROR and WARN finding.
 
-
-def _env_file(text: str) -> Path | str:
-    """The one environment file of ``--env``, or a message. Outputs: Path | str."""
-    paths = env_paths(text, TOOL_ROOT)
-    if len(paths) != 1:
-        return f"--env '{text}': name exactly one environment"
-    if not paths[0].is_file():
-        known = ", ".join(p.stem for p in sorted((TOOL_ROOT / "environments").glob("*.json")))
-        return f"--env '{text}': no file {paths[0].name}; known environments: {known}"
-    return paths[0]
-
-
-def _solve(setup: EnvSetup, life: Life, req: Request, beta: float) -> list[PointFlows] | str:
-    """Solve the point for every requested coating. Outputs: list[PointFlows] or a message."""
-    out: list[PointFlows] = []
-    for coating in req.coatings:
-        try:
-            pf = solve_point_flows(setup, life, req.case, coating, req.orientation, beta, req.duty)
-        except ValueError as exc:
-            return f"{coating}: {exc}"
-        if pf.solution.error is not None or not pf.flows:
-            return f"{coating}: the solve failed ({pf.solution.error})"
-        out.append(pf)
-    return out
-
-
-def _write_point(
-    cr: CheckRun,
-    out_root: Path,
-    where: tuple[Environment, Life, Path],
-    req: Request,
-    solved: list[PointFlows],
-) -> list[Path]:
-    """Write the page, the flow table and the state file of the point.
-
-    Inputs: cr (CheckRun, traced); out_root (Path): ``runs/``; where (environment, life,
-        graph file); req (Request); solved (list[PointFlows], one per coating, study order).
-    Outputs: list[Path]: page, flow table, state file.
+    Inputs: title (str); findings (Sequence[Finding]). Outputs: None.
     """
-    env, life, graph_path = where
-    graph = cr.inputs.graph
+    for f in unique_findings(list(findings)):
+        if f.severity is not Severity.INFO:
+            print(f"  {f.severity.value} {f.rule} {f.obj}: {f.message}")
+
+
+def _stop(title: str, findings: Sequence[Finding], why: str) -> int:
+    """Print the findings and why nothing is solved. Outputs: int: 1."""
+    print(f"heatflow {title}: not solved: {why}")
+    _print_findings(title, findings)
+    return 1
+
+
+def _narrowed(ci: CheckInputs, chosen: Sequence[CaseDef]) -> CheckInputs:
+    """The check inputs with only the pairs of the chosen cases to trace.
+
+    Inputs: ci (CheckInputs): ready; chosen (Sequence[CaseDef]). Outputs: CheckInputs.
+    """
+    graph = ci.inputs.graph
     assert graph is not None
-    word = life_word(life)
-    life_path = life_dir(out_root / graph.name, env.name, word)
-    first = solved[0]
-    point = first.point.name
-    kind = next(c.kind for c in env.cases if c.id == req.case)
-    rows: list[FlowRow] = [r for pf in solved for r in pf.flows]
-    temps = {pf.solution.coating: pf.temps_c for pf in solved}
-    table = flows_path(life_path, req.case, point)
-    write_flows(table, rows)
-    state = StateFile(
-        graph.name, file_sha256(graph_path), env.name, word, req.case, point,
-        end_label(first.solution, kind), {pf.solution.coating: pf.end_c for pf in solved},
-    )  # fmt: skip
-    state_file = state_path(life_path, req.case, point)
-    write_state(state_file, state)
-    base = page_base(cr.results, cr.report, cr.inputs, cr.state.findings, env.name)
-    fp = FlowPoint(req.case, point, first.point.cond.pose, tuple(rows), temps)
-    page = write_heatflow_page(life_path, base, env.name, word, fp)
-    return [page, table, state_file]
+    return replace(ci, pairs=wanted_pairs(graph, ci.inputs.environments, chosen, None))
+
+
+def execute_heatflow(req: HeatflowRequest) -> int:
+    """Solve one case and write its heat-flow files (see module notes).
+
+    Inputs: req (HeatflowRequest). Outputs: int: exit code.
+    """
+    start = time.perf_counter()
+    ci = load_check_inputs(req.graph, req.study, req.config_dir, None, req.cases, req.root)
+    graph, study, case_file = ci.inputs.graph, ci.inputs.study, ci.case_file
+    title = graph.name if graph is not None else req.graph.stem
+    if not ci.ready or graph is None or study is None or case_file is None:
+        return _stop(title, ci.findings, "fix the ERROR findings first")
+    configs = ci.configs
+    assert configs is not None
+    case = request_case(ci.cases, study, req.case, req.flux)
+    if isinstance(case, str):
+        print(f"heatflow {title}: {case}")
+        return 1
+    chosen = needed_cases(ci.cases, [case.id])
+    graph_id = (graph.name, file_sha256(req.graph))
+    nodes = {env.name: output_nodes(graph, env) for env in ci.inputs.environments}
+    i1, state_temps = check_state_starts(case_file, chosen, graph_id, nodes)
+    if has_error(i1):
+        return _stop(title, i1, "fix the state files first")
+    ci = _narrowed(ci, chosen)
+    graph_dir = req.out_root / title
+    geo = trace_and_resolve(ci, req.graph, graph_dir, (req.cache_dir, req.use_cache))
+    if has_error(geo.findings):
+        return _stop(title, geo.findings, "fix the geometry ERROR findings first")
+    setups = env_setups(ci, geo)
+    solutions = solve_cases(setups, ci.cases, [case.id], state_temps, req.workers)
+    solution = solutions[case.id]
+    if isinstance(solution, Failed):
+        print(f"heatflow {title}: case '{case.id}' failed: {solution.error}")
+        return 1
+    envs = {env.name: env for env in ci.inputs.environments}
+    source_name = case_file.source.name
+    found = [*i1, *case_findings(solutions, graph, envs, study, configs, source_name)]
+    every = (*ci.findings, *geo.findings, *found)
+    pages = PageSource(tuple(geo.results), ci.report, ci.inputs, every)
+    run_dir = run_folder(req.out_root, title, case_file.name)
+    written = write_heatflow_files(run_dir, [solution], setups, pages, req.flux)
+    print(f"heatflow {title}/{case_file.name}: case {case.id}, {len(written) // 2} page(s)")
+    _print_findings(title, found)
+    for path in [*geo.outputs, *written]:
+        print(f"  wrote {show_path(path)}")
+    print(f"  {time.perf_counter() - start:.1f} s")
+    return 1 if has_error(found) else 0
 
 
 def cmd_heatflow(args: argparse.Namespace) -> int:
-    """The ``heatflow`` command (module notes). Inputs: args (parsed). Outputs: exit code."""
-    start = time.perf_counter()
-    graph_path = Path(args.graph)
-    life = _parse_life(args.life)
-    if life is None:
-        print(f"heatflow: --life '{args.life}': use bol or eol")
-        return 2
-    env_file = _env_file(args.env)
-    if isinstance(env_file, str):
-        print(f"heatflow: {env_file}")
-        return 2
-    study_path = Path(args.study) if args.study else TOOL_ROOT / "study.json"
-    cr = check_inputs(graph_path, [env_file], study_path, None)
-    graph, study = cr.inputs.graph, cr.inputs.study
-    title = graph.name if graph is not None else graph_path.stem
-    if graph is None or study is None or not cr.inputs.environments:
-        _print_errors(title, cr)
-        return 1
-    env = cr.inputs.environments[0]
-    req, problem = request_problem(env, study, args)
-    if req is None:
-        print(f"heatflow: {problem}")
-        return 2
-    if has_error(cr.state.findings):
-        _print_errors(title, cr)
-        return 1
-    with tempfile.TemporaryDirectory(prefix="tcs-heatflow-") as tmp:
-        check_geometry(cr, graph_path, Path(tmp), (TOOL_ROOT / ".cache", not args.no_cache),
-                       CHECK_TOL)  # fmt: skip
-    if has_error(cr.state.findings):
-        _print_errors(title, cr)
-        return 1
-    setup = EnvSetup(graph, env, study, cr.state.geometry[env.name])
-    solved = _solve(setup, life, req, float(args.beta))
-    if isinstance(solved, str):
-        print(f"heatflow {title}: {solved}")
-        return 1
-    out_root = Path(args.out) if args.out else TOOL_ROOT / "runs"
-    written = _write_point(cr, out_root, (env, life, graph_path), req, solved)
-    point = solved[0].point.name
-    print(f"heatflow {title}: {env.name} {life_word(life)} {req.case} {point}, "
-          f"{len(solved)} coating(s)")  # fmt: skip
-    for path in written:
-        print(f"  wrote {show_path(path)}")
-    print(f"  {time.perf_counter() - start:.1f} s")
-    return 0
+    """The ``heatflow`` command. Inputs: args (parsed). Outputs: int, exit code."""
+    return execute_heatflow(request_of(args))

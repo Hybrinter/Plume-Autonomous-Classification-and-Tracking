@@ -29,7 +29,7 @@ equal to `name`. `baseline.json` is the example.
 | `name`, `description`, `frame` | text, all three required; `frame` says what the body axes mean |
 | `totals` | optional: `mass_kg`, `power_w` per mode, tag. Not model input; checked against the sums |
 | `materials` | required. Map id -> `cp_j_per_kg_k` (required), `k_w_per_m_k` (for bars), `rho_kg_per_m3` (for `size_m`), tag |
-| `finishes` | map id -> `absorptance`, `emittance`, tag. Fixed optics; a surface names one with `finish` |
+| `finishes` | map id -> `absorptance`, `emittance` (infrared), optional `min_temp_c`, tag. `absorptance` is a number (no change with life) or `{"bol": x, "eol": y}`; both keys are required in the map (S5). Every surface names one with `finish` |
 | `poses` | map id -> `{}` (as written), or one rotation (`group`, `axis`, `angle_deg`, optional `pivot_m`, default the origin), or `moves`: a list of such rotations |
 | `power` | list of `{"node", "w": {mode: watts}, tag}` |
 | `mount` | optional: `{"node", "footprint": {"id": "mount_footprint", "x_m", "y_m", "z_m", tag}}`; `footprint` is optional |
@@ -62,9 +62,14 @@ Every surface emits from the side its normal points to. Four forms:
 | Cylinder | `"shape": "cylinder", "center_m", "axis", "radius_m", "length_m", "side": "out" or "in"` |
 
 Also on every surface: `id`, optional `masked_by` (ids of coplanar surfaces that are
-holes in this one), optional `finish`, and the tag. A surface with no `finish` takes
-the swept coating. `normal` and `axis` are required: an axis name (`"+x"` ... `"-z"`;
-`"x"` means `"+x"`) or a list of 3 numbers.
+holes in this one), `finish` (required: a finish of `finishes`), and the tag. `normal`
+and `axis` are required: an axis name (`"+x"` ... `"-z"`; `"x"` means `"+x"`) or a list
+of 3 numbers.
+
+In `baseline.json` the finish `silver_teflon_10mil` (Silver Teflon tape 10 mil:
+absorptance 0.08 at `bol` and 0.10 at `eol`, emittance 0.81, `min_temp_c` -40) covers
+28 surfaces, the faces of the inner cavity included. The lens fronts, the camera bodies,
+the Jetson board and the motor housing name finishes of their own.
 
 A cylinder is the curved surface only. A barrel (`"side": "out"`) without end caps
 shows its inside through the open ends, and the trace reports back hits (rule G5).
@@ -86,14 +91,16 @@ Close the ends with disc surfaces. Holes in a cylinder are not supported.
 
 1. A design change is a new graph file. Copy the parent to `graphs/<new name>.json`,
    set `name`, change `description`, and edit the copy. Do not edit `study.json` or an
-   environment file for a design change.
+   environment file for a design change. A change of what is solved is a case file
+   (`cases/README.md`).
 2. Change records, not results. Use `size_m`, bar parts, `count` and `masked_by`, so
    the tool does the arithmetic.
 3. Give every new or changed value a `tag`, and a `src` or a `note` that says why.
 4. After every edit: run `fmt`, then `check`. Fix every ERROR. For every WARN, fix it
    or say in the hand-over why it stands.
-5. Hand over: the text diff of the file, the output of `diff` against the parent, and
-   the path of `view.html`.
+5. `run` the graph with a case file and read `margins.csv` of the run folder.
+6. Hand over: the text diff of the file, the output of `diff` against the parent (with
+   the case file), and the path of `view.html`.
 
 | Edit | Steps |
 |---|---|
@@ -102,8 +109,8 @@ Close the ends with disc surfaces. Holes in a cylinder are not supported.
 | Add a node | add it with `mass`, its exposed `surfaces`, `view_xy` and optional `limits`; add a `power` row if it dissipates; add at least one conductor |
 | Delete a node | remove the node, its `power` row, every conductor that names it, and its surface ids from every `masked_by` |
 | Change a link | edit the part that changed, or add or remove a conductor |
-| Leave a surface uncoated | add `"finish": "<id>"`; add the finish to the table if it is new |
+| Change the finish of a surface | change its `"finish": "<id>"`; add the finish to `finishes` if it is new |
+| Try a backup finish | add a second finish record; change the `finish` of the surfaces it covers |
 | Turn the payload on the facility | edit `placement.rotate` in a copy of the environment file |
 | Change what the station blocks | edit `sky` in the environment file; check `sees` and the `sky` block of the resolved graph |
 | Add a nearby object | add surfaces to an environment node |
-| Quick look at a design step | `run --steady`, then compare `summary.csv` with the steady run of the parent |

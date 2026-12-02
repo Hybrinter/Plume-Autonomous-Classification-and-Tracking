@@ -2,9 +2,10 @@
 
 An environment file describes one place the payload can be: the near surfaces, the
 blocked regions of the sky, the boundary temperatures, how the payload sits there,
-the mount, and the cases to solve. A run solves each environment on its own. The
-file name without `.json` must be equal to `name`. The examples are
-`on_facility.json`, `transfer.json` and `worksite.json`.
+the mount and the poses that can occur there. The cases to solve are in the case
+files (`cases/README.md`). A run solves each environment on its own. The file name
+without `.json` must be equal to `name`. The examples are `on_facility.json`,
+`transfer.json` and `worksite.json`.
 
 The rules for ids, units, tags and layout are the same as for graph files (see
 `graphs/README.md`). Every assumed value is tagged ASSUMED, and the validation report
@@ -19,22 +20,24 @@ one (Aegis cannot supply the carrier temperature), and the sky regions of
 |---|---|
 | `schema` | `"tcs-env/1"` |
 | `name`, `description`, `frame` | text; `frame` says what the site axes mean |
-| `attitude` | required. `{"kind": "station"}` (each case names a station attitude) or `{"kind": "free", "set": "axis_aligned_24"}` (24 orientations are an axis of every sweep) |
+| `attitude` | required. `{"kind": "station"}` (each case names a station attitude) or `{"kind": "free", "set": "axis_aligned_24"}` (each case names one of the 24 axis-aligned orientations) |
+| `poses` | optional: the graph poses that can occur in this place, for example `["stowed"]`. Left out: every pose of the graph. A case that names another pose is an ERROR (S4) |
 | `placement` | optional: `origin_m` (where the body origin goes; default the origin), `rotate` (rotations `{"axis", "angle_deg"}` with optional `pivot_m`, applied in order), tag |
 | `mount` | optional: `{"to": <environment node>, "g_w_per_k", tag}`. Left out: no conduction to the environment |
-| `finishes` | map id -> `absorptance`, `emittance`, tag. Every near surface names one |
+| `finishes` | map id -> `absorptance`, `emittance`, optional `min_temp_c`, tag; the same record as in a graph file. Every near surface names one |
 | `nodes` | required. List of environment nodes |
 | `conductors` | list of conductors between environment nodes (same record as in a graph file) |
 | `sky` | list of sky regions |
-| `reference_loads` | optional. When given, all three keys are required: `flux`, `attitude` (a station attitude, or an orientation number in a free environment), `beta_deg` list |
-| `cases` | list of cases |
-| `bars` | list of `{"id", "title", "hot_cases": [...], "cold_cases": [...]}` |
-| `heatflow` | list of points `{"case", "pick"}` or `{"case", "where": {...}}` |
+| `reference_loads` | optional. When given, all three keys are required: `flux` (a flux set of `study.json`), `attitude` (a station attitude, or an orientation number 0 to 23 in a free environment), `beta_deg` list. `check` writes the incident and absorbed loads of each surface at these points into the resolved graph |
+
+The keys `cases`, `bars` and `heatflow` of earlier versions are unknown keys (S2).
 
 ## Node
 
-- Boundary: `{"id", "label", "kind": "boundary", "temp_c": {"hot": .., "cold": .., tag}, "surfaces": [...]}`.
-  Give one temperature for each flux set of `study.json`. The tag of `temp_c` is required.
+- Boundary: `{"id", "label", "kind": "boundary", "temp_c": {"high": .., "low": .., tag}, "surfaces": [...]}`.
+  `high` and `low` are the two sides of the flux sets: a case with a `high` flux set
+  (and a hot bound) takes `high`, a case with a `low` flux set (and a cold bound) takes
+  `low`. Both keys are required (S4). The tag of `temp_c` is required.
 - Diffusion (floats): `{"id", "label", "kind": "diffusion", "heat_capacity_j_per_k", tag, "surfaces": [...]}`.
   The tag is required.
 - `label`, `view_xy` (the cell in the graph view, as in a graph file) and `surfaces` are
@@ -55,27 +58,3 @@ sunlight. Where regions overlap, the one listed first owns the directions.
   `toward` is an axis name or a list of 3 numbers.
 - Patch: `{"id", "node", "shape": "patch", "az_deg": [lo, hi], "el_deg": [lo, hi], tag}`.
   Azimuth from +x toward +y; elevation from the horizontal plane, positive toward zenith.
-
-## Case
-
-| Key | Content |
-|---|---|
-| `id`, `title`, `kind` | `kind` is `steady_sweep`, `cyclic_sweep` or `transient` |
-| `pose`, `attitude`, `flux`, `schedule` | names from the graph, the station attitudes, and `study.json`. Not given: inherited through `at` |
-| `beta_deg`, `duty` | a number or a list (the grid of a sweep) |
-| `orientations` | free environment only: limits the 24 orientations |
-| `at` | `{"case", "pick"}` or `{"case", "where": {"beta_deg", "duty", "orientation"}}`; a list of these for a cyclic sweep. `pick` is `min_hot_margin` or `min_cold_margin` |
-| `time_charts` | cyclic sweep only: points `{"beta_deg", "duty", "orientation"}` (any of the three) or `{"pick": ..}` that get a time chart |
-| `start` | transient only: `"end_of_at"`, `{"uniform_c"}`, or `{"state_file"}` with optional `"default_c"`. Left out: the steady state |
-| `duration_h` or `duration_orbits` | transient only; write one of the two |
-
-A transient takes one point: one `at`, and at most one value of `beta_deg`, `duty`
-and `orientations`. A case says nothing about the coating life; that is chosen when a
-run is started.
-
-A `where` (in `at`, `time_charts` or `heatflow`) must name a point of the grid of the case
-it refers to: a value that is not in the grid is an error (rule S4); a `where` that
-matches several points (a duty sweep, or a free environment without `orientation`)
-gives a warning and the first point in grid order is used. A `pick` on a case whose
-nodes have no limit on that side takes the highest maximum (hot) or the lowest minimum
-(cold) and says so (INFO, rule `PICK`).

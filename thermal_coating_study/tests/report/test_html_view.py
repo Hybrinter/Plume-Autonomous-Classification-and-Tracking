@@ -26,6 +26,7 @@ from tcs.inputs.load import Inputs, load_inputs, read_inputs_sections
 from tcs.inputs.validate import ValidationReport, validate_all
 from tcs.inputs.validate_tables import FinishRow, ProvenanceRow, ProvenanceTable
 from tcs.report.flow_rows import FlowKind, FlowRow
+from tcs.report.heatflow_page import FlowPage, page_base, write_flow_files
 from tcs.report.html_view import (
     flows_block,
     render_view_html,
@@ -364,7 +365,8 @@ def test_render_rejects_nan() -> None:
 
 
 def build_example(out_dir: Path, configs: Configs) -> tuple[Path, Path]:
-    """Resolve the installed example (reduced trace) and write its page and a flow page."""
+    """Resolve the installed example (reduced trace); write its page and a heat-flow page
+    with heatflow_page.write_flow_files."""
     inputs = example_inputs()
     graph, study = inputs.graph, inputs.study
     assert graph is not None and study is not None
@@ -416,10 +418,10 @@ def build_example(out_dir: Path, configs: Configs) -> tuple[Path, Path]:
             q = 100.0 * s.area_m2
             rows.append(FlowRow(FlowKind.ENV_SOLAR, s.id, s.node, None, q, 0.0, 2 * q))
             rows.append(FlowRow(FlowKind.SURFACE_NET_TO_SPACE, s.id, s.node, None, q, q, q))
-    data = view_data(results[:1], report, inputs, findings, graph.name)
+    base = page_base(results, report, inputs, findings, results[0][0])
     scene = (results[0][0], first.pose, "eol")
-    data["flows"] = flows_block(scene, ("of_imaging_hot", "high_combined"), rows, tc)
-    flows = write_view_page(out_dir / "cases" / "of_imaging_hot" / "heatflow.html", data)
+    flow_page = FlowPage("of_imaging_hot", "high_combined", None, scene, tuple(rows), tc)
+    _, flows = write_flow_files(out_dir / "cases" / "of_imaging_hot", base, flow_page)
     return page, flows
 
 

@@ -205,4 +205,3 @@ def test_transient_is_refused(tray_setup: EnvSetup, configs: Configs) -> None:
         case_flows(asm, Failed(sols["t"].case, "x", None), None)
     assert case_flows(asm, Failed(sols["o"].case, "x", None), None) == []
     assert heatflow_solutions(sols) == []
-

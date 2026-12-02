@@ -374,6 +374,30 @@ def test_case_file_named_like_an_environment_is_refused(
     assert execute_run(_request(base.bench, cases, tmp_path / "runs")) == 2
 
 
+def test_heatflow_flag_writes_pages(
+    base: Base, tmp_path: Path, charts: None,
+    case_file_writer: Callable[[Path, str, list[dict[str, Any]]], Path],
+) -> None:  # fmt: skip
+    """With "heatflow": true an orbit case gets flows.csv and heatflow.html, a bound one
+    pair per flux set of its side; a case without the flag gets none."""
+    flagged = [
+        {**CASES[0], "heatflow": True}, CASES[1], {**ORBIT, "heatflow": True},
+        {**ORBIT, "id": "plain"},
+    ]  # fmt: skip
+    cases = case_file_writer(tmp_path / "cases", "flagged", flagged)
+    out = tmp_path / "runs"
+    assert execute_run(_request(base.bench, cases, out)) == 0
+    run_dir = out / "chain" / "flagged"
+    study = load_study(base.bench.study).value
+    assert study is not None
+    high = bound_fluxes(study, Side.HIGH)
+    hot = {f"flows_{f}.csv" for f in high} | {f"heatflow_{f}.html" for f in high}
+    assert _files(run_dir / "cases" / "hot") == hot
+    assert not (run_dir / "cases" / "cold").exists()
+    assert {"flows.csv", "heatflow.html"} <= _files(run_dir / "cases" / "o")
+    assert not {"flows.csv", "heatflow.html"} & _files(run_dir / "cases" / "plain")
+
+
 def test_request_of_the_command_line() -> None:
     """Defaults: tool folder paths, the CPU count, the cache on."""
     args = build_parser().parse_args(["run", "g.json", "c.json"])

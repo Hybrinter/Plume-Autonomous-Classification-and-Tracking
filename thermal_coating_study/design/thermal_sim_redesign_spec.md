@@ -1,8 +1,8 @@
 # Thermal simulation redesign: specification for review
 
-Status: draft for review, revision 2 (review comments of 2026-12-01 worked in). No code is
-changed by this document.
-Date: 2026-12-01.
+Status: implemented; revision 3 records the points where the implementation differs
+(section 13). Revision 2 worked in the review comments of 2026-12-01.
+Date: 2026-12-01; revision 3: 2026-12-02.
 Scope: the folder `thermal_coating_study/` (the tool `thermal.py`, package `tcs/`).
 Companion: `geometry_trace_speedup_spec.md` (the speed of the geometry trace; a separate
 change).
@@ -126,7 +126,7 @@ matter of judgement:
 Where a condition does not hold, the comparison is not made and an INFO finding says
 which condition failed. For a transient, B1 is applied on each side only if the start
 state is inside the bound on that side; a cooldown from 20 C can start above the hot
-bound of its environment.
+bound of its environment (see section 13, item 10).
 
 Scope of the check: B1 shows that the solver and the model are consistent for the assumed
 boundary temperatures (carrier, neighbours, station). It does not show that those
@@ -171,7 +171,7 @@ Start, one of:
 - `{"uniform_c": T}`;
 - `{"state_file": PATH, "default_c": T}`: a state file of any run. Nodes are matched by
   name; a node that the file does not hold takes `default_c`. This is the way to chain
-  across environments;
+  across environments (see section 13, item 3);
 - `{"end_of": CASE}`: the end state of an `orbit` or `transient` case of the same file
   and the same environment.
 
@@ -206,7 +206,7 @@ Rules of `until_settled`:
   last orbit is not settled. The settling orbit of the payload is the largest of the
   nodes. The settling time is the end time of that orbit.
 - A run that reaches `max_orbits` gives a WARN finding with the remaining distance of
-  each node that is not settled.
+  each node that is not settled (see section 13, items 6 and 12).
 
 Output without the full history. The solver integrates one orbit at a time and keeps
 only that orbit in memory. From each orbit it takes:
@@ -272,7 +272,7 @@ Each case is one point. Kinds: `bound_hot`, `bound_cold`, `orbit`, `transient`.
 | `orientation` | all, free environments | see below |
 | `mode` | bounds | a power mode of the graph, or `off` |
 | `beta_search_deg` or `beta_deg` | `bound_hot` | a list, or one value |
-| `beta_deg`, `flux`, `schedule`, `duty`, `life` | `orbit`, `transient` | one value each |
+| `beta_deg`, `flux`, `schedule`, `duty`, `life` | `orbit`, `transient` | one value each (see section 13, item 17) |
 | `like` | `transient` | see below |
 | `start`, stop fields, `history` | `transient` | section 3.3 |
 | `heatflow` | bounds, `orbit` | `true` writes a heat-flow page |
@@ -280,8 +280,8 @@ Each case is one point. Kinds: `bound_hot`, `bound_cold`, `orbit`, `transient`.
 `like`: the id of an `orbit` case of the same file. The transient takes from it every
 point field it does not write itself: environment, pose, attitude or orientation, beta,
 flux set, schedule, duty, life. A transient with a set duration can write any of these
-except `environment` (for example the schedule `off` for a loss of power). A transient
-with `until_settled` writes none of them, so its point is the point of the reference.
+except `environment` (for example the schedule `off` for a loss of power; see section
+13, item 9). A transient with `until_settled` writes none of them, so its point is the point of the reference.
 
 Orientation in a free environment (`transfer`, `worksite`): one orientation per case; no
 sweep of the 24. It is written so that a reader needs no table:
@@ -575,8 +575,10 @@ runs/<graph>/
       charts/*.png
 ```
 
-- `summary.csv`: one row per case, flux set and node. An `orbit` or `transient` case has
-  one flux set. A bound case has three rows per node, one per flux set. For a hot bound
+(See section 13, items 1, 5, 7, 11, 13 and 18 for the tree as built.)
+
+- `summary.csv` (see section 13, item 2): one row per case, flux set and node. An
+  `orbit` or `transient` case has one flux set. A bound case has three rows per node, one per flux set. For a hot bound
   each row also gives the envelope load of the node and the beta and orbit angle at which
   it occurs; the two load totals of section 3.1 are in `run.json`.
 - `margins.csv`: section 3.4. Its bound columns hold, per node, the highest (hot) or
@@ -586,7 +588,8 @@ runs/<graph>/
   peaks against orbit number with the reference peaks and the tolerance band.
 - `validation.md` and `view.html` stay; the coating table and the coating selector are
   removed.
-- `run.json` adds the seconds of each phase (trace, solve, report). Today it records
+- `run.json` adds the seconds of each phase (trace, solve, report; see section 13,
+  item 7). Today it records
   only the total, so a slow run cannot be attributed.
 - A run writes a temporary folder and swaps `<cases>/` in, as today for the run folder.
 
@@ -674,8 +677,93 @@ reuse the cached trace.
 2. Orientations that govern `transfer` and `worksite`. Work that follows this change.
 3. Comparison with other spacecraft. A bound from envelope loads is not a state that
    other analyses report. Which quantities are wanted for a comparison (for example the
-   load totals of section 3.1, or an equivalent sink temperature per face)?
+   load totals of section 3.1, or an equivalent sink temperature per face)? A fact for
+   this point (section 13, item 16): the hot bound of the installed baseline is far
+   above the repeating orbit (reduced trace, not the full-accuracy run).
 4. Specular Silver Teflon. The diffuse treatment is now a limit of the main result,
    not of one candidate.
 5. Documents. `design/DESIGN.md` (revision 5) specifies the coating trade. Options: a
    new revision of that file, or this document replaces the parts it changes.
+
+## 13. Amendments made during implementation
+
+The tool was built from revision 2 of this document. Where the implementation differs from
+it, or settles a point that it left open, the entry below says what was built. The code
+and `README.md` describe the result.
+
+1. Chart (a). Section 6 had no place for it. It is one file per environment:
+   `runs/<graph>/<cases>/charts/margins_<environment>.png`. Charts (b) and (c) are
+   `cases/<case id>/charts/history.png` and `peaks.png`, drawn where the table exists.
+2. `summary.csv`. Section 6 gave no column list. The file carries the point of each case
+   (`pose`, `attitude`, `orientation`, `orientation_index`, `beta_deg`, `schedule`,
+   `duty`, `mode`, `regime`, `life`). The columns: `environment, case, kind, regime,
+   flux, life, pose, attitude, orientation, orientation_index, beta_deg, schedule, duty,
+   mode, node, t_max_c, t_min_c, t_mean_c, t_orbit_mean_c, max_rate_c_per_min,
+   limit_cold_c, limit_hot_c, margin_cold_k, margin_hot_k, converged, orbits,
+   settle_orbit, settle_time_h, energy_imbalance, q_mount_mean_w, q_mount_max_w,
+   envelope_load_w, envelope_beta_deg, envelope_angle_deg`. A cell that does not apply
+   to a kind is empty. The margin cells of a bound row are empty: a bound is not a pass
+   or fail criterion.
+3. `state_file`. Section 3.3 did not say how a relative path is read. A relative path is
+   relative to the folder of the case file.
+4. Set-duration transient. Section 3.3 did not say how it is integrated. It is
+   integrated orbit by orbit (whole orbits, then the part orbit that remains). The result
+   is equal to one long integration to rounding when the load has a kink at orbit noon.
+5. Findings of the cases. Section 6 did not name a file for them. They are written to
+   `runs/<graph>/<cases>/findings.md` (rules I1, E1 to E8, B1). An I1 ERROR stops the run
+   before the solve; it is then listed in `validation.md` of `runs/<graph>/`.
+6. The WARN of section 3.3 for an `until_settled` run that reaches `max_orbits` has the
+   rule id E8.
+7. Schemas. The resolved file is `tcs-resolved/2`: it adds `totals.area_m2`, and its
+   `numerics` block uses the key names of `geometry.json` (and the cache key). The view
+   page data is `tcs-view/2`. `run.json` is `tcs-run/2` with the keys `schema, graph,
+   cases, study, environments, configs, tool_sha256, workers, started, finished, seconds,
+   geometry, solved, findings, case_results, bound_loads`. In it `cases` is the case file
+   (name, file, SHA-256) and the list of case results is `case_results`. `seconds` holds
+   `total`, `trace`, `solve` and `report`. `bound_loads` holds, for each hot bound and
+   flux set, the two load totals of section 3.1 (`envelope_total_w`,
+   `instant_total_w`).
+8. Rules O2 and O4 of `DESIGN.md` 5.14 are removed. A surface without a finish is a
+   missing key (S2), not O2. O4 (the coating table) has no subject.
+9. `like`. Section 4.1 said that a transient takes every point field it does not write.
+   A transient that writes its own `schedule` does not take `duty` from its `like` case:
+   a duty belongs to the schedule it was written for.
+10. Rule B1, details that section 3.1 left open. An INFO finding (a comparison not made)
+    is given only for a bound and a case of the same environment and pose; another pair
+    gives nothing. Each flux set of the bound that dominates the case is compared on its
+    own. For a transient the peaks are the largest and the smallest temperature of the
+    run, and each flux set is compared only when the start state is inside that bound;
+    one INFO names the flux sets where it is not.
+11. A case file whose `name` is the name of an environment is refused by `run` (exit code
+    2): its run folder `runs/<graph>/<name>/` would be the folder of the resolved files of
+    that environment.
+12. A `max_orbits` below `transient.settle_confirm_orbits` can never settle. It is rule
+    S5.
+13. Heat-flow files. Of a bound case: one pair per flux set, `flows_<flux>.csv` and
+    `heatflow_<flux>.html`. Of an `orbit` case: `flows.csv` and `heatflow.html`. Both in
+    `cases/<case id>/`. (To be confirmed: the `heatflow` command and the pages were being
+    converted when this revision was written; the paths are those of
+    `tcs/report/tables.py`.)
+14. `check` accepts `--workers` for a uniform command line, but the trace runs in one
+    process until the change of `geometry_trace_speedup_spec.md` is made.
+15. Orientation. The orientation of a free environment in the installed case file
+    `cases/baseline.json` is `{"x": "ram", "z": "nadir"}`, index 0, the identity, as a
+    placeholder (open point 2). The LVLH convention of the tool is +x ram, +y starboard,
+    +z nadir.
+16. Hot bound of the installed baseline. With a reduced trace, not the full-accuracy run,
+    the hot bound of `on_facility` is 31 K or more above the repeating-orbit peak on every
+    node. The envelope loads sum to 36.6 W against 27.4 W for the largest total load of a
+    single instant (flux set `high_combined`), and the bound has the constant power of
+    the imaging mode. This bears on open point 3.
+17. `duty`. Section 4.1 lists one value for each point field. `duty` is optional: left
+    out, the case takes the duty of its schedule. A `constant` schedule takes no duty
+    (S5).
+18. Case folders of bound cases. The tree of section 6 shows the same folder for every
+    case. A bound case writes no file of its own in `cases/<case id>/` except the
+    heat-flow files; its results are rows of `summary.csv`.
+19. Provenance and descriptions. A case may carry `tag`, `src` and `note`. A case file
+    has an optional `description`; each configuration file has a `description`. The
+    configuration files hold no other key than those of section 4.4.
+20. Exit code of `run`. It is 1 when any ERROR finding exists; a run that has solved
+    still writes its results, and `findings.md` lists the ERROR of a case. It is 2 when
+    the new folder cannot be swapped in, or for the name clash of item 11.

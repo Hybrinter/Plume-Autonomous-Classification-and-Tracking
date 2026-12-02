@@ -16,8 +16,10 @@ Order of a run (``execute_run``):
        ``<environment>/resolved/`` go to ``<out>/<graph>/`` as ``check`` writes them. A
        geometry ERROR stops the run before the solve.
     4. Solve every case (``runner.solve_cases``, ``--workers`` processes).
-    5. Rows, the check rules of the cases, the files (``outputs.write_run_files``),
-       ``run.json`` and the charts (``draw_charts``), all in ``<target>.tmp-<pid>``.
+    5. Rows, the check rules of the cases, the files (``outputs.write_run_files``), the
+       heat-flow tables and pages of the bound and ``orbit`` cases with
+       ``"heatflow": true`` (``flows.write_heatflow_files``), ``run.json`` and the charts
+       (``draw_charts``), all in ``<target>.tmp-<pid>``.
     6. Swap the temporary folder in as ``<out>/<graph>/<cases>/`` (``folders.swap_in``).
 
 Non-obvious behaviour:
@@ -35,6 +37,8 @@ Non-obvious behaviour:
       of the run (``<out>/<graph>/<name>/`` holds that environment's ``resolved/``),
       else 0.
     - ``draw_charts`` is the one call into the chart code; it imports it when called.
+    - The heat-flow files are built in this process: one ``Assembler`` per environment
+      from the environment setups of the solve (the geometry is already traced).
 
 Classes: RunRequest. Functions: request_of, draw_charts, execute_run, cmd_run.
 
@@ -61,10 +65,12 @@ from ..check_cmd import (
 )
 from ..inputs.load_config import DEFAULT_CONFIG_DIR
 from ..inputs.validate import has_error
+from ..report.heatflow_page import PageSource
 from ..report.validation_md import count_by_severity, unique_findings
 from ..types import Finding, Severity
 from .assemble import output_nodes
 from .checks import case_findings
+from .flows import heatflow_solutions, write_heatflow_files
 from .folders import SwapError, clean_leftovers, remove_path, run_folder, swap_in, temp_path
 from .outputs import InputFiles, write_run_files
 from .results import summary_rows
@@ -211,7 +217,8 @@ def _solve_and_write(run: _Checked) -> int:
     assert graph is not None and study is not None and configs is not None
     assert case_file is not None
     t_solve = time.perf_counter()
-    solutions = solve_cases(env_setups(ci, geo), ci.cases, None, run.state_temps, req.workers)
+    setups = env_setups(ci, geo)
+    solutions = solve_cases(setups, ci.cases, None, run.state_temps, req.workers)
     t_solve = time.perf_counter() - t_solve
     t_report = time.perf_counter()
     envs = {env.name: env for env in ci.inputs.environments}
@@ -228,6 +235,8 @@ def _solve_and_write(run: _Checked) -> int:
         remove_path(tmp)
         rows = summary_rows(solutions, graph, envs, study)
         write_run_files(tmp, solutions, rows, found, (graph.name, file_sha256(req.graph)), files)
+        pages = PageSource(tuple(geo.results), ci.report, ci.inputs, tuple(every))
+        write_heatflow_files(tmp, heatflow_solutions(solutions), setups, pages, None)
         _record(run, base, solutions, every, t_report)
         charts = draw_charts(tmp)
         _record(run, base, solutions, every, t_report)

@@ -1,32 +1,31 @@
-"""Heat-flow pages ``<run>/<environment>/<life>/heatflow/<case>__<point>.html`` (spec 5.10,
-5.11 (d), 5.12).
+"""Heat-flow page and flow table of one case and flux set:
+``cases/<case id>/heatflow.html`` + ``flows.csv`` (an ``orbit`` case) or
+``heatflow_<flux>.html`` + ``flows_<flux>.csv`` (a bound case) (spec 5.4, 6).
 
-A heat-flow page is the viewer page (``html_view``) with a ``flows`` block: the flow rows
-and node temperatures of every coating solved at one point. ``run`` writes one page per
-``heatflow`` entry and coating life; the ``heatflow`` command writes one on demand.
+A heat-flow page is the view page (``html_view``) of the (environment, pose) of the case
+with a ``flows`` block: the flow rows and the node temperatures of one solved case and
+flux set. ``run`` writes the pages of the cases with ``"heatflow": true``; the
+``heatflow`` command writes those of one case on demand.
 
 Non-obvious behaviour:
-    - ``page_base`` builds the viewer data once per environment (the link pairs per
-      coating are the costly part) and ``write_heatflow_page`` copies it per page. The
-      base holds only that environment: its scenes, its ``meta`` entry and every finding
-      of the command (the Validation tab is the same as on ``view.html``).
-    - Each page keeps only the scene of the point's pose (the page fixes environment,
-      pose and life to the ``flows`` block), which keeps a page at roughly the size of
-      one scene of ``view.html``. If no scene has that pose, every scene of the
-      environment is kept.
-    - The ``env_*`` rows hold the power each surface absorbs (its own incident load and
-      the reflections it receives); the page sums them per node into the Q label, so P,
-      Q and the arrows into a diffusion node balance.
+    - ``PageSource.base`` builds the view data of one environment (the costly part); the
+      caller keeps one base per environment and ``write_flow_files`` copies it per page.
+      The base holds that environment's scenes, its ``meta`` entry and every finding
+      given (the Validation tab of the page).
+    - A page keeps only the scene of the case's pose. If no scene has that pose, every
+      scene of the environment is kept.
+    - ``life`` of the block is ``bol`` / ``eol`` for an ``orbit`` case and null for a bound
+      (a hot bound takes each node's load at its own life).
     - Same inputs give the same bytes (no time stamp; ``flows_block`` rounds to 6
       significant digits).
 
-Classes: FlowPoint, LifeFlows. Functions: heatflow_page_path, page_base, heatflow_data,
-write_heatflow_page, write_run_pages.
+Classes: FlowPage, PageSource. Functions: page_base, heatflow_data, write_flow_files.
 
-Satisfies: spec 5.10 (heat-flow map), 5.11 (d), 5.12 (``heatflow/*.html``).
+Satisfies: spec 5.4 (``heatflow`` page in the case folder), 6 (``flows.csv``,
+``heatflow*.html``).
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -35,37 +34,30 @@ from ..inputs.validate import ValidationReport
 from ..resolve.build import BuildResult
 from ..resolve.resolved import JsonValue
 from ..types import Finding
+from .flow_rows import FlowRow
 from .html_view import flows_block, view_data, write_view_page
 from .html_view_data import JsonObj
-from .table_rows import FlowRow
-
-HEATFLOW_DIR = "heatflow"
+from .tables import flows_path, heatflow_page_path, write_flows
 
 
 @dataclass(frozen=True, slots=True)
-class FlowPoint:
-    """Flows of one point of a case, every coating solved there.
+class FlowPage:
+    """The flows of one case and flux set, ready for a page.
 
-    Inputs: case (str); point (str): point name (R23); pose (str); rows
-        (tuple[FlowRow, ...]): coating (study order), then resolved-graph order; temps_c
-        (dict[str, dict[str, tuple[float, float, float]]]): coating -> node -> (mean, min,
-        max) deg C.
+    Inputs (fields): case (str): case id; flux (str): flux set id (shown on the page);
+        file_flux (str | None): the flux id in the file names, None for an ``orbit`` case
+        (``flows.csv``, ``heatflow.html``); scene (tuple[str, str, str | None]):
+        environment, pose, life word (``bol`` / ``eol``) or None for a bound; rows
+        (tuple[FlowRow, ...]); temps_c (Mapping[str, tuple[float, float, float]]): node
+        -> (mean, min, max) deg C.
     """
 
     case: str
-    point: str
-    pose: str
+    flux: str
+    file_flux: str | None
+    scene: tuple[str, str, str | None]
     rows: tuple[FlowRow, ...]
-    temps_c: dict[str, dict[str, tuple[float, float, float]]]
-
-
-def heatflow_page_path(life_path: Path, case: str, point: str) -> Path:
-    """``<life>/heatflow/<case>__<point>.html``.
-
-    Inputs: life_path (Path): ``<run>/<environment>/<life>``; case, point (str).
-    Outputs: Path.
-    """
-    return life_path / HEATFLOW_DIR / f"{case}__{point}.html"
+    temps_c: Mapping[str, tuple[float, float, float]]
 
 
 def page_base(
@@ -75,7 +67,7 @@ def page_base(
     findings: Sequence[Finding],
     environment: str,
 ) -> JsonObj:
-    """Viewer data of one environment, without ``flows``.
+    """View data of one environment, without ``flows``.
 
     Inputs: results (Sequence[(environment name, BuildResult)]): every resolved scene of
         the command (other environments are dropped here); report (ValidationReport);
@@ -88,6 +80,28 @@ def page_base(
     return view_data(mine, report, replace(inputs, environments=envs), findings, title)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class PageSource:
+    """What the pages of a command are built from.
+
+    Inputs (fields): results (tuple[(environment name, BuildResult), ...]): the resolved
+        scenes (``GeometryRun.results``); report (ValidationReport); inputs (Inputs);
+        findings (tuple[Finding, ...]): every finding of the command.
+    """
+
+    results: tuple[tuple[str, BuildResult], ...]
+    report: ValidationReport
+    inputs: Inputs
+    findings: tuple[Finding, ...]
+
+    def base(self, environment: str) -> JsonObj:
+        """View data of one environment (``page_base``).
+
+        Inputs: environment (str). Outputs: dict (JSON values).
+        """
+        return page_base(self.results, self.report, self.inputs, self.findings, environment)
+
+
 def _scene_pose(scene: JsonValue) -> str | None:
     """Pose of a scene record. Inputs: scene (JsonValue). Outputs: str | None."""
     if isinstance(scene, dict):
@@ -96,69 +110,33 @@ def _scene_pose(scene: JsonValue) -> str | None:
     return None
 
 
-def heatflow_data(base: JsonObj, environment: str, life: str, fp: FlowPoint) -> JsonObj:
-    """Page data of one point: the base with the point's scene and the ``flows`` block.
+def heatflow_data(base: JsonObj, page: FlowPage) -> JsonObj:
+    """Page data: the base with the scene of the case's pose and the ``flows`` block.
 
-    Inputs: base (JsonObj): from ``page_base``; environment (str); life (str): ``bol`` or
-        ``eol``; fp (FlowPoint). Outputs: dict (a shallow copy; ``base`` is unchanged).
+    Inputs: base (JsonObj): from ``page_base``; page (FlowPage).
+    Outputs: dict (a shallow copy; ``base`` is unchanged).
     """
     data = dict(base)
+    pose = page.scene[1]
     scenes = base.get("scenes")
     if isinstance(scenes, list):
-        kept = [s for s in scenes if _scene_pose(s) == fp.pose]
+        kept = [s for s in scenes if _scene_pose(s) == pose]
         data["scenes"] = kept if kept else list(scenes)
-    data["flows"] = flows_block(
-        (environment, fp.pose, life), (fp.case, fp.point), fp.rows, fp.temps_c
-    )
+    data["flows"] = flows_block(page.scene, (page.case, page.flux), page.rows, page.temps_c)
     return data
 
 
-def write_heatflow_page(
-    life_path: Path, base: JsonObj, environment: str, life: str, fp: FlowPoint
-) -> Path:
-    """Write the heat-flow page of one point.
+def write_flow_files(case_folder: Path, base: JsonObj, page: FlowPage) -> list[Path]:
+    """Write the flow table and the heat-flow page of one case and flux set.
 
-    Inputs: life_path (Path): ``<run>/<environment>/<life>``; base (JsonObj); environment
-        (str); life (str); fp (FlowPoint). Outputs: Path written.
+    Inputs: case_folder (Path): ``<run>/cases/<case id>`` (created); base (JsonObj): the
+        view data of the case's environment; page (FlowPage).
+    Outputs: list[Path]: the table, then the page.
     """
-    path = heatflow_page_path(life_path, fp.case, fp.point)
-    return write_view_page(path, heatflow_data(base, environment, life, fp))
-
-
-@dataclass(frozen=True, slots=True)
-class LifeFlows:
-    """The heat-flow points of one environment and coating life.
-
-    Inputs: environment (str); life (str): ``bol`` or ``eol``; life_path (Path):
-        ``<run>/<environment>/<life>``; points (tuple[FlowPoint, ...]).
-    """
-
-    environment: str
-    life: str
-    life_path: Path
-    points: tuple[FlowPoint, ...]
-
-
-def write_run_pages(
-    results: Sequence[tuple[str, BuildResult]],
-    report: ValidationReport,
-    inputs: Inputs,
-    findings: Sequence[Finding],
-    lives: Sequence[LifeFlows],
-) -> list[Path]:
-    """Write the heat-flow pages of a run (one ``page_base`` per environment).
-
-    Inputs: results, report, inputs, findings: as for ``page_base``; lives
-        (Sequence[LifeFlows]). Outputs: list[Path] of the pages written.
-    """
-    bases: dict[str, JsonObj] = {}
-    out: list[Path] = []
-    for lf in lives:
-        if not lf.points:
-            continue
-        if lf.environment not in bases:
-            bases[lf.environment] = page_base(results, report, inputs, findings, lf.environment)
-        base = bases[lf.environment]
-        for fp in lf.points:
-            out.append(write_heatflow_page(lf.life_path, base, lf.environment, lf.life, fp))
-    return out
+    table = flows_path(case_folder, page.file_flux)
+    table.parent.mkdir(parents=True, exist_ok=True)
+    write_flows(table, page.rows)
+    html = write_view_page(
+        heatflow_page_path(case_folder, page.file_flux), heatflow_data(base, page)
+    )
+    return [table, html]

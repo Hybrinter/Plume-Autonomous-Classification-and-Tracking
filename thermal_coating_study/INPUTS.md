@@ -37,12 +37,26 @@ SUPERSEDED by the next lines.
   except the lens fronts, the Jetson, the camera bodies, the thermal straps and the motor
   face, which keep fixed finishes (section 8A.1). The study compares the four candidate
   coatings on that basis, not a coating per face.
+- SUPERSEDED (GIVEN 2026-12-01, thermal simulation redesign): the tool is no longer a
+  coating trade. It is a thermal simulation for design work. The goal of a design change is
+  that the largest and the smallest temperature of every node stay inside the limits of
+  that node. Silver Teflon tape 10 mil (254 um) is the finish of the 28 surfaces that took
+  the coating, the faces of the inner cavity included (finish `silver_teflon_10mil` in
+  `graphs/baseline.json`). AZ-93, AZW/LA-II and silver Teflon 5 mil are not used by the
+  tool; their values stay in section 8A.1 as reference. A backup finish is changed by
+  hand in a graph file. Specification: `design/thermal_sim_redesign_spec.md`.
 
 Required analyses (GIVEN):
 - Steady-state ("indefinite") hot case and cold case.
 - Transient cases over the orbit for a range of solar beta angles.
 - Visual outputs that support a decision on coating and other thermal measures.
 - Fidelity: about 20 to 30 nodes is more than acceptable; fewer is allowed.
+
+How the tool covers these analyses since the redesign (2026-12-02): the steady hot and cold
+cases are the bound cases (`bound_hot`, `bound_cold`), which are checks of the analysis,
+not design criteria; the orbit cases (`orbit`) give the repeating orbit at one beta angle
+each; a `transient` case runs from a start state. A case file (`cases/<name>.json`) lists
+the cases. The designer reads `margins.csv` of a run. See `README.md`.
 
 ## 2. Mission phases
 
@@ -55,6 +69,10 @@ Required analyses (GIVEN):
 - Coating life (GIVEN 2026-11-30, second update): the beginning-of-life (BOL) and the
   6-month end-of-life (EOL) absorptance of every coating are both inputs. Which one a run
   uses is chosen when the run is started, for any of the three environments (section 8A.1).
+  SUPERSEDED (GIVEN 2026-12-01, thermal simulation redesign): the life (`bol` or `eol`) is
+  a field of each `orbit` and `transient` case of a case file, not a choice made when a run
+  is started. A hot bound case searches both lives; a cold bound case does not depend on
+  the life.
 
 ### 2.1 Off-facility phase (GIVEN unless tagged)
 - Step 1, transfer: the station robotic arm moves the transfer tray holding the experiment
@@ -572,7 +590,8 @@ Notes:
 - One coating, chosen from the four candidates AZ-93, AZW/LA-II, silver Teflon 5 mil and
   silver Teflon 10 mil (GIVEN 2026-11-30, second update), covers every exposed surface
   except the fixed finishes above. Silver Teflon limitations (section 8A.1) are conditions
-  to clear, not exclusions.
+  to clear, not exclusions. SUPERSEDED (GIVEN 2026-12-01): silver Teflon 10 mil is the
+  finish; the choice among four candidates is closed (section 1).
 - Power removal (GIVEN 2026-11-30): facility power can be removed at any time and for any
   duration; the design must tolerate this at any point of the mission (section 2.2).
 - Aegis -46 C to +55 C: a design recommendation, not a hard requirement (GIVEN 2026-11-30,
@@ -756,7 +775,24 @@ Decisions (GIVEN 2026-11-30):
 - Silver Teflon limitations are noted beside it, not used to exclude it (GIVEN
   2026-11-30, second update); see "Silver Teflon conditions" below table A.
 
-Table A. Candidate coatings (model values):
+Decisions (GIVEN 2026-12-01, thermal simulation redesign; these SUPERSEDE the candidate
+and life lines above):
+- The coating trade is closed. The tool has no coating axis. Silver Teflon 10 mil is an
+  ordinary finish, `silver_teflon_10mil` in `graphs/baseline.json`: absorptance 0.08 (BOL)
+  and 0.10 (EOL), eH 0.81, `min_temp_c` -40 C (the 3M service rating of the adhesive). It
+  covers the 28 surfaces that took the coating, the faces of the inner cavity included.
+- Table A is the record of the trade. Only its silver Teflon 10 mil row is used by the
+  tool. The AZ-93, AZW/LA-II and silver Teflon 5 mil rows are reference values, NOT USED
+  by the tool. A backup finish is a second finish record in a graph file, and the owner
+  changes the `finish` of the surfaces by hand.
+- Life: each `orbit` and `transient` case of a case file names `bol` or `eol`. It is not
+  chosen when a run is started. A hot bound case takes the largest load over both lives;
+  a cold bound case has no sunlight, so the life has no effect on it.
+- The silver Teflon conditions below now apply to the main result of the tool, not to
+  one candidate. The tool treats the specular film as diffuse.
+
+Table A. Candidate coatings of the trade (reference values; only the silver Teflon 10 mil
+row is used by the tool, as the finish `silver_teflon_10mil`):
 
 | Coating | a BOL | a EOL 6 months | eH (BOL and EOL) | Basis and tags |
 |---|---|---|---|---|
@@ -1255,6 +1291,21 @@ kept and marked.
 | 11.4 | Rows 5 and 6 status (second update) | 2026-12-01 status added: -46 / +50 C for design; carrier range not available from Aegis | Aegis answer 4 | GIVEN 2026-12-01, Aegis |
 | 12 | Rows 3.1, 4/8A.3, 8.2/8A.4 | Keys updated; row 2.4 added | Consistency | - |
 
+## 11C. Change log (2026-12-02, thermal simulation redesign)
+
+Scope: the owner's decisions of 2026-12-01 in `design/thermal_sim_redesign_spec.md`
+(section 11 of that file) and the tool as built from it. No input value was changed. Old
+text is kept and marked SUPERSEDED. No section was renumbered or renamed, so every
+`"src": "INPUTS <section>"` of the tool files still names a heading.
+
+| Section | Was | Is now | Why | Source |
+|---|---|---|---|---|
+| 1 | Goal: choose one of four candidate coatings | SUPERSEDED: a thermal simulation for design work; silver Teflon 10 mil on the 28 surfaces that took the coating; the other three candidates not used by the tool. Paragraph added on how the tool covers the required analyses | Owner decision | GIVEN 2026-12-01 |
+| 2 | Life chosen when a run is started | SUPERSEDED: life is a field of each `orbit` and `transient` case | Owner decision | GIVEN 2026-12-01 |
+| 6 | One coating chosen from four candidates | SUPERSEDED: silver Teflon 10 mil | Owner decision | GIVEN 2026-12-01 |
+| 8A.1 | Table A: candidates of the trade; life chosen per run | Decisions block added; table A marked as reference, only the 10 mil row used (finish `silver_teflon_10mil`, `min_temp_c` -40 C); AZ-93, AZW/LA-II and 5 mil NOT USED by the tool | Owner decision | GIVEN 2026-12-01 |
+| 12 | Rows that named `study.json` `coatings` and the flux sets `hot`, `cold`; `cases` of the environment files | Rows 1, 2.1, 2.2, 6, 8.1/8A.2, 8.2/8A.4, 8.3/8A.1 point to the finishes of the graph, the six flux sets with `side`, `solar_constant_w_per_m2`, `mission_window`, and `cases/baseline.json`; a line on `configs/` | Tool files changed | `design/thermal_sim_redesign_spec.md` 4.1 to 4.4 |
+
 ## 12. Where the values of this file are held in the tool files (added 2026-12-01)
 
 This file stays the record of what was stated and researched. The thermal tool
@@ -1265,9 +1316,9 @@ holds a value of that section. Paths are relative to `thermal_coating_study/`.
 | Section | File | Keys |
 |---|---|---|
 | 0 | all files | `tag` on each value (same tag words), `src`, `note` |
-| 1 | `study.json` | `coatings` (the swept candidates) |
-| 2.1 | `environments/transfer.json`, `environments/worksite.json` | whole files: tray node, `mount`, `attitude` (free), `cases` |
-| 2.2 | `environments/on_facility.json`; `graphs/baseline.json` | on-facility file: `nodes`, `mount`, `sky`, `cases`; graph: `power` |
+| 1 | `graphs/baseline.json` | `finishes.silver_teflon_10mil` and the `finish` of the 28 surfaces that took the coating (since 2026-12-02; until then `study.json` `coatings`, the swept candidates) |
+| 2.1 | `environments/transfer.json`, `environments/worksite.json`; `cases/baseline.json` | environments: whole files: tray node, `mount`, `attitude` (free), `poses`; cases: the cases of `transfer` and `worksite` (until 2026-12-02 `cases` of the environment files) |
+| 2.2 | `environments/on_facility.json`; `graphs/baseline.json`; `cases/baseline.json` | on-facility file: `nodes`, `mount`, `sky`; graph: `power`; cases: the cases of `on_facility` (until 2026-12-02 `cases` of the environment file) |
 | 2.3 | `study.json` | `guideline_c` |
 | 2.4 | `environments/on_facility.json` | `mount`, `finishes.pc_plate`, `nodes` (`facility`; `neighbours` with its surface `facility_underside`), `sky` |
 | 3.1 | `graphs/baseline.json`; `environments/on_facility.json` | graph: `frame`; environment: `placement` (`rotate` empty), `attitude`, `sky` (`elc_deck_upper`, `elc_wall_port`, `starboard_far`) |
@@ -1278,12 +1329,16 @@ holds a value of that section. Paths are relative to `thermal_coating_study/`.
 | 5.1 | `graphs/baseline.json` | `mass` of each node; `totals.mass_kg` |
 | 5.2 | `graphs/baseline.json` | `power` (watts per mode); `totals.power_w` |
 | 5.3 | `graphs/baseline.json` | `limits` of each node |
-| 6 | `study.json`; graph files | `coatings`; a design change is a new graph file |
+| 6 | graph files | `finishes` and the `finish` of each surface; a design change is a new graph file (until 2026-12-02 also `study.json` `coatings`) |
 | 7 | none | scoping checks; the tool computes these results |
-| 8.1, 8A.2 | `study.json` | `orbit`, `flux_sets` (`hot`, `cold`) |
-| 8.2, 8A.4 | `environments/on_facility.json` | `nodes` (`facility`, `neighbours`, `station`) with `temp_c`, surface `facility_underside`, `finishes.pc_plate`, `mount` (values of 2026-12-01: src INPUTS 2.4) |
-| 8.3, 8A.1 | `study.json`; `graphs/baseline.json`; environment files | study: `coatings`; graph and environments: `finishes` (fixed finishes) |
+| 8.1, 8A.2 | `study.json` | `orbit`, `solar_constant_w_per_m2`, `mission_window`, `flux_sets` (six sets `high_albedo`, `high_combined`, `high_olr`, `low_albedo`, `low_combined`, `low_olr`, each with a `side`; until 2026-12-02 two sets `hot`, `cold`) |
+| 8.2, 8A.4 | `environments/on_facility.json` | `nodes` (`facility`, `neighbours`, `station`) with `temp_c` (keys `high`, `low`), surface `facility_underside`, `finishes.pc_plate`, `mount` (values of 2026-12-01: src INPUTS 2.4) |
+| 8.3, 8A.1 | `graphs/baseline.json`; environment files | `finishes`: the silver Teflon 10 mil record (table A) and the fixed finishes (table B); the other rows of table A are in no tool file (until 2026-12-02 `study.json` `coatings`) |
 | 8.5 | none | superseded by section 5 |
 | 8A.5 | none | no heat pipe in the example; a conductor `switch` holds one |
 | 9 | all files | values tagged ASSUMED or OPEN; the validation report lists them (rule P1) |
-| 10, 11, 11A, 11B | none | index and change logs |
+| 10, 11, 11A, 11B, 11C | none | index and change logs |
+
+The numerical settings of the tool (until 2026-12-02 `numerics` of `study.json`) are in
+`configs/*.json`. No section of this file holds them. The mission window and the solar
+constant come from `design/thermal_sim_redesign_spec.md` section 4.2.

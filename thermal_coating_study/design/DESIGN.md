@@ -1,5 +1,33 @@
 # Thermal tool redesign: design spec (revision 5)
 
+> **Notice (2026-12-02).** This document specifies the coating trade study as it was built
+> before December 2026. `thermal_sim_redesign_spec.md` (in this folder) replaces the parts
+> that it changes, and `../README.md` describes the tool as it is now. Where the two
+> documents differ, the redesign specification applies. The sections that it changes:
+>
+> - 4.1 Coating values and 4.2 Coating requirements and the viable set: there is no coating
+>   axis; silver Teflon 10 mil is an ordinary finish of the graph.
+> - 5.1 Files and layout: new folders `cases/` and `configs/`.
+> - 5.3 The graph file: every surface names a finish; an absorptance can be a map `bol`,
+>   `eol`.
+> - 5.4 The environment file: no `cases`, `bars` or `heatflow`; `temp_c` keyed `high`,
+>   `low`; new key `poses`.
+> - 5.7 Cases: case files of their own, one point per case, kinds `bound_hot`,
+>   `bound_cold`, `orbit`, `transient`; no sweeps.
+> - 5.8 The study file: no `coatings` and no `numerics`; six flux sets with a `side`,
+>   `mission_window`, `solar_constant_w_per_m2`.
+> - 5.9 The resolved graph: no coating keys.
+> - 5.10 The interactive view and the heat-flow map: no coating selector; new
+>   `heatflow` command line.
+> - 5.11 Charts: three charts (margins, orbit history, per-orbit peaks); no sweep and bar
+>   charts.
+> - 5.12 Outputs, caching, run time: the run folder `runs/<graph>/<cases>/`.
+> - 5.13 Command line: no `--quick`, `--steady`, `--only`, `--life`, `--coating`;
+>   `--config-dir`.
+> - 5.14 Validation: rules O2 and O4 removed; rules B1, E8, S5 for configs added.
+> - 5.18 Deliberately left out: changes to the solver are now made (its constants are
+>   configuration values; an orbit-by-orbit stepper).
+
 **Status: proposed, waiting for owner review. No code has been changed.**
 
 History: revision 1 was the merged output of a three-round design council (the round files

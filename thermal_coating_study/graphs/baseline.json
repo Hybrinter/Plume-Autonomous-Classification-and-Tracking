@@ -1,7 +1,7 @@
 {
   "schema": "tcs-graph/1",
   "name": "baseline",
-  "description": "Example payload: the hardware of the first study written as a graph (16 nodes, 20 conductors). Surfaces without a finish take the swept coating; lens fronts, camera bodies, the Jetson board and the motor face name a fixed finish. Installed as graphs/baseline.json.",
+  "description": "Example payload: the hardware of the first study written as a graph (16 nodes, 20 conductors). Every surface names a finish: Silver Teflon 10 mil (silver_teflon_10mil) is the finish of the radiating surfaces; lens fronts, camera bodies, the Jetson board and the motor face name finishes of their own. Installed as graphs/baseline.json.",
   "frame": "Body frame, metres. +x = stowed lens direction (ram on-facility), +y = outward normal of the starboard kickplate, +z = open aperture side (nadir on-facility). z = 0 is the face the payload stands on. x = 0 and y = 0 are the centre lines of the 0.200 x 0.150 m envelope. Surfaces are written in the operating pose.",
   "totals": {"mass_kg": 6.1, "power_w": {"imaging": 50.0}, "tag": "GIVEN", "src": "INPUTS 3.2, 5.2"},
   "materials": {

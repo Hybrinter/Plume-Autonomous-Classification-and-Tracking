@@ -30,6 +30,10 @@ Non-obvious points:
   product and the SZA term) and ``scale_fluxes`` (per flux set: the three scale factors,
   applied in the operation order of the single-call form, so that every element is
   bit-for-bit the same as one ``face_fluxes`` call).
+- The (cap x time) albedo product skips the dark steps (``_live_steps``) and the faces
+  without an Earth weight, but keeps every cap element: the matrix product blocks the
+  cap index, so dropping elements would move the block bounds and the last bits. See
+  ``_cap_product`` for when the compact form is used.
 - ``earth_cap`` and ``earth_cap_samples`` are cached per altitude (and sub-sample count) in
   a small LRU; their arrays are read-only, because they are shared between callers.
 
@@ -42,6 +46,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
 
 from .orbit import (
     ATMOSPHERE_HEIGHT_M,
@@ -90,7 +95,11 @@ SZA_COEFFS: tuple[float, float, float, float] = (1.3798e-3, -2.1793e-5, 6.0372e-
 _N_PHI: int = 100
 _N_PSI: int = 144
 _TIME_CHUNK: int = 120
+_LIVE_CHUNK: int = 32
 _CAP_CACHE: int = 4
+_DARK_MARGIN_RAD: float = 1.0e-6
+
+IntArray = npt.NDArray[np.int64]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -100,14 +109,21 @@ class FaceView:
     Fields: altitude_m (float), m; unit_n (FloatArray, (F, 3)): unit face normals in LVLH;
     w (FloatArray, (N, F)): differential view factors of the cap elements, rescaled per
     face to the closed-form view factor and multiplied by the Earth weights; seen
-    (FloatArray, (F,)): Earth view factor of each face with the Earth weights.
-    Notes: built by ``face_view``; does not depend on beta, steps or the flux set.
+    (FloatArray, (F,)): Earth view factor of each face with the Earth weights; cols
+    (IntArray, (C,)): faces with a non-zero weight for at least one cap element; w_c
+    (FloatArray, (N, C)): ``w`` on ``cols``, C-contiguous (``w`` itself when every face
+    has a weight).
+    Notes: built by ``face_view``; does not depend on beta, steps or the flux set. A
+    dropped column holds only exact zeros of ``w``; every cap row is kept (see
+    ``_cap_product``).
     """
 
     altitude_m: float
     unit_n: FloatArray  # np.ndarray[float64, (F, 3)]
     w: FloatArray  # np.ndarray[float64, (N, F)]
     seen: FloatArray  # np.ndarray[float64, (F,)]
+    cols: IntArray  # np.ndarray[int64, (C,)]
+    w_c: FloatArray  # np.ndarray[float64, (N, C)]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -353,27 +369,80 @@ def face_view(
         w = w * np.asarray(earth_weight, dtype=np.float64).reshape(w.shape)
         part = w.sum(axis=0)  # np.ndarray[float64, (F,)]
         seen = vf * np.where(full > 0.0, part / np.where(full > 0.0, full, 1.0), 0.0)
-    return FaceView(altitude_m=altitude_m, unit_n=unit_n, w=w, seen=seen)
+    cols = np.flatnonzero((w != 0.0).any(axis=0)).astype(np.int64)  # (C,)
+    return FaceView(
+        altitude_m=altitude_m,
+        unit_n=unit_n,
+        w=w,
+        seen=seen,
+        cols=cols,
+        w_c=w if cols.size == w.shape[1] else np.ascontiguousarray(w[:, cols]),
+    )
 
 
-def _cap_product(n_pt: FloatArray, sun: FloatArray, w: FloatArray) -> FloatArray:
+def _live_steps(sun: FloatArray, altitude_m: float) -> IntArray:
+    """Time steps in which some element of the Earth cap may face the Sun.
+
+    Inputs: sun (FloatArray, (T, 3)): unit Sun directions in LVLH; altitude_m (float), m.
+    Outputs: IntArray, (L,): step indices, ascending.
+    Notes: every cap normal is within ``phi_max = acos(R_s / r)`` of nadir (-z); a step
+    whose Sun is more than ``90 deg + phi_max`` from nadir has ``n_i . s < 0`` for every
+    element, so its cosines all clip to exact zeros. A margin of ``_DARK_MARGIN_RAD``
+    keeps the edge steps in (the dot products there are about -1e-6, far beyond
+    rounding). A kept step may still be dark; it then gives exact zeros from the product.
+    """
+    phi_max = math.acos(R_SOURCE_M / (R_EARTH_M + altitude_m))
+    limit = math.cos(0.5 * math.pi + phi_max + _DARK_MARGIN_RAD)  # cos of the angle to nadir
+    out: IntArray = np.flatnonzero(-sun[:, 2] > limit).astype(np.int64)
+    return out
+
+
+def _cap_product(view: FaceView, sun: FloatArray) -> FloatArray:
     """Albedo flux per unit solar constant and albedo: the (cap x time) product in chunks.
 
-    Inputs: n_pt (FloatArray, (N, 3)): cap normals; sun (FloatArray, (T, 3)): unit Sun
-        directions; w (FloatArray, (N, F)): cap weights of ``FaceView``.
+    Inputs: view (FaceView); sun (FloatArray, (T, 3)): unit Sun directions in LVLH.
     Outputs: FloatArray, (T, F): ``sum_i w_if max(0, n_i . s_t)``.
-    Notes: the (N x T) cosine array is formed ``_TIME_CHUNK`` steps at a time and never
-    stored whole; the chunking and ``lam.T @ w`` fix the summation order of the result.
-    The clip to zero is an in-place ``np.maximum``: the same operation ``np.clip(x, 0.0,
-    None)`` performs, without a second (N x t) array.
+    Notes: the (N x t) cosine array is formed one chunk at a time and never stored
+    whole; the clip to zero is an in-place ``np.maximum``, the operation
+    ``np.clip(x, 0.0, None)`` performs. Two forms:
+    - Compact (T even and at least 2 weighted faces): only the weighted face columns
+      (``view.w_c``) and the steps of ``_live_steps`` enter ``lam.T @ w``, in chunks of
+      an even number of steps (``_LIVE_CHUNK``, a block that fits the cache; an odd last
+      chunk takes one dark step more). Every dropped output is an exact +0.0 (all
+      factors are >= 0). Every cap row is kept, so each output element is summed over
+      the same cap index in the same order as the full form: the matrix product blocks
+      the cap index, and dropping rows would move the block bounds. On the single-thread
+      OpenBLAS kernel used, an output row takes the same bits in any chunk of even size
+      (a test checks this); the full form's chunks of ``_TIME_CHUNK`` are even when T is.
+    - Full (otherwise): chunks of ``_TIME_CHUNK`` steps from step 0 over every column.
+      A lone column (a matrix-vector product) and odd chunks change the bits of a row
+      with the chunk layout, so they keep the layout of the single-call form.
     """
     n_steps = sun.shape[0]
-    unit_alb = np.empty((n_steps, w.shape[1]), dtype=np.float64)  # np.ndarray[float64, (T, F)]
-    for start in range(0, n_steps, _TIME_CHUNK):
-        stop = min(n_steps, start + _TIME_CHUNK)
-        lam = n_pt @ sun[start:stop].T  # np.ndarray[float64, (N, t)]
+    n_f = view.unit_n.shape[0]
+    n_pt, _, _ = _earth_cap(view.altitude_m)
+    unit_alb = np.zeros((n_steps, n_f), dtype=np.float64)  # np.ndarray[float64, (T, F)]
+    if n_steps % 2 != 0 or view.cols.size < 2:
+        for start in range(0, n_steps, _TIME_CHUNK):
+            stop = min(n_steps, start + _TIME_CHUNK)
+            lam = n_pt @ sun[start:stop].T  # np.ndarray[float64, (N, t)]
+            np.maximum(lam, 0.0, out=lam)
+            unit_alb[start:stop] = lam.T @ view.w
+        return unit_alb
+    live = _live_steps(sun, view.altitude_m)  # np.ndarray[int64, (L,)]
+    if live.size % 2 != 0:
+        dark = np.setdiff1d(np.arange(n_steps, dtype=np.int64), live)  # (T - L,)
+        live = np.append(live, dark[:1])
+    all_cols = view.cols.size == n_f
+    for start in range(0, live.size, _LIVE_CHUNK):
+        idx = live[start : start + _LIVE_CHUNK]  # np.ndarray[int64, (t,)]
+        lam = n_pt @ sun[idx].T  # np.ndarray[float64, (N, t)]
         np.maximum(lam, 0.0, out=lam)
-        unit_alb[start:stop] = lam.T @ w
+        part = lam.T @ view.w_c  # np.ndarray[float64, (t, C)]
+        if all_cols:
+            unit_alb[idx] = part
+        else:
+            unit_alb[np.ix_(idx, view.cols)] = part
     return unit_alb
 
 
@@ -400,7 +469,6 @@ def face_units(
     sun_w: FloatArray | None = None
     if sun_weight is not None:
         sun_w = np.asarray(sun_weight, dtype=np.float64).reshape(cos_sun.shape)  # (T, F)
-    n_pt, _, _ = _earth_cap(altitude)
     sza_deg = np.degrees(np.arccos(np.clip(cos_sub, -1.0, 1.0)))  # (T,)
     return FluxUnits(
         t_s=t_s,
@@ -409,7 +477,7 @@ def face_units(
         cos_sun=cos_sun,
         lit=lit,
         sun_weight=sun_w,
-        unit_alb=_cap_product(n_pt, sun, view.w),
+        unit_alb=_cap_product(view, sun),
         sza_term=_sza_correction(sza_deg),
         seen=view.seen,
     )

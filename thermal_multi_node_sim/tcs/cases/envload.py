@@ -249,7 +249,9 @@ def prepare_view(
     normals_site = np.asarray(vmap.facet_normals, dtype=np.float64)  # (F, 3)
     directions = np.asarray(vmap.directions, dtype=np.float64)  # np.ndarray[float64, (D, 3)]
     _, dhat, _ = earth_cap(altitude_m)
-    empty = FaceView(altitude_m, np.zeros((0, 3)), np.zeros((0, 0)), np.zeros(0))
+    none = np.zeros(0, dtype=np.int64)  # np.ndarray[int64, (0,)]
+    no_w = np.zeros((0, 0))  # np.ndarray[float64, (0, 0)]
+    empty = FaceView(altitude_m, np.zeros((0, 3)), no_w, np.zeros(0), none, no_w)
     view = LoadView(
         frames=frames,
         regions=regions,

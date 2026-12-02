@@ -87,10 +87,10 @@ def _count(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls: list[int] = []
     product = env._cap_product
 
-    def counted(n_pt: FloatArray, sun: FloatArray, w: FloatArray) -> FloatArray:
+    def counted(view: env.FaceView, sun: FloatArray) -> FloatArray:
         """Count and compute."""
         calls.append(sun.shape[0])
-        return product(n_pt, sun, w)
+        return product(view, sun)
 
     monkeypatch.setattr(env, "_cap_product", counted)
     return calls

@@ -128,3 +128,35 @@ def test_earth_cap_is_computed_once_per_altitude(monkeypatch: pytest.MonkeyPatch
     finally:
         env._earth_cap.cache_clear()
         env._cap_samples.cache_clear()
+
+
+@pytest.mark.parametrize("beta", [0.0, 40.0, 75.0])
+def test_live_steps_keep_every_lit_step(beta: float) -> None:
+    """A step outside _live_steps has every cap cosine <= 0."""
+    n_pt, _, _ = env.earth_cap(H)
+    _, _, sun, _ = env.sun_directions(beta, H, 1440)
+    live = env._live_steps(sun, H)
+    lit = np.flatnonzero((n_pt @ sun.T > 0.0).any(axis=0))
+    assert set(lit.tolist()) <= set(live.tolist())
+    assert live.size < 1440 or beta > 60.0
+
+
+@pytest.mark.parametrize(
+    ("beta", "steps"), [(10.0, 1440), (70.0, 97), (70.0, 98), (-35.0, 360), (0.0, 241)]
+)
+def test_compact_product_equals_the_full_product(beta: float, steps: int) -> None:
+    """Dropping empty columns and dark steps gives the full product bit for bit."""
+    rng = np.random.default_rng(11)
+    normals = np.vstack([rng.normal(size=(6, 3)), [[0.0, 0.0, -1.0]]])
+    n_pt, _, _ = env.earth_cap(H)
+    earth_w = rng.uniform(0.0, 1.0, size=(n_pt.shape[0], 7))
+    earth_w[rng.uniform(size=n_pt.shape[0]) < 0.5] = 0.0
+    view = env.face_view(normals, H, earth_w)
+    assert view.cols.size < 7
+    _, _, sun, _ = env.sun_directions(beta, H, steps)
+    full = np.empty((steps, 7))
+    for start in range(0, steps, 120):
+        lam = np.clip(n_pt @ sun[start : start + 120].T, 0.0, None)
+        full[start : start + 120] = lam.T @ view.w
+    got = env._cap_product(view, sun)
+    assert np.array_equal(got.view(np.int64), full.view(np.int64))

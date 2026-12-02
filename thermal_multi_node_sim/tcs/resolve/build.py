@@ -8,7 +8,8 @@ loads at orientation 0 and at the orientation named by ``reference_loads`` (once
 0).
 
 Reference loads (and rules G8 and E3) are computed by ``refloads``; this module raises
-the E3 finding from their largest bookkeeping error.
+the E3 finding from their largest bookkeeping error. The first reference point is the
+reference frame itself; its exchange and load view are reused (by index), not rebuilt.
 
 Poses (``poses_used``): the poses an environment declares (``poses``), else every pose of
 the graph. The radiation links use the emittances of the finishes, which do not change
@@ -242,7 +243,11 @@ def build_resolved(
     and environment files (R16); geometry_cfg (GeometryConfig): written to
     ``numerics``; loads_cfg (LoadsConfig): flux samples per orbit.
     Outputs: BuildResult.
-    Notes: assumes inputs without static ERROR findings; raises ValueError otherwise.
+    Notes: assumes inputs without static ERROR findings; raises ValueError otherwise. The
+    first reference point is always the frame of ``reference_frame`` (a new object with
+    the same rotations), so its exchange and load view are those built for the reference
+    frame, reused by index: ``exchange_for`` and ``prepare_view`` run once per distinct
+    frame.
     """
     regions = kernel_regions(env)
     altitude = study.orbit.altitude_m
@@ -253,12 +258,10 @@ def build_resolved(
     table = finish_table(graph, env)
     acc = RefOut([], [], 0.0)
     if env.reference_loads is not None:
-        for point in reference_points(env):
-            p_ex = ex if point is ref else exchange_for(placed, geo, env, point.frames)
+        for k, point in enumerate(reference_points(env)):
+            p_ex = ex if k == 0 else exchange_for(placed, geo, env, point.frames)
             p_view = (
-                view
-                if point is ref
-                else prepare_view(geo.visibility, point.frames, regions, altitude)
+                view if k == 0 else prepare_view(geo.visibility, point.frames, regions, altitude)
             )
             steps = loads_cfg.flux_steps_per_orbit
             ctx = RefContext(placed, p_ex, study, finishes, table, steps)

@@ -23,11 +23,23 @@ Non-obvious points:
   on the night side, exactly as in the checked scoping script.
 - Solar constant, albedo and outgoing longwave flux are inputs (``EnvParams``); the flux
   sets of a study are entered in ``study.json``, not in code.
+- ``face_fluxes`` is built from three parts, so that a caller can reuse the expensive ones:
+  ``face_view`` (per face set, altitude and Earth weights: unit normals, Earth view
+  factors, the rescaled and weighted cap weights), ``face_units`` (per beta and step count:
+  the clipped Sun cosines, the sunlit fractions, the Sun weights, the (cap x time) albedo
+  product and the SZA term) and ``scale_fluxes`` (per flux set: the three scale factors,
+  applied in the operation order of the single-call form, so that every element is
+  bit-for-bit the same as one ``face_fluxes`` call).
+- ``earth_cap`` and ``earth_cap_samples`` are cached per altitude (and sub-sample count) in
+  a small LRU; their arrays are read-only, because they are shared between callers.
 
-Every function is pure: no I/O, no global mutable state.
+Every function is pure: no I/O. The only module state is the cache of the Earth cap, which
+holds deterministic values.
 """
 
+import functools
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -46,7 +58,7 @@ from .orbit import (
     sun_directions,
     sunlit_fraction,
 )
-from .types import FloatArray, FluxHistory, OrbitCase
+from .types import BoolArray, EnvParams, FloatArray, FluxHistory, OrbitCase
 
 __all__ = [
     "ATMOSPHERE_HEIGHT_M",
@@ -55,6 +67,8 @@ __all__ = [
     "R_EARTH_M",
     "R_SOURCE_M",
     "SZA_COEFFS",
+    "FaceView",
+    "FluxUnits",
     "attitude_matrix",
     "axis_aligned_rotations",
     "earth_cap",
@@ -62,8 +76,11 @@ __all__ = [
     "earth_view_factor",
     "eclipse_fraction",
     "face_fluxes",
+    "face_units",
+    "face_view",
     "orbit_period_s",
     "random_rotations",
+    "scale_fluxes",
     "sun_directions",
     "sunlit_fraction",
 ]
@@ -73,6 +90,48 @@ SZA_COEFFS: tuple[float, float, float, float] = (1.3798e-3, -2.1793e-5, 6.0372e-
 _N_PHI: int = 100
 _N_PSI: int = 144
 _TIME_CHUNK: int = 120
+_CAP_CACHE: int = 4
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class FaceView:
+    """Part of ``face_fluxes`` that depends on the faces, the altitude and the Earth weights.
+
+    Fields: altitude_m (float), m; unit_n (FloatArray, (F, 3)): unit face normals in LVLH;
+    w (FloatArray, (N, F)): differential view factors of the cap elements, rescaled per
+    face to the closed-form view factor and multiplied by the Earth weights; seen
+    (FloatArray, (F,)): Earth view factor of each face with the Earth weights.
+    Notes: built by ``face_view``; does not depend on beta, steps or the flux set.
+    """
+
+    altitude_m: float
+    unit_n: FloatArray  # np.ndarray[float64, (F, 3)]
+    w: FloatArray  # np.ndarray[float64, (N, F)]
+    seen: FloatArray  # np.ndarray[float64, (F,)]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class FluxUnits:
+    """Part of ``face_fluxes`` that depends on the faces, beta and the steps, not the flux set.
+
+    Fields: t_s (FloatArray, (T,)), s from orbit noon; period_s (float), s; sunlit
+    (BoolArray, (T,)): umbra flag at the sample; cos_sun (FloatArray, (T, F)):
+    ``max(0, s . n)``; lit (FloatArray, (T,)): ``sunlit_fraction``; sun_weight
+    (FloatArray, (T, F) | None); unit_alb (FloatArray, (T, F)): albedo flux per unit solar
+    constant and unit albedo; sza_term (FloatArray, (T,)): ``c(SZA)``; seen (FloatArray,
+    (F,)): Earth view factor with the Earth weights.
+    Notes: built by ``face_units``; ``scale_fluxes`` applies one flux set to it.
+    """
+
+    t_s: FloatArray  # np.ndarray[float64, (T,)]
+    period_s: float
+    sunlit: BoolArray  # np.ndarray[bool, (T,)]
+    cos_sun: FloatArray  # np.ndarray[float64, (T, F)]
+    lit: FloatArray  # np.ndarray[float64, (T,)]
+    sun_weight: FloatArray | None  # np.ndarray[float64, (T, F)]
+    unit_alb: FloatArray  # np.ndarray[float64, (T, F)]
+    sza_term: FloatArray  # np.ndarray[float64, (T,)]
+    seen: FloatArray  # np.ndarray[float64, (F,)]
 
 
 def _sza_correction(sza_deg: FloatArray) -> FloatArray:
@@ -89,7 +148,27 @@ def _sza_correction(sza_deg: FloatArray) -> FloatArray:
     return out
 
 
+def _read_only(*arrays: FloatArray) -> None:
+    """Mark arrays read-only (they are shared through a cache).
+
+    Inputs: arrays (FloatArray): any shapes. Outputs: None.
+    """
+    for a in arrays:
+        a.setflags(write=False)
+
+
+@functools.lru_cache(maxsize=_CAP_CACHE)
 def _earth_cap(altitude_m: float) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Cached ``_earth_cap_grid`` (one entry per altitude, read-only arrays).
+
+    Inputs: altitude_m (float), m. Outputs: as ``_earth_cap_grid``.
+    """
+    out = _earth_cap_grid(altitude_m)
+    _read_only(*out)
+    return out
+
+
+def _earth_cap_grid(altitude_m: float) -> tuple[FloatArray, FloatArray, FloatArray]:
     """Return a surface grid of the Earth cap visible from the satellite, in LVLH.
 
     Inputs: altitude_m (float), altitude in m.
@@ -130,12 +209,39 @@ def earth_cap(altitude_m: float) -> tuple[FloatArray, FloatArray, FloatArray]:
         base_w (FloatArray, (N,)), ``cos(theta_earth) dA / (pi d^2)``.
     Notes: the differential view factor of element i from a face of unit normal n is
     ``base_w_i max(0, dhat_i . n)``; ``face_fluxes`` rescales these per face so they sum
-    to ``earth_view_factor``. N = 100 x 144 elements.
+    to ``earth_view_factor``. N = 100 x 144 elements. Computed once per altitude (cached);
+    the arrays are read-only and shared by every caller.
     """
     return _earth_cap(altitude_m)
 
 
 def earth_cap_samples(altitude_m: float, n_sub: int) -> tuple[FloatArray, FloatArray]:
+    """Return sub-element directions of the ``earth_cap`` grid and their area weights.
+
+    Inputs: altitude_m (float), m; n_sub (int), >= 1: sub-samples per element along each
+        grid coordinate.
+    Outputs: tuple of dirs (FloatArray, (N, n_sub^2, 3)) and weights (FloatArray,
+        (N, n_sub^2)), as ``_cap_samples_grid``.
+    Notes: computed once per (altitude, n_sub) (a small LRU); the arrays are read-only and
+    shared by every caller. Raises ValueError for n_sub < 1.
+    """
+    if n_sub < 1:
+        raise ValueError("n_sub must be >= 1")
+    return _cap_samples(altitude_m, n_sub)
+
+
+@functools.lru_cache(maxsize=2)
+def _cap_samples(altitude_m: float, n_sub: int) -> tuple[FloatArray, FloatArray]:
+    """Cached ``_cap_samples_grid`` with read-only arrays.
+
+    Inputs: altitude_m (float), m; n_sub (int), >= 1. Outputs: as ``_cap_samples_grid``.
+    """
+    out = _cap_samples_grid(altitude_m, n_sub)
+    _read_only(*out)
+    return out
+
+
+def _cap_samples_grid(altitude_m: float, n_sub: int) -> tuple[FloatArray, FloatArray]:
     """Return sub-element directions of the ``earth_cap`` grid and their area weights.
 
     Inputs: altitude_m (float), m; n_sub (int), >= 1: sub-samples per element along each
@@ -147,8 +253,6 @@ def earth_cap_samples(altitude_m: float, n_sub: int) -> tuple[FloatArray, FloatA
     membership of an element to a fraction: one ring of the grid spans about 3.3 deg of
     nadir angle near nadir, too coarse for a region edge tested at element centres.
     """
-    if n_sub < 1:
-        raise ValueError("n_sub must be >= 1")
     r_sat = R_EARTH_M + altitude_m
     phi_max = math.acos(R_SOURCE_M / r_sat)
     d_phi = phi_max / _N_PHI
@@ -209,31 +313,36 @@ def face_fluxes(
         With weights of exactly 1 every output is bit-for-bit the unweighted result (the
         Earth IR ratio is then exactly 1). Cost is dominated by an (N_cap x T) product
         evaluated in time chunks; about 10 faces and 360 steps run in a few tens of ms.
+        The single call is ``scale_fluxes(face_units(face_view(...), ...), ...)``; callers
+        that need many flux sets or betas of the same faces call the parts themselves.
+    """
+    view = face_view(normals_lvlh, orbit.altitude_m, earth_weight)
+    units = face_units(view, orbit.beta_deg, n_steps, sun_weight)
+    return scale_fluxes(units, orbit.env, sza_correction)
+
+
+def face_view(
+    normals_lvlh: FloatArray, altitude_m: float, earth_weight: FloatArray | None = None
+) -> FaceView:
+    """Return the part of ``face_fluxes`` that depends on the faces only (not beta or flux).
+
+    Inputs: normals_lvlh (FloatArray, (F, 3) or (3,)): outward normals in LVLH, non-zero;
+        altitude_m (float), m; earth_weight (FloatArray, (N, F) | None): as in
+        ``face_fluxes``.
+    Outputs: FaceView.
+    Notes: raises ValueError for a zero normal. Runs ``earth_view_factor`` once per face
+    and the (N x F) cap weight product once; the operation order is that of the single-call
+    ``face_fluxes``, so the arrays are bit-for-bit those it uses.
     """
     normals = np.atleast_2d(np.asarray(normals_lvlh, dtype=np.float64))  # (F, 3)
     lengths = np.linalg.norm(normals, axis=1, keepdims=True)  # np.ndarray[float64, (F, 1)]
     if np.any(lengths == 0.0):
         raise ValueError("every normal must be non-zero")
-    if n_steps < 1:
-        raise ValueError("n_steps must be >= 1")
     unit_n = normals / lengths  # np.ndarray[float64, (F, 3)]
-    env = orbit.env
-    altitude = orbit.altitude_m
-    beta = math.radians(orbit.beta_deg)
-    t_s, period, sun, sunlit = sun_directions(orbit.beta_deg, altitude, n_steps)
-    lit = sunlit_fraction(orbit.beta_deg, altitude, n_steps)  # np.ndarray[float64, (T,)]
-    u = 2.0 * math.pi * t_s / period  # np.ndarray[float64, (T,)]
-    cos_sub = math.cos(beta) * np.cos(u)  # np.ndarray[float64, (T,)]
-
-    solar = env.solar_w_per_m2 * np.clip(sun @ unit_n.T, 0.0, None) * lit[:, None]
-    if sun_weight is not None:
-        solar = solar * np.asarray(sun_weight, dtype=np.float64).reshape(solar.shape)
-
     vf = np.array(
-        [earth_view_factor(n, altitude) for n in unit_n], dtype=np.float64
+        [earth_view_factor(n, altitude_m) for n in unit_n], dtype=np.float64
     )  # np.ndarray[float64, (F,)]
-
-    n_pt, dhat, base_w = _earth_cap(altitude)
+    _, dhat, base_w = _earth_cap(altitude_m)
     w = base_w[:, None] * np.clip(dhat @ unit_n.T, 0.0, None)  # np.ndarray[float64, (N, F)]
     w_sum = w.sum(axis=0)  # np.ndarray[float64, (F,)]
     scale = np.where(w_sum > 0.0, vf / np.where(w_sum > 0.0, w_sum, 1.0), 0.0)
@@ -244,23 +353,92 @@ def face_fluxes(
         w = w * np.asarray(earth_weight, dtype=np.float64).reshape(w.shape)
         part = w.sum(axis=0)  # np.ndarray[float64, (F,)]
         seen = vf * np.where(full > 0.0, part / np.where(full > 0.0, full, 1.0), 0.0)
-    earth_ir = np.tile(env.olr_w_per_m2 * seen, (n_steps, 1))  # np.ndarray[float64, (T, F)]
-    unit_alb = np.empty((n_steps, unit_n.shape[0]), dtype=np.float64)  # (T, F)
+    return FaceView(altitude_m=altitude_m, unit_n=unit_n, w=w, seen=seen)
+
+
+def _cap_product(n_pt: FloatArray, sun: FloatArray, w: FloatArray) -> FloatArray:
+    """Albedo flux per unit solar constant and albedo: the (cap x time) product in chunks.
+
+    Inputs: n_pt (FloatArray, (N, 3)): cap normals; sun (FloatArray, (T, 3)): unit Sun
+        directions; w (FloatArray, (N, F)): cap weights of ``FaceView``.
+    Outputs: FloatArray, (T, F): ``sum_i w_if max(0, n_i . s_t)``.
+    Notes: the (N x T) cosine array is formed ``_TIME_CHUNK`` steps at a time and never
+    stored whole; the chunking and ``lam.T @ w`` fix the summation order of the result.
+    The clip to zero is an in-place ``np.maximum``: the same operation ``np.clip(x, 0.0,
+    None)`` performs, without a second (N x t) array.
+    """
+    n_steps = sun.shape[0]
+    unit_alb = np.empty((n_steps, w.shape[1]), dtype=np.float64)  # np.ndarray[float64, (T, F)]
     for start in range(0, n_steps, _TIME_CHUNK):
         stop = min(n_steps, start + _TIME_CHUNK)
-        lam = np.clip(n_pt @ sun[start:stop].T, 0.0, None)  # np.ndarray[float64, (N, t)]
+        lam = n_pt @ sun[start:stop].T  # np.ndarray[float64, (N, t)]
+        np.maximum(lam, 0.0, out=lam)
         unit_alb[start:stop] = lam.T @ w
+    return unit_alb
 
-    albedo_u = np.full(n_steps, env.albedo, dtype=np.float64)  # np.ndarray[float64, (T,)]
-    if sza_correction:
-        sza_deg = np.degrees(np.arccos(np.clip(cos_sub, -1.0, 1.0)))
-        albedo_u = albedo_u + _sza_correction(sza_deg)
-    albedo = env.solar_w_per_m2 * albedo_u[:, None] * unit_alb
 
-    return FluxHistory(
+def face_units(
+    view: FaceView, beta_deg: float, n_steps: int, sun_weight: FloatArray | None = None
+) -> FluxUnits:
+    """Return the part of ``face_fluxes`` that depends on beta and the steps, not the flux set.
+
+    Inputs: view (FaceView); beta_deg (float), deg; n_steps (int), >= 1; sun_weight
+        (FloatArray, (T, F) | None): as in ``face_fluxes``.
+    Outputs: FluxUnits.
+    Notes: raises ValueError for n_steps < 1. Holds the one (cap x time) albedo product of
+    the beta; the SZA term is computed whether or not a flux set later uses it.
+    """
+    if n_steps < 1:
+        raise ValueError("n_steps must be >= 1")
+    altitude = view.altitude_m
+    beta = math.radians(beta_deg)
+    t_s, period, sun, sunlit = sun_directions(beta_deg, altitude, n_steps)
+    lit = sunlit_fraction(beta_deg, altitude, n_steps)  # np.ndarray[float64, (T,)]
+    u = 2.0 * math.pi * t_s / period  # np.ndarray[float64, (T,)]
+    cos_sub = math.cos(beta) * np.cos(u)  # np.ndarray[float64, (T,)]
+    cos_sun = np.clip(sun @ view.unit_n.T, 0.0, None)  # np.ndarray[float64, (T, F)]
+    sun_w: FloatArray | None = None
+    if sun_weight is not None:
+        sun_w = np.asarray(sun_weight, dtype=np.float64).reshape(cos_sun.shape)  # (T, F)
+    n_pt, _, _ = _earth_cap(altitude)
+    sza_deg = np.degrees(np.arccos(np.clip(cos_sub, -1.0, 1.0)))  # (T,)
+    return FluxUnits(
         t_s=t_s,
         period_s=period,
         sunlit=sunlit,
+        cos_sun=cos_sun,
+        lit=lit,
+        sun_weight=sun_w,
+        unit_alb=_cap_product(n_pt, sun, view.w),
+        sza_term=_sza_correction(sza_deg),
+        seen=view.seen,
+    )
+
+
+def scale_fluxes(units: FluxUnits, env: EnvParams, sza_correction: bool) -> FluxHistory:
+    """Apply one flux set to the unit part: the incident flux history of ``face_fluxes``.
+
+    Inputs: units (FluxUnits); env (EnvParams): solar constant, albedo, OLR;
+        sza_correction (bool): as in ``face_fluxes``.
+    Outputs: FluxHistory, (T, F) arrays in W/m^2.
+    Notes: elementwise only, in the operation order of the single-call form:
+    ``((S cos) lit) sun_weight``, ``(S a(u)) unit_alb`` with ``a(u) = albedo + c(SZA)``,
+    and ``OLR seen`` tiled over time. Each element is therefore bit-for-bit the
+    ``face_fluxes`` value.
+    """
+    n_steps = units.t_s.shape[0]
+    solar = env.solar_w_per_m2 * units.cos_sun * units.lit[:, None]  # (T, F)
+    if units.sun_weight is not None:
+        solar = solar * units.sun_weight
+    earth_ir = np.tile(env.olr_w_per_m2 * units.seen, (n_steps, 1))  # (T, F)
+    albedo_u = np.full(n_steps, env.albedo, dtype=np.float64)  # np.ndarray[float64, (T,)]
+    if sza_correction:
+        albedo_u = albedo_u + units.sza_term
+    albedo = env.solar_w_per_m2 * albedo_u[:, None] * units.unit_alb  # (T, F)
+    return FluxHistory(
+        t_s=units.t_s,
+        period_s=units.period_s,
+        sunlit=units.sunlit,
         solar_w_per_m2=solar,
         albedo_w_per_m2=albedo,
         earth_ir_w_per_m2=earth_ir,

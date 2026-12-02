@@ -507,8 +507,8 @@ Measured on the desktop: AMD Ryzen 9 3900X (12 cores, 24 logical processors), Li
 Python 3.14, numpy 2.4, Numba 0.68. The run is `graphs/baseline.json` with
 `cases/baseline.json` (19 cases, 3 different placed geometries) and the settings of
 `configs/`. Each time is the median of three runs on a quiet machine. "Before" is the
-tool before the compiled kernels, on the same machine. The Windows laptop is not measured
-yet.
+tool before the compiled kernels, on the same machine. The tool is not measured on the
+Windows laptop; the owner does not plan to run it there.
 
 `run` of the baseline (default workers: 12 trace threads):
 
@@ -664,13 +664,14 @@ Sky regions:
 
 Speed and memory:
 
-- The Windows laptop is not measured. A cold run there is to take at most 60 s; this is
-  not shown yet. The Windows parts of the run-folder safety are not tested: the liveness
-  test of a process through `ctypes`, and the replace of a cache file that another
-  process reads.
+- The tool is measured on the Linux desktop only. The owner does not plan to run it on
+  the Windows laptop, so no time is measured there. The Windows parts of the run-folder
+  safety are not tested: the liveness test of a process through `ctypes`, and the
+  replace of a cache file that another process reads.
 - Peak memory: a run with the solve in the main process uses about 520 MB, because the
   caches of all environments are in one process. A run with the geometry not cached and
-  12 trace threads uses 700 MB to 780 MB. More trace threads use more memory.
+  12 trace threads uses 700 MB to 780 MB. More trace threads use more memory. The tool
+  has no memory limit; the owner has about 10 GB for it.
 - The default of `--workers` is half the logical processors. All 24 threads of the
   desktop trace 15 percent faster (2.0 s against 2.3 s), but the solve pool is slower
   with more processes, and the memory grows.

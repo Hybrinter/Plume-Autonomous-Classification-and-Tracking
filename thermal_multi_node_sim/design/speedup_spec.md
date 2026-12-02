@@ -488,7 +488,8 @@ Deviations:
 
 1. Section 7 item 2 asks for a run peak below 400 MB. A run with the solve in the main
    process peaks at about 520 MB (the caches of all environments are in one process); a
-   cold run with 12 trace threads at 700 MB to 780 MB. Not met.
+   cold run with 12 trace threads at 700 MB to 780 MB. Not met. The owner dropped the
+   limit on 2026-12-02: about 10 GB is available for the tool.
 2. Section 9.2 item 3 (start with the target that blocked the point before) is not
    built. It was measured without gain.
 3. Section 4.2 item 4: the flat candidates are tested in the order of how often they
@@ -498,7 +499,8 @@ Deviations:
    crossover, not 40. `heatflow` applies it too.
 5. The default of `--workers` (section 5 item 5, open point 1) is half the logical
    processors. All 24 threads trace 15 percent faster on the desktop (2.0 s against
-   2.3 s), but the solve pool is slower with more processes, and the memory grows.
+   2.3 s), but the solve pool is slower with more processes, and the memory grows. The
+   owner accepted this default on 2026-12-02.
 6. Cache files of trace version 2 are not deleted by the tool.
 
 Measured against the acceptance values (the desktop of "Sources", Python 3.14, numpy
@@ -514,7 +516,7 @@ Measured against the acceptance values (the desktop of "Sources", Python 3.14, n
 | 6: report phase with `--no-charts` | below 1 s | 0.2 s |
 | 7: the 8 bound cases on one core | at most 4 s | 3.04 s |
 | 7: resolve | at most 2 s | 1.76 s |
-| 7: peak memory of a run | below 400 MB | 519 MB (geometry cached, `--no-charts`); not met |
+| 7: peak memory of a run | below 400 MB | 519 MB (geometry cached, `--no-charts`); not met, limit dropped by the owner |
 | 8.3: the 19 cases on one core | at most 6 s | 4.56 s |
 | 8.3: the 72 h transient | at most 1 s | 0.48 s |
 | 8.3 and 10.3: `margins.csv` | within 0.01 K | byte-identical |
@@ -522,7 +524,7 @@ Measured against the acceptance values (the desktop of "Sources", Python 3.14, n
 | 9.4 item 2: size of the pruning | at most about 100 lines | about 87 added code lines |
 | 9.4 item 3: visibility rows of the baseline with pruning | at most 60 percent of the time without | 31 percent on 1 thread (12.2 s to 3.7 s), 32 percent on 6 threads |
 | 10.2: cold `run --no-charts` on the desktop | at most 20 s | 9.3 s; 19.3 s for the first run on a machine (the kernels compile) |
-| 10.2: the same on the Windows laptop | at most 60 s | not measured |
+| 10.2: the same on the Windows laptop | at most 60 s | not measured; dropped by the owner |
 | 10.4: README run times on both machines; `run.json` records the kernels and the charts | written | desktop only; `run.json` done |
 
 Other results: with the compiled time-step kernel, 16 of 30,625 result arrays of the
@@ -533,5 +535,6 @@ The folder test suite: 1123 passed, 1 skipped, 110 s (before: 908 passed, 1 skip
 
 Not measured: the Windows laptop; the Windows parts of the run-folder safety (the
 liveness test through `ctypes`, the replace of a cache file that another process
-reads). The baseline has no cylinder; the compiled cylinder code is covered by the
+reads). The owner said on 2026-12-02 that the tool will likely not run on the laptop, so
+the acceptance values for it (sections 5 and 10 item 2) are dropped. The baseline has no cylinder; the compiled cylinder code is covered by the
 synthetic tests only. `kernels.solve` in `run.json` is the kernel of the main process.
